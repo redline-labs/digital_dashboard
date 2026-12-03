@@ -64,7 +64,7 @@ sequence, a refused read, or more data than was asked for stops the dump.
 
 ```bash
 build/tools/pdm_flash_dump/pdm_flash_dump cal-header dumps/unit/current_cal.bin \
-    > sims/pdm32/config/current_cal_dumped.h
+    > sims/boards/pdm32/config/current_cal_dumped.h
 ```
 
 It refuses a block whose header, length or CRC is wrong.

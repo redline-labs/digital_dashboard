@@ -21,6 +21,25 @@ says where it looks for it.
 | `pdm32_sim` | A MoTeC PDM32 power distribution module on a CAN bus, as `can_bridge` would put a real one on `vehicle/can0`. | the PDM32 application image from PDM Manager | [pdm32_sim](pdm32.html) |
 | `m150_sim` | A MoTeC M150 ECU running an M1 application, its three CAN buses on zenoh as `can_bridge` would put a real unit's. | a flash image built outside the tree (an MVP kernel and an M1 application) | [m150_sim](m150.html) |
 
+## Building blocks
+
+What the simulators are built from, for people adding a core, a SoC or a board.
+`sims/` is sorted by what a thing is: `common/` is what everything is wired
+from, `cpu/` holds the cores, `soc/` the fixed silicon around them, and
+`boards/` the products. A SoC or a board is never configured at run time; a
+variant is a new type.
+
+| Library | Directory | What it is | Page |
+|---|---|---|---|
+| `sim_common` | `sims/common` | Simulated time, nets, interrupt lines, a CAN bus between simulated controllers, snapshots, model-gap warnings; and (`sim_common_jit`) the JIT's host side every core's JIT shares. | [common](common.html) |
+| `hc08` | `sims/cpu/hc08` | The CPU08 core: instruction set, machine, S-records, and interpreter, block and JIT engines. | [hc08](hc08.html) |
+| `e200` | `sims/cpu/e200` | The e200z6 core (MPC55xx): Book E, the MMU, SPE single precision, a 32-bit machine, an assembler, and interpreter, block and JIT engines. | [e200](e200.html) |
+| `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD, and an interpreter; the machine, block engine and JIT are to come. | none yet |
+| `gz60` | `sims/soc/gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |
+| `mpc55xx` | `sims/soc/mpc55xx` | The MPC5554 around the e200 core: memory map, boot ROM's reset work, INTC, FlexCAN A-C, eSCI console, stubs. | [mpc55xx](mpc55xx.html) |
+
+## The host and the debugger
+
 Every simulator's `serve` is the same host (`sims/host`): its config binds each
 of the device's CAN ports to a bus, as `can_bridge` binds an adapter's
 channels. A device with one port takes a mapping (`can: {name: can0}`); one

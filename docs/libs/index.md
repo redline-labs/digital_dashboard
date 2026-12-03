@@ -41,17 +41,10 @@ Every library is listed; the ones without a page yet say so.
 | `dbc_parser` | `dbc_parser` | DBC files parsed, typed decoders generated from them at build time, and decoding at run time from a parsed file. | [dbc_parser](dbc_parser.html) |
 | `canopen` | `canopen` | EDS parsing, SDO, PDO, NMT and LSS, a virtual bus, and code generation from an EDS. | [canopen](canopen.html) |
 
-## Emulation
-
-What the simulators under `sims/` are built from.
+## Testing
 
 | Library | Target | What it is | Page |
 |---|---|---|---|
-| `emu` | `emu`, `emu_jit` | Simulated time, nets, interrupt lines, a CAN bus between simulated controllers, snapshots, model-gap warnings; and the JIT's host side (code memory, probe) every core's JIT shares. | [emu](emu.html) |
-| `hc08` | `hc08` | The CPU08 core: instruction set, machine, S-records, and interpreter, block and JIT engines. | [hc08](hc08.html) |
-| `e200` | `e200` | The e200z6 core (MPC55xx): Book E, the MMU, SPE single precision, a 32-bit machine, an assembler, and interpreter, block and JIT engines. | [e200](e200.html) |
-| `gz60` | `gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |
-| `mpc55xx` | `mpc55xx` | The MPC5554 around the e200 core: memory map, boot ROM's reset work, INTC, FlexCAN A-C, eSCI console, stubs. | [mpc55xx](mpc55xx.html) |
 | `mctest` | `mctest` | `TEST()`/`CHECK()` and a runner, for test programs with many small cases. Header-only. | none yet |
 
 ## Devices

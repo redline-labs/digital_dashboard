@@ -22,7 +22,7 @@ toolchain for it.
 | Question | Decision |
 |---|---|
 | Scope | One M150 by itself. Several devices on one bus come later and are assumed to run in real time, each its own process on its own topics. |
-| CPU | Our own e200 core in `libs/e200`, built like `libs/hc08`: interpreter, block engine and an AArch64 JIT. |
+| CPU | Our own e200 core in `sims/cpu/e200`, built like `sims/cpu/hc08`: interpreter, block engine and an AArch64 JIT. |
 | Kernel | Not in the simulator and not in the tree: the image brings its own. |
 | Vendor material | None in the tree. The board's topology is ours: `board/topology/m150.cpp`, first derived from the M1 system's hardware description, now the source of truth and maintained by hand. |
 | Part | The MPC5554 memory map by default, as a variant: which MPC55xx the M150 carries is not confirmed. |
@@ -32,12 +32,12 @@ toolchain for it.
 
 | Where | What |
 |---|---|
-| `libs/emu` | CPU-neutral: `Timed` devices and the `Schedule` that syncs them (Input first, repeated passes), clocks, nets, IRQ lines, the CAN bus; `emu_jit`, the JIT's host side both cores share. |
-| `libs/hc08`, `libs/gz60` | The PDM's CPU08 and its MCU. `hc08::Periph` is a `Timed` with a register window. |
-| `libs/e200` | The e200: user and supervisor ISA, the SPE's scalar single precision, exceptions (IVPR/IVORn), timebase and decrementer, the MMU (TLB1), a 32-bit physical bus, and the engines. |
-| `libs/mpc55xx` | The SoC: memory map, the boot ROM's reset work, INTC, FlexCAN A-C on `emu::CanBus`, eSCI A as a console, and storage stubs that log model gaps for the rest (SIU, eQADC, eMIOS, eTPU, DSPI, FMPLL, ...). |
-| `sims/host` | Every `serve`: the loop, CAN ports bridged onto zenoh, the serve config, agent-method plumbing. A device plugs in as a `ServedDevice`. |
-| `sims/m150` | `board/` (the board, `board/topology/`), `top/` (the served device, candump I/O), and the verbs; layered as `sims/pdm32` is, with `plant/` to come. |
+| `sims/common` | CPU-neutral: `Timed` devices and the `Schedule` that syncs them (Input first, repeated passes), clocks, nets, IRQ lines, the CAN bus; `sim_common_jit`, the JIT's host side both cores share. |
+| `sims/cpu/hc08`, `sims/soc/gz60` | The PDM's CPU08 and its MCU. `hc08::Periph` is a `Timed` with a register window. |
+| `sims/cpu/e200` | The e200: user and supervisor ISA, the SPE's scalar single precision, exceptions (IVPR/IVORn), timebase and decrementer, the MMU (TLB1), a 32-bit physical bus, and the engines. |
+| `sims/soc/mpc55xx` | The SoC: memory map, the boot ROM's reset work, INTC, FlexCAN A-C on `common::CanBus`, eSCI A as a console, and storage stubs that log model gaps for the rest (SIU, eQADC, eMIOS, eTPU, DSPI, FMPLL, ...). |
+| `sims/host` | Every `serve`: the loop, CAN ports bridged onto zenoh, the serve config, agent-method plumbing. A device plugs in as a `ServedBoard`. |
+| `sims/boards/m150` | `board/` (the board, `board/topology/`), `top/` (the served device, candump I/O), and the verbs; layered as `sims/boards/pdm32` is, with `plant/` to come. |
 
 ## The board's topology
 
@@ -57,9 +57,9 @@ another, so an edit that leaves a dangling reference fails the build's tests.
 
 | Phase | Done when |
 |---|---|
-| 1. Shared infrastructure, the PDM moved onto it | Done: `libs/emu` `Timed`/`Schedule`, `sims/host`, the PDM on them with its tests, serve and the MCP tools unchanged. |
-| 2. `libs/e200` interpreter and JIT | Done: the core, MMU, SPE and machine with interpreter, block and AArch64 JIT engines; tests from programs assembled in the tests, and the engines held to the interpreter on random programs. |
-| 3. `libs/mpc55xx` and the M150 board | Done: the MPC5554 (boot ROM's reset work, INTC, FlexCAN A-C, eSCI A, stubs); a bare image assembled in the test echoes CAN frames by interrupt. |
+| 1. Shared infrastructure, the PDM moved onto it | Done: `sims/common` `Timed`/`Schedule`, `sims/host`, the PDM on them with its tests, serve and the MCP tools unchanged. |
+| 2. `sims/cpu/e200` interpreter and JIT | Done: the core, MMU, SPE and machine with interpreter, block and AArch64 JIT engines; tests from programs assembled in the tests, and the engines held to the interpreter on random programs. |
+| 3. `sims/soc/mpc55xx` and the M150 board | Done: the MPC5554 (boot ROM's reset work, INTC, FlexCAN A-C, eSCI A, stubs); a bare image assembled in the test echoes CAN frames by interrupt. |
 | 4a. `m150_sim run` | Done: an outside image (an MVP kernel with an M1 application built by M1 Build) boots, transmits on CAN A and answers what it receives, identically on every engine; `m150_test_boot` skips without `M150_IMAGE`. |
 | 4b. `m150_sim serve` | Done: CAN1-3 (FlexCAN A-C) through `sims/host`, CAN1 on `vehicle/can0` by default and the others off until named; `status`, `console` and stepped `run`; `m150_test_serve` over zenoh. |
 | 5a. JIT speed | Done: block chaining, register caching, flag-based compares and direct SPE calls (15 to 24 times real time on integer code). |

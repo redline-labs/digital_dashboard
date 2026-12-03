@@ -1,6 +1,7 @@
 ---
 title: mpc55xx
-parent: Libraries
+parent: Simulators
+nav_order: 8
 ---
 
 # mpc55xx

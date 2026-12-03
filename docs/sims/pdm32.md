@@ -1,6 +1,7 @@
 ---
 title: pdm32_sim
 parent: Simulators
+nav_order: 1
 ---
 
 # pdm32_sim
@@ -21,7 +22,7 @@ It needs the PDM32 application image (`pdm.hex`) that ships with PDM Manager
 
 ```bash
 export PDM_FIRMWARE_HEX="$HOME/src/motec/MoTeC/PDM Manager/1.9/pdm.hex"
-build/sims/pdm32/pdm32_sim serve --scenario sims/pdm32/scenarios/short_output.json
+build/sims/boards/pdm32/pdm32_sim serve --scenario sims/boards/pdm32/scenarios/short_output.json
 ```
 
 The PDM boots, reads its configuration, and starts its data stream: messages
@@ -59,7 +60,7 @@ can:
   rx_key: vehicle/can0/rx    # the PDM's frames, as can_bridge publishes a bus
   tx_key: vehicle/can0/tx    # frames published here reach the PDM
   record_trc: pdm.trc        # both directions, as can_bridge records them
-scenario: sims/pdm32/scenarios/short_output.json
+scenario: sims/boards/pdm32/scenarios/short_output.json
 firmware: /path/to/pdm.hex
 engine: jit
 stepped: false
@@ -80,12 +81,12 @@ happens when: the battery voltage, a load on each output (`"open"`, `"short"`,
 `"lamp:R"` or ohms), the voltage on each input, a configuration built from
 simple rules ("output 1 follows input 1 above 6 V"), timed events that change
 any of those, and expectations checked against the firmware's state and its data
-stream. `sims/pdm32/scenarios/short_output.json` is the worked example: an input
+stream. `sims/boards/pdm32/scenarios/short_output.json` is the worked example: an input
 turns an output on, the output is then shorted, and the firmware reports the
 fault on its stream.
 
 ```bash
-build/sims/pdm32/pdm32_sim run sims/pdm32/scenarios/short_output.json
+build/sims/boards/pdm32/pdm32_sim run sims/boards/pdm32/scenarios/short_output.json
 ```
 
 ## What is real and what is not
@@ -109,7 +110,7 @@ launched like any app:
 
 ```text
 app_launch(app="pdm32_sim",
-           extra_args=["--scenario", "sims/pdm32/scenarios/short_output.json"])
+           extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"])
 ```
 
 Its debugger is the one every simulator shares (see [Simulators](index.html)).
