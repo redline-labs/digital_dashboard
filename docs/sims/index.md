@@ -20,6 +20,7 @@ says where it looks for it.
 |---|---|---|---|
 | `pdm32_sim` | A MoTeC PDM32 power distribution module on a CAN bus, as `can_bridge` would put a real one on `vehicle/can0`. | the PDM32 application image from PDM Manager | [pdm32_sim](pdm32.html) |
 | `m150_sim` | A MoTeC M150 ECU running an M1 application, its three CAN buses on zenoh as `can_bridge` would put a real unit's. | a flash image built outside the tree (an MVP kernel and an M1 application) | [m150_sim](m150.html) |
+| `bd992_sim` | A Trimble BD992 GNSS receiver running its own firmware on an emulated Zynq-7010, its CAN on zenoh. Work in progress: CAN works, but there are no satellites. | the receiver's firmware (`.timg`) | [bd992_sim](bd992.html) |
 
 ## Building blocks
 
@@ -34,9 +35,10 @@ variant is a new type.
 | `sim_common` | `sims/common` | Simulated time, nets, interrupt lines, a CAN bus between simulated controllers, snapshots, model-gap warnings; and (`sim_common_jit`) the JIT's host side every core's JIT shares. | [common](common.html) |
 | `hc08` | `sims/cpu/hc08` | The CPU08 core: instruction set, machine, S-records, and interpreter, block and JIT engines. | [hc08](hc08.html) |
 | `e200` | `sims/cpu/e200` | The e200z6 core (MPC55xx): Book E, the MMU, SPE single precision, a 32-bit machine, an assembler, and interpreter, block and JIT engines. | [e200](e200.html) |
-| `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD; a machine of one to four cores on a little-endian bus, run in slices; interpreter and block engines (the JIT is to come). | none yet |
+| `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD; a machine of one to four cores on a little-endian bus, run in slices; interpreter, block and (on AArch64 hosts) JIT engines. | none yet |
 | `gz60` | `sims/soc/gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |
 | `mpc55xx` | `sims/soc/mpc55xx` | The MPC5554 around the e200 core: memory map, boot ROM's reset work, INTC, FlexCAN A-C, eSCI console, stubs. | [mpc55xx](mpc55xx.html) |
+| `zynq7000` | `sims/soc/zynq7000` | The Zynq-7010 around two A9 cores: memory map and OCM remap, the BootROM's work for a Quad-SPI boot, the GIC and MPCore timers, SLCR, UARTs, Quad-SPI, devcfg, I2C, GPIO, CAN, DMA and SD, stubs. | [zynq7000](zynq7000.html) |
 
 ## The host and the debugger
 
