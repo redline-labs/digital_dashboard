@@ -312,6 +312,19 @@ class Machine final : public common::BusHost {
     // Exception vectors that stop the run when taken (the debugger's catch): a Break after the entry.
     void catch_vector(Vector v, bool on);
 
+    // Data watches on virtual addresses, on every core: `fn(va, value, is_write)` for each byte a load or store
+    // touches in [begin, end); true stops the run after the instruction (a Break). The watched pages are kept out of
+    // the software TLBs, so every engine's accesses there take the checked path. Instruction fetches are not seen.
+    struct DataWatch {
+        uint64_t begin = 0;
+        uint64_t end = 0;  // exclusive
+        bool on_read = false;
+        bool on_write = true;
+        std::function<bool(uint32_t va, uint8_t value, bool write)> fn;
+    };
+    int add_data_watch(DataWatch watch);
+    void remove_data_watch(int id);
+
     // Debugger access by virtual address, through core `c`'s MMU as it is now (no side effects for memory; a device
     // is peeked). False when it does not translate or nothing is there.
     bool peek(unsigned c, uint32_t va, unsigned size, uint32_t* value);
@@ -431,6 +444,10 @@ class Machine final : public common::BusHost {
     bool exit_requested_ = false;
     bool break_requested_ = false;
     std::vector<uint32_t> pc_watches_;
+    std::vector<std::pair<int, DataWatch>> data_watches_;
+    int next_data_watch_ = 1;
+    bool watched_page(uint32_t va) const;
+    void check_data_watch(uint32_t va, unsigned size, uint32_t value, bool write);
     uint32_t caught_vectors_ = 0;
     bool caught_ = false;
     EngineStatistics stats_;

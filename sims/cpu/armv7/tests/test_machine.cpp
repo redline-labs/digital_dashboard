@@ -165,6 +165,69 @@ TEST(device_access_hook_sees_every_access_with_its_core) {
     }
 }
 
+TEST(data_watch_stops_after_the_access_that_hits_it) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        auto dev = std::make_shared<Recorder>();
+        m->add(dev);
+        m->map(kDevice, 0x1000, *dev);
+        put(*m, kCode0, mp::device_access);
+        CpuState& s = m->core(0).state;
+        s.r[0] = kDevice;
+        s.r[1] = 0x11223344;
+        s.r[2] = 0x55;
+        s.r[3] = 0x6677;
+        std::vector<std::pair<uint32_t, uint8_t>> written, read;
+        // bytes 4..11 written: the byte store at 5 stops the run; the halfword at 10 is not reached
+        const int w = m->add_data_watch({kDevice + 4, kDevice + 12, false, true, [&](uint32_t va, uint8_t v, bool) {
+                                             written.emplace_back(va, v);
+                                             return true;
+                                         }});
+        // bytes 16..19 read, never stopping
+        m->add_data_watch({kDevice + 16, kDevice + 20, true, false, [&](uint32_t va, uint8_t v, bool) {
+                               read.emplace_back(va, v);
+                               return false;
+                           }});
+        const Stop stop = m->run_until(200);
+        CHECK(stop.kind == StopKind::Break);
+        CHECK(written.size() == 1 && written[0].first == kDevice + 5 && written[0].second == 0x55);
+        CHECK_EQ(dev->log.size(), size_t(2));  // the access that hit it happened; nothing after it
+        m->remove_data_watch(w);
+        m->run_until(400);
+        CHECK_EQ(dev->log.size(), size_t(5));
+        // the word at 16, then the halfword at 18, byte by byte, least significant first
+        const uint32_t v = 0x0A0B0C0Du + 16, h = 0x0A0B0C0Du + 18;
+        CHECK(read.size() == 6 && read[0].first == kDevice + 16 && read[0].second == (v & 0xFF) &&
+              read[3].second == (v >> 24) && read[4].first == kDevice + 18 && read[4].second == (h & 0xFF) &&
+              read[5].second == ((h >> 8) & 0xFF));
+    }
+}
+
+TEST(data_watch_sees_ram_the_fast_path_would_skip) {
+    // two cores incrementing one counter under a lock: every store to it is seen, whichever core and engine
+    for (Engine e : kEngines) {
+        auto m = make(e, 2);
+        put(*m, kCode0, mp::locked_increment);
+        put(*m, kCode1, mp::locked_increment);
+        for (unsigned i = 0; i < 2; ++i) {
+            CpuState& s = m->core(i).state;
+            s.r[0] = kData;
+            s.r[1] = kData + 0x100;
+            s.r[2] = 500;
+        }
+        m->run_until(1000);  // the counter's page is in the fast path by now
+        unsigned hits = 0;
+        m->add_data_watch({kData + 0x100, kData + 0x101, false, true, [&](uint32_t, uint8_t, bool) {
+                               ++hits;
+                               return false;
+                           }});
+        const uint32_t before = word(*m, kData + 0x100);
+        m->run_until(400'000);
+        CHECK_EQ(word(*m, kData + 0x100), 1000u);
+        CHECK_EQ(hits, 1000u - before);
+    }
+}
+
 TEST(unaligned_normal_access_crosses_pages) {
     auto m = make(Engine::Block, 1);
     // MMU on, a flat Normal section over the RAM

@@ -57,6 +57,12 @@ Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, b
         case Access::Read:
             if (p && p->read) {
                 *v = load_le(p->read + (t.pa & 0xFFF), size);
+                if (access == Access::Read && !m_.data_watches_.empty()) {
+                    m_.check_data_watch(va, size, *v, false);
+                    if (m_.watched_page(va)) {
+                        fill = nullptr;  // a watched page stays on this path
+                    }
+                }
                 if (fill) {
                     *fill = SoftTlbEntry{va & ~0xFFFu, t.pa & ~0xFFFu, p->read};
                 }
@@ -65,10 +71,19 @@ Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, b
             if (p && p->device && access == Access::Read) {
                 m_.requester_ = index;
                 *v = m_.device_read(*p, t.pa, size, at);
+                if (!m_.data_watches_.empty()) {
+                    m_.check_data_watch(va, size, *v, false);
+                }
                 return {};
             }
             return external();
         case Access::Write:
+            if (!m_.data_watches_.empty() && (p && (p->write || p->device))) {
+                m_.check_data_watch(va, size, *v, true);
+                if (m_.watched_page(va)) {
+                    fill = nullptr;
+                }
+            }
             if (p && p->write) {
                 m_.stored(t.pa);
                 store_le(p->write + (t.pa & 0xFFF), size, *v);
@@ -699,6 +714,43 @@ void Machine::clear_pc_watches() {
 
 bool Machine::pc_watched(uint32_t pc) const {
     return std::find(pc_watches_.begin(), pc_watches_.end(), pc) != pc_watches_.end();
+}
+
+bool Machine::watched_page(uint32_t va) const {
+    const uint64_t start = va & ~0xFFFu;
+    for (const auto& [id, w] : data_watches_) {
+        if (w.begin < start + 0x1000 && w.end > start) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Machine::check_data_watch(uint32_t va, unsigned size, uint32_t value, bool write) {
+    for (unsigned k = 0; k < size; ++k) {
+        const uint64_t a = uint64_t(va) + k;
+        const auto byte = static_cast<uint8_t>(value >> (8 * k));  // little-endian
+        for (auto& [id, w] : data_watches_) {
+            if (a < w.begin || a >= w.end || (write ? !w.on_write : !w.on_read)) {
+                continue;
+            }
+            if (w.fn && w.fn(static_cast<uint32_t>(a), byte, write)) {
+                request_break();  // after this instruction
+            }
+        }
+    }
+}
+
+int Machine::add_data_watch(DataWatch watch) {
+    const int id = next_data_watch_++;
+    data_watches_.emplace_back(id, std::move(watch));
+    flush_all_soft_tlbs();  // the watched pages leave the fast path
+    return id;
+}
+
+void Machine::remove_data_watch(int id) {
+    std::erase_if(data_watches_, [id](const auto& w) { return w.first == id; });
+    flush_all_soft_tlbs();
 }
 
 void Machine::catch_vector(Vector v, bool on) {
