@@ -1,0 +1,141 @@
+// The board without its firmware: what the firmware finds where, through the SoC's bus as the firmware reaches it --
+// the flash part's ID through Quad-SPI, a program reaching the linear window, the boot strap, the parts on I2C 1, the
+// PL's identification register, storage and UARTs -- and a .timg that is not one refused before anything is erased.
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+#include "bd992/board/bd992.h"
+#include "mctest/test.h"
+
+using namespace sim;
+using sim::bd992::Board;
+
+namespace {
+
+uint32_t rd(Board& b, uint32_t pa, unsigned size = 4) {
+    uint32_t v = 0;
+    CHECK(b.soc.machine.bus_read(pa, size, &v));
+    return v;
+}
+
+void wr(Board& b, uint32_t pa, uint32_t v, unsigned size = 4) {
+    CHECK(b.soc.machine.bus_write(pa, size, v));
+}
+
+constexpr uint32_t kQspi = zynq7000::map::kQspi, kI2c1 = zynq7000::map::kI2c1, kGpio = zynq7000::map::kGpio;
+
+// One I2C write of a single byte to `address`; true when it completed, false on a NACK.
+bool i2c_write(Board& b, uint8_t address) {
+    wr(b, kI2c1 + 0x10, 0xFFFF);
+    wr(b, kI2c1 + 0x00, 0x0E);  // master, normal address, ACK enabled, write
+    wr(b, kI2c1 + 0x0C, 0x00);
+    wr(b, kI2c1 + 0x08, address);
+    const uint32_t isr = rd(b, kI2c1 + 0x10);
+    return (isr & 1u) != 0 && (isr & 4u) == 0;
+}
+
+void flash_command(Board& b, std::vector<uint8_t> bytes) {
+    b.flash.select(true);
+    for (uint8_t x : bytes) {
+        b.flash.exchange(x);
+    }
+    b.flash.select(false);
+}
+
+}  // namespace
+
+TEST(bd992_flash_answers_its_id_through_qspi) {
+    Board b;
+    b.power_on();
+    wr(b, kQspi + 0x00, 0x800000D1);  // auto CS, auto start
+    wr(b, kQspi + 0x14, 1);
+    wr(b, kQspi + 0x1C, 0x9F);  // RDID and three bytes clocked in
+    CHECK_EQ(rd(b, kQspi + 0x20) >> 8, 0x1A20C2u);
+}
+
+TEST(bd992_a_program_reaches_the_linear_window) {
+    Board b;
+    b.power_on();
+    const uint32_t at = zynq7000::map::kLinearQspi + 0x1000;
+    CHECK_EQ(rd(b, at, 1), 0xFFu);
+    flash_command(b, {0x06});
+    flash_command(b, {0x02, 0x00, 0x10, 0x00, 0x5A});
+    CHECK_EQ(b.flash_bytes[0x1000], 0x5Au);
+    CHECK_EQ(rd(b, at, 1), 0x5Au);  // the linear window shows it, not the bytes from before
+}
+
+TEST(bd992_boot_strap_reads_high) {
+    Board b;
+    b.power_on();
+    CHECK((rd(b, kGpio + 0x060) & (1u << bd992::kBootStrapPin)) != 0);
+}
+
+TEST(bd992_rf_parts_answer_and_the_eeproms_are_absent) {
+    Board b;
+    b.power_on();
+    for (uint8_t a : bd992::kRfAddresses) {
+        CHECK(i2c_write(b, a));
+    }
+    CHECK(!i2c_write(b, 0x50));
+    CHECK(!i2c_write(b, 0x34));
+}
+
+TEST(bd992_pl_identifies_the_baseband_and_stores_the_rest) {
+    Board b;
+    b.power_on();
+    CHECK_EQ(rd(b, bd992::kBaseband, 2) & 0xFu, bd992::kBasebandId);
+    wr(b, bd992::kBaseband, 0xFFFF, 2);  // the identification register is not storage
+    CHECK_EQ(rd(b, bd992::kBaseband, 2), bd992::kBasebandId);
+    wr(b, bd992::kBaseband + 0x3290, 0x1234, 2);
+    wr(b, bd992::kBaseband + 0x3292, 0xABCD, 2);
+    CHECK_EQ(rd(b, bd992::kBaseband + 0x3290), 0xABCD1234u);
+    wr(b, 0x80000A00, 7);
+    wr(b, 0x90000000, 9);
+    CHECK_EQ(rd(b, 0x80000A00), 7u);
+    CHECK_EQ(rd(b, 0x90000000), 9u);
+    // a snapshot of a window brings back what was written and nothing else
+    std::vector<uint8_t> saved;
+    b.pl[0]->save(saved);
+    wr(b, bd992::kBaseband + 0x3290, 0);
+    wr(b, bd992::kBaseband + 0x5000, 1);
+    const uint8_t* in = saved.data();
+    b.pl[0]->load(in);
+    CHECK(in == saved.data() + saved.size());
+    CHECK_EQ(rd(b, bd992::kBaseband + 0x3290), 0xABCD1234u);
+    CHECK_EQ(rd(b, bd992::kBaseband + 0x5000), 0u);
+}
+
+TEST(bd992_pl_uarts_are_where_the_firmware_looks) {
+    Board b;
+    b.power_on();
+    for (unsigned k = 0; k < bd992::kPlUarts; ++k) {
+        const uint32_t scratch = bd992::kPlUart + k * bd992::kPlUartStride + 7 * 4;
+        wr(b, scratch, 0x40 + k);
+        CHECK_EQ(rd(b, scratch), 0x40u + k);
+    }
+    std::vector<uint8_t> sent;
+    b.pl_uart[1]->on_transmit = [&sent](uint8_t x) { sent.push_back(x); };
+    wr(b, bd992::kPlUart + bd992::kPlUartStride, 'A');
+    CHECK(sent.size() == 1 && sent[0] == 'A');
+}
+
+TEST(bd992_refuses_what_is_not_a_timg_and_keeps_the_flash) {
+    Board b;
+    b.flash_bytes[0] = 0x12;
+    bool threw = false;
+    try {
+        b.install(std::vector<uint8_t>(64, 0xAB));
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK_EQ(b.flash_bytes[0], 0x12u);
+    threw = false;
+    try {
+        b.install({});
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}

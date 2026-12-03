@@ -115,7 +115,7 @@ TEST(timg_good_container) {
     CHECK_EQ(img.region_a.offset, kPreamble);
     CHECK_EQ(img.region_b.offset, kPreamble + 0x1000u);
     CHECK_EQ(img.sub.version, 663u);
-    CHECK_EQ(img.sub.link_address, 0x00100840u);
+    CHECK_EQ(img.sub.entry, 0x00100840u);
     CHECK(img.sub.name == "KRYPT_T");
     CHECK_EQ(img.flash(f).size(), f.size() - kPreamble);
     CHECK_EQ(img.flash(f)[0], 0xA5u);

@@ -117,7 +117,7 @@ Error parse(std::span<const uint8_t> file, Image* image) {
     sub.year = le16(sh, 2);
     sub.month = sh[4];
     sub.day = sh[5];
-    sub.link_address = le32(sh, 8);
+    sub.entry = le32(sh, 8);
     sub.inflated_size = le32(sh, 0xC);
     sub.inflated_adler = le32(sh, 0x10);
     for (size_t i = 0x14; i < 0x1C && sh[i] != 0; ++i) sub.name.push_back(static_cast<char>(sh[i]));

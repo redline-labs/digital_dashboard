@@ -1,0 +1,75 @@
+// The BD992 board: its Zynq-7010 with 1 GB of DDR at 766.67 MHz, the Quad-SPI NOR flash holding the firmware as a
+// unit holds it, the parts on I2C 1, the boot strap, and the programmable logic as far as the firmware needs it.
+//
+//   flash        64 MB serial NOR (JEDEC C2 20 1A). An installed .timg puts region A (the boot header, FSBL and boot
+//                monitor) at 0 and region B (the compressed application) at kRegionB -- not the file laid end to end.
+//                The monitor inflates the application to kAppBase and starts it at the sub-header's entry.
+//   MIO 9        pulled high on the board; low makes the boot monitor stay in its own mode instead of starting the
+//                application.
+//   I2C 1        the RF front ends at 0x31-0x33 and 0x35-0x36, as registers that hold what is written (status reads
+//                ready). The EEPROMs at 0x50-0x52 and the parts at 0x41 and 0x48 are not fitted yet: they NACK.
+//   PL           what the bitstream devcfg loads puts there: the baseband at 0x60000000 (its identification register
+//                at +0 reads kBasebandId), three 16550 UARTs at 0x83C00000 + 0x10000 * n on PL interrupts 2-4, and
+//                register storage for the rest of both general-purpose AXI ports.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "bd992/board/pl.h"
+#include "i2c_regs/i2c_regs.h"
+#include "ns16550/ns16550.h"
+#include "spi_nor/spi_nor.h"
+#include "zynq7000/soc.h"
+
+namespace sim::bd992 {
+
+inline constexpr uint64_t kCoreHz = 766'666'667;  // the global timer counts 383.33 ticks a microsecond
+inline constexpr uint32_t kDdrBytes = 0x40000000;
+inline constexpr uint32_t kFlashBytes = 64u << 20;
+inline constexpr uint32_t kRegionB = 0x140000;
+inline constexpr uint32_t kAppBase = 0x00100000;  // where the boot monitor inflates the application in DDR
+inline constexpr unsigned kBootStrapPin = 9;
+
+inline constexpr uint32_t kGp0 = 0x40000000, kGp1 = 0x80000000, kGpSize = 0x40000000;
+inline constexpr uint32_t kBaseband = 0x60000000;
+inline constexpr uint32_t kBasebandId = 0x0002;
+inline constexpr uint32_t kPlUart = 0x83C00000, kPlUartStride = 0x10000;
+inline constexpr unsigned kPlUarts = 3, kPlUartIrq = 2;  // PL interrupt of the first
+inline constexpr uint64_t kPlUartRefHz = 100'000'000;     // assumed: the AXI clock
+inline constexpr std::array<uint8_t, 5> kRfAddresses = {0x31, 0x32, 0x33, 0x35, 0x36};
+
+struct BoardConfig {
+    armv7::Engine engine = armv7::Engine::Block;
+};
+
+class Board {
+   public:
+    explicit Board(BoardConfig config = {});
+    Board(const Board&) = delete;
+    Board& operator=(const Board&) = delete;
+
+    zynq7000::Zynq7010 soc;
+    std::vector<uint8_t> flash_bytes;  // the flash part's contents
+    devices::SpiNor flash;
+    std::array<std::shared_ptr<peripherals::Ns16550>, kPlUarts> pl_uart;
+    std::vector<std::shared_ptr<PlWindow>> pl;
+    std::vector<std::unique_ptr<devices::I2cRegisters>> rf;
+
+    // Installs a .timg as a unit holds it (the rest of the flash erased). Throws std::runtime_error naming what is
+    // wrong with the file.
+    void install(std::span<const uint8_t> timg);
+    void install_file(const std::string& path);
+
+    // Power-on: the flash part and the SoC reset, then the BootROM's work.
+    zynq7000::boot::Plan power_on();
+
+   private:
+    void flash_changed(uint32_t offset, uint32_t length);
+};
+
+}  // namespace sim::bd992

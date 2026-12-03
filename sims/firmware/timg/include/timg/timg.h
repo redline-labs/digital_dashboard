@@ -8,7 +8,7 @@
 //             id 2  region B: a 256-byte little-endian sub-header, then the application as one zlib stream
 //
 // The flash holds the file without its preamble, so region A's boot header is at flash offset 0. The sub-header
-// gives the application's inflated and compressed sizes, each with an Adler-32, and the address it is linked at.
+// gives the application's inflated and compressed sizes, each with an Adler-32, and its entry point.
 //
 // parse() checks every length against the file and every checksum, so a truncated or edited image is refused with
 // the field that is wrong rather than booted halfway. inflate_app() is bounded by the sub-header's size: a stream
@@ -60,7 +60,7 @@ struct SubHeader {
     uint16_t version = 0;           // x100: 663 is 6.63
     uint16_t year = 0;
     uint8_t month = 0, day = 0;
-    uint32_t link_address = 0;      // where the application runs from
+    uint32_t entry = 0;             // where the application starts (inside its image, not its base)
     uint32_t inflated_size = 0;
     uint32_t inflated_adler = 0;
     std::string name;

@@ -1,0 +1,22 @@
+// bd992_sim: a Trimble BD992, emulated, running the firmware from a .timg kept outside the tree.
+//
+//   bd992_sim run TIMG [--seconds S] [--engine interp|block]   every serial port's bytes on stdout
+#include "verbs.h"
+
+#include <array>
+
+#include "cli/program.h"
+
+namespace {
+
+constexpr std::array<cli::Verb, 1> kVerbs{{
+    {"run", "Boot a .timg for a while and print what its serial ports send", bd992_sim::cli::addRunOptions,
+     bd992_sim::cli::runRun},
+}};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const cli::Program program("bd992_sim", "An emulated Trimble BD992 running a .timg kept outside the tree", kVerbs);
+    return program.run(argc, argv);
+}

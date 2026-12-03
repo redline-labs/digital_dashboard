@@ -28,6 +28,9 @@ LAYERS: dict[str, dict[str, set[str]]] = {
         "plant": {"plant"},
         "top": {"board", "plant", "top"},
     },
+    "bd992": {
+        "board": {"board"},
+    },
 }
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"')
 
