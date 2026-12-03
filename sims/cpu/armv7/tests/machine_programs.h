@@ -101,4 +101,15 @@ inline constexpr uint32_t device_access[] = {
     0xeafffffe,  // +18 b 18 <.text+0x18>
 };
 
+// vfp_across_pages (A32)
+inline constexpr uint32_t vfp_across_pages[] = {
+    0xed900b00,  // +00 vldr d0, [r0]
+    0xed801b00,  // +04 vstr d1, [r0]
+    0xec902a02,  // +08 vldmia r0, {s4-s5}
+    0xec803b02,  // +0c vstmia r0, {d3}
+    0xed906a00,  // +10 vldr s12, [r0]
+    0xe320f003,  // +14 wfi
+    0xeafffffd,  // +18 b 14 <.text+0x14>
+};
+
 }  // namespace sim::armv7::machine_programs

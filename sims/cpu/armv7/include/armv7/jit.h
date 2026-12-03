@@ -11,8 +11,8 @@
 //
 // The guest registers live in the CpuState; a block keeps the CPSR and the core registers it uses most in host
 // registers, loaded at its body and written back at every exit and around every step-helper call. The integer data
-// processing without a register-specified shift, MOVW/MOVT, the single loads and stores, and the branches have a native
-// form; everything else is run by the step helper, which calls execute_insn. A load or store looks its page up in the
+// processing without a register-specified shift, MOVW/MOVT, the single loads and stores, the branches and the scalar
+// VFP (below) have a native form; everything else is run by the step helper, which calls execute_insn. A load or store looks its page up in the
 // core's software TLB inline; on a miss (a device, an unaligned access, a fault, a watched page, a page of code, a
 // global monitor that a store may clear) the whole instruction goes to the step helper instead -- nothing has been done
 // yet, so the interpreter runs it as if the block were not there.
@@ -26,6 +26,13 @@
 // Chaining: a block that ends in a native branch or falls through goes straight into the next block when the table
 // holds one for that pc and Thumb bit, translated from the page the pc translates to now, that ends within the budget
 // (the core's limit). A block whose last instruction went through the step helper always returns to the loop.
+//
+// The VFP runs on the host's own floating point: AArch64's arithmetic, compares and conversions are ARM's to the bit
+// (NaN propagation, the default NaN, tininess before rounding) and its FPSR flags sit at the FPSCR's positions. So an
+// instruction is native only when the FPSCR's mode is the one the host runs generated code in -- round to nearest, no
+// FZ, no DN; anything else goes to the helper. The flags accumulate in the host's FPSR across a block: a block with
+// such an instruction clears it on entry and after each helper call (the host's own code raises flags too), and ORs
+// it into the guest's FPSCR wherever it hands the CpuState back.
 //
 // On hosts other than AArch64 host_supported() is false and the machine runs the block engine instead.
 #pragma once
@@ -80,7 +87,14 @@ struct Context {
     uint64_t budget = 0;                 // a chained block runs only if it ends by here (the core's limit)
     uint64_t block_end = 0;              // where the running block ends
     const unsigned* monitors = nullptr;  // the machine's count of set global monitors: a store with any set is slow
+    uint32_t vfp = 0;                    // kVfpEnabledBit, kVfpNativeBit, as the CpuState is now (vfp_gate())
 };
+
+// What a native VFP instruction may assume. Only the step helper and the engine loop change what they depend on
+// (CPACR, FPEXC, the FPSCR's mode, the CPU mode), and both set Context::vfp after.
+inline constexpr uint32_t kVfpEnabledBit = 0;  // VFP instructions execute (vfp_enabled)
+inline constexpr uint32_t kVfpNativeBit = 1;   // ...and the FPSCR's DN, FZ and RMode are clear: the host's own mode
+uint32_t vfp_gate(const CpuState& s);
 
 inline constexpr int32_t kCtxState = int32_t(offsetof(Context, state));
 inline constexpr int32_t kCtxSoft = int32_t(offsetof(Context, soft));
@@ -91,6 +105,7 @@ inline constexpr int32_t kCtxTable = int32_t(offsetof(Context, table));
 inline constexpr int32_t kCtxBudget = int32_t(offsetof(Context, budget));
 inline constexpr int32_t kCtxBlockEnd = int32_t(offsetof(Context, block_end));
 inline constexpr int32_t kCtxMonitors = int32_t(offsetof(Context, monitors));
+inline constexpr int32_t kCtxVfp = int32_t(offsetof(Context, vfp));
 inline constexpr int32_t kChainKey = int32_t(offsetof(ChainEntry, key));
 inline constexpr int32_t kChainPaPage = int32_t(offsetof(ChainEntry, pa_page));
 inline constexpr int32_t kChainCount = int32_t(offsetof(ChainEntry, count));

@@ -5,7 +5,9 @@
 // Each case fills two code pages with random words (ARM or Thumb, per core) that decode to something other than WFI
 // or a CP15/CPSR write -- integer, VFP, Advanced SIMD, loads and stores, exclusives, branches, SVC, WFE/SEV -- and
 // starts both cores from random registers, half of them pointing into the RAM the code is in, so stores land in code
-// (exercising the dropping of decoded code) and in the other core's data. Exceptions return: an undefined instruction
+// (exercising the dropping of decoded code) and in the other core's data. Half the cases are floating point: half
+// their instructions VFP, the D registers edge values (NaNs, infinities, denormals), and the FPSCR's mode and the
+// VFP's enable not always the defaults, which the JIT's native VFP depends on. Exceptions return: an undefined instruction
 // or an SVC to the next instruction, a data abort past the access, a prefetch abort to the start of the core's code.
 // Both machines run to the same sequence of random times (with a random slice length, so the cores interleave at
 // different points), and every register of both cores, their cycle counts and all of RAM are compared after each.
@@ -52,8 +54,58 @@ struct Case {
     bool thumb[2] = {false, false};
     std::array<uint32_t, 15> regs[2]{};
     std::array<uint64_t, 32> d[2]{};
+    uint32_t fpscr[2] = {0, 0};
+    uint32_t fpexc[2] = {kFpexcEn, kFpexcEn};
     uint64_t quantum = 1000;
 };
+
+// A word from the VFP's part of the encoding space (coprocessor 10/11): ARM's 110x (loads, stores, 64-bit moves) and
+// 1110 (data processing, 32-bit moves), as Thumb encodes them when `thumb`. A quarter are one of the narrow forms
+// random bits would seldom make: fixed bits from `value` where `fixed` has them, the rest (registers, sizes) random.
+uint32_t vfp_word(std::mt19937_64& rng, bool thumb) {
+    struct Form {
+        uint32_t fixed, value;
+    };
+    static constexpr Form kForms[] = {
+        {0x0FFF0FFFu, 0x0EF10A10u},  // VMRS Rt, FPSCR (Rt = 15: APSR_nzcv)
+        {0x0FBE0E50u, 0x0EBC0A40u},  // VCVT{R} to a signed or unsigned integer
+        {0x0FBF0E50u, 0x0EB80A40u},  // VCVT from a signed or unsigned integer
+        {0x0FBE0E50u, 0x0EB40A40u},  // VCMP{E}, with a register or with zero
+        {0x0FBF0ED0u, 0x0EB70AC0u},  // VCVT between single and double
+        {0x0FE00F7Fu, 0x0E000A10u},  // VMOV between a core register and an S register
+        {0x0FE00ED0u, 0x0C400A10u},  // VMOV between two core registers and a D or two S registers
+    };
+    auto w = static_cast<uint32_t>(rng());
+    if (rng() % 4 == 0) {
+        const Form& f = kForms[rng() % std::size(kForms)];
+        w = (w & ~f.fixed) | f.value;
+    } else {
+        const uint32_t space = (w & 0x40000000u) ? 0x0C000000u : 0x0E000000u;  // 110x or 1110
+        w = (w & ~0x0F000E00u) | space | (space == 0x0C000000u ? (w & 0x01000000u) : 0u) | 0x00000A00u;
+    }
+    if (thumb) {  // the same encoding with 1110 for its condition, first halfword first
+        return (0xE000u | ((w >> 16) & 0x0FFFu)) | (w & 0xFFFFu) << 16;
+    }
+    return (w & 0xF0000000u) == 0xF0000000u ? (w & 0x0FFFFFFFu) | 0xE0000000u : w;
+}
+
+// D register contents worth computing on: zeros, infinities, NaNs of both kinds, denormals, the edges of the normal
+// range, ordinary values -- as doubles, or as two floats.
+uint64_t fp_value(std::mt19937_64& rng) {
+    static constexpr uint64_t kDoubles[] = {0x0000000000000000ull, 0x8000000000000000ull, 0x7FF0000000000000ull,
+                                            0xFFF0000000000000ull, 0x7FF8000000000000ull, 0x7FF0000000000001ull,
+                                            0x0000000000000001ull, 0x000FFFFFFFFFFFFFull, 0x0010000000000000ull,
+                                            0x7FEFFFFFFFFFFFFFull, 0x3FF0000000000000ull, 0xBFF8000000000000ull,
+                                            0x3FD5555555555555ull, 0x4330000000000000ull, 0x41DFFFFFFFC00000ull};
+    static constexpr uint32_t kFloats[] = {0x00000000u, 0x80000000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u,
+                                           0x7F800001u, 0x00000001u, 0x007FFFFFu, 0x00800000u, 0x7F7FFFFFu,
+                                           0x3F800000u, 0xBFC00000u, 0x3EAAAAABu, 0x4B000000u, 0x4F000000u};
+    switch (rng() % 4) {
+        case 0: return kDoubles[rng() % std::size(kDoubles)] ^ (rng() % 4 == 0 ? rng() & 0xFFFF : 0);
+        case 1: return uint64_t(kFloats[rng() % std::size(kFloats)]) << 32 | kFloats[rng() % std::size(kFloats)];
+        default: return rng();
+    }
+}
 
 Case make_case(std::mt19937_64& rng) {
     Case c;
@@ -61,9 +113,12 @@ Case make_case(std::mt19937_64& rng) {
     c.quantum = kQuanta[rng() % 5];
     for (int k = 0; k < 2; ++k) {
         c.thumb[k] = (rng() & 1) != 0;
+        // half the cases are floating point: half their instructions VFP, their registers worth computing on, and
+        // the FPSCR's mode and the VFP's enable not always the defaults
+        const bool fp = (rng() & 1) != 0;
         auto& code = c.code[k];
         while (code.size() < kCodeSize / 4) {
-            const auto w = static_cast<uint32_t>(rng());
+            const auto w = fp && (rng() & 1) ? vfp_word(rng, c.thumb[k]) : static_cast<uint32_t>(rng());
             const Insn in = c.thumb[k] ? decode_thumb(static_cast<uint16_t>(w), static_cast<uint16_t>(w >> 16))
                                        : decode_arm(w);
             if (in.op == Op::Undefined && rng() % 8 != 0) continue;
@@ -73,7 +128,19 @@ Case make_case(std::mt19937_64& rng) {
         for (uint32_t& r : c.regs[k]) {
             r = (rng() & 1) ? static_cast<uint32_t>(rng() % kRamSize) : static_cast<uint32_t>(rng());
         }
-        for (uint64_t& v : c.d[k]) v = rng();
+        for (uint64_t& v : c.d[k]) v = fp ? fp_value(rng) : rng();
+        if (fp) {
+            // a few word-aligned bases just below the end of RAM or a page of code, where a multi-word transfer
+            // runs off its page into an abort, or into code that must be dropped
+            for (int n = 0; n < 4; ++n) {
+                const uint32_t edge = rng() & 1 ? kRamSize : kCode[rng() & 1];
+                c.regs[k][rng() % 13] = edge - 4 * static_cast<uint32_t>(1 + rng() % 64);
+            }
+            static constexpr uint32_t kModes[] = {0, 0, 0, 0x00400000u, 0x00800000u, 0x00C00000u, 0x01000000u,
+                                                  0x02000000u, 0x03C00000u};
+            c.fpscr[k] = kModes[rng() % std::size(kModes)] | static_cast<uint32_t>(rng() & 0xF000009Fu);
+            c.fpexc[k] = rng() % 16 == 0 ? 0u : kFpexcEn;
+        }
     }
     return c;
 }
@@ -92,7 +159,8 @@ std::unique_ptr<Machine> make_machine(Engine engine, const Case& c) {
         CpuState& s = m->core(k).state;
         s.cp15.vbar = kVectors;
         s.cp15.cpacr = 0x00F00000;
-        s.fpexc = kFpexcEn;
+        s.fpexc = c.fpexc[k];
+        s.fpscr = c.fpscr[k];
         s.cpsr = uint32_t(Mode::Svc) | kCpsrA | kCpsrI | kCpsrF | (c.thumb[k] ? kCpsrT : 0);
         // SP_abt: where a prefetch abort restarts the program
         s.banked_sp_lr[size_t(Bank::Abt)][0] = kCode[k] | (c.thumb[k] ? 1u : 0u);

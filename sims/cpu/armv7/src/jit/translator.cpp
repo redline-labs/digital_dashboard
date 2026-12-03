@@ -24,6 +24,14 @@
 
 namespace sim::armv7::jit {
 
+uint32_t vfp_gate(const CpuState& s) {
+    constexpr uint32_t kHostMode = 0x03C00000u;  // DN, FZ, RMode
+    if (!vfp_enabled(s, false)) {
+        return 0;
+    }
+    return 1u << kVfpEnabledBit | ((s.fpscr & kHostMode) == 0 ? 1u << kVfpNativeBit : 0u);
+}
+
 #if defined(__aarch64__)
 
 namespace {
@@ -45,6 +53,8 @@ constexpr int32_t kStatePc = int32_t(offsetof(CpuState, pc));
 constexpr int32_t kStateCpsr = int32_t(offsetof(CpuState, cpsr));
 constexpr int32_t kStateCycles = int32_t(offsetof(CpuState, cycles));
 constexpr int32_t kStateInstructions = int32_t(offsetof(CpuState, instructions));
+constexpr int32_t kStateD = int32_t(offsetof(CpuState, d));
+constexpr int32_t kStateFpscr = int32_t(offsetof(CpuState, fpscr));
 constexpr int32_t kSoftRead = int32_t(offsetof(SoftTlb, read));
 constexpr int32_t kSoftWrite = int32_t(offsetof(SoftTlb, write));
 constexpr int32_t kSoftExec = int32_t(offsetof(SoftTlb, exec));
@@ -54,6 +64,31 @@ constexpr int32_t kEntryHost = int32_t(offsetof(SoftTlbEntry, host));
 
 int32_t reg_offset(unsigned n) {
     return kStateR + int32_t(4 * n);
+}
+// S<n> is the low (even n) or high half of D<n/2>, so it is the n-th word of the D registers
+int32_t s_offset(unsigned n) {
+    return kStateD + int32_t(4 * n);
+}
+int32_t d_offset(unsigned n) {
+    return kStateD + int32_t(8 * n);
+}
+
+// The VFP data processing with a native form.
+enum class Vfp : uint8_t { Mla, Mls, Nmla, Nmls, Nmul, Mul, Add, Sub, Div, MovImm, MovReg, Abs, Neg, Sqrt, Cmp, Cmpe,
+                           CvtFF, CvtToFloat, CvtToInt };
+
+// The ones that raise floating-point exceptions: their block keeps the host's FPSR.
+constexpr Op kRaisesFpFlags[] = {Op::VMla, Op::VMls, Op::VNmla, Op::VNmls, Op::VNmul, Op::VMul, Op::VAdd, Op::VSub,
+                                 Op::VDiv, Op::VSqrt, Op::VCmp, Op::VCmpe, Op::VCvtFF, Op::VCvtToFloat, Op::VCvtToInt};
+bool raises_fp_flags(Op op) {
+    return std::find(std::begin(kRaisesFpFlags), std::end(kRaisesFpFlags), op) != std::end(kRaisesFpFlags);
+}
+
+// Generated VFP code runs in the host's mode, which must therefore be round to nearest with no FZ, DN, AH or FIZ.
+bool host_fp_mode_is_default() {
+    uint64_t fpcr = 0;
+    asm volatile("mrs %0, fpcr" : "=r"(fpcr));
+    return (fpcr & 0x07C00007u) == 0;
 }
 
 // ARM condition `cond` (0..13) as asmjit's code
@@ -79,6 +114,9 @@ class Translator {
     // the whole block; returns the body's offset
     void run() {
         choose_cached();
+        vfp_native_ = host_fp_mode_is_default();
+        fp_flags_ = vfp_native_ && std::any_of(b_.insns.begin(), b_.insns.end(),
+                                               [](const Insn& in) { return raises_fp_flags(in.op); });
         prologue();
         exit_raw_ = a_.new_label();
         body_ = a_.new_label();
@@ -193,12 +231,27 @@ class Translator {
             a_.str(kCached[k], ptr(kState, reg_offset(cached_[k])));
         }
         a_.str(kCpsr, ptr(kState, kStateCpsr));
+        if (fp_flags_) {
+            harvest_fp_flags();
+        }
     }
     void reload() {
         for (size_t k = 0; k < cached_.size(); ++k) {
             a_.ldr(kCached[k], ptr(kState, reg_offset(cached_[k])));
         }
         a_.ldr(kCpsr, ptr(kState, kStateCpsr));
+        if (fp_flags_) {
+            a_.msr(imm(Predicate::SysReg::kFPSR), xzr);
+        }
+    }
+    // The FPSCR |= the flags the block's VFP raised (IOC..IXC, IDC). The FPSR keeps them: ORing them twice is once.
+    // In x0 and w1, which only carry a helper's arguments: an exit's flush() runs with the next key in w15.
+    void harvest_fp_flags() {
+        a_.mrs(x0, imm(Predicate::SysReg::kFPSR));
+        a_.and_(w0, w0, imm(0x9Fu));
+        a_.ldr(w1, ptr(kState, kStateFpscr));
+        a_.orr(w1, w1, w0);
+        a_.str(w1, ptr(kState, kStateFpscr));
     }
 
     void load_imm(const Gp& d, uint32_t value) {
@@ -411,6 +464,29 @@ class Translator {
             case Op::BlxReg: return last && end(branch(in, Branch::BlxReg));
             case Op::Cbz: return last && end(branch(in, Branch::Cbz));
             case Op::Cbnz: return last && end(branch(in, Branch::Cbnz));
+            case Op::VLdr: case Op::VStr: return vfp_native_ && vfp_single(in);
+            case Op::VLdm: case Op::VStm: return vfp_native_ && vfp_multiple(in);
+            case Op::VMovCoreS: case Op::VMovCoreD: case Op::VMovCore2S: return vfp_native_ && vfp_move(in);
+            case Op::VMrs: return vfp_native_ && vmrs(in);
+            case Op::VMla: return vfp_data(in, Vfp::Mla);
+            case Op::VMls: return vfp_data(in, Vfp::Mls);
+            case Op::VNmla: return vfp_data(in, Vfp::Nmla);
+            case Op::VNmls: return vfp_data(in, Vfp::Nmls);
+            case Op::VNmul: return vfp_data(in, Vfp::Nmul);
+            case Op::VMul: return vfp_data(in, Vfp::Mul);
+            case Op::VAdd: return vfp_data(in, Vfp::Add);
+            case Op::VSub: return vfp_data(in, Vfp::Sub);
+            case Op::VDiv: return vfp_data(in, Vfp::Div);
+            case Op::VMovImm: return vfp_data(in, Vfp::MovImm);
+            case Op::VMovReg: return vfp_data(in, Vfp::MovReg);
+            case Op::VAbs: return vfp_data(in, Vfp::Abs);
+            case Op::VNeg: return vfp_data(in, Vfp::Neg);
+            case Op::VSqrt: return vfp_data(in, Vfp::Sqrt);
+            case Op::VCmp: return vfp_data(in, Vfp::Cmp);
+            case Op::VCmpe: return vfp_data(in, Vfp::Cmpe);
+            case Op::VCvtFF: return vfp_data(in, Vfp::CvtFF);
+            case Op::VCvtToFloat: return vfp_data(in, Vfp::CvtToFloat);
+            case Op::VCvtToInt: return vfp_data(in, Vfp::CvtToInt);
             case Op::Undefined: case Op::Umull: case Op::Umlal: case Op::Smull: case Op::Smlal: case Op::Umaal:
             case Op::Mls: case Op::Smulxy: case Op::Smlaxy: case Op::Smulwy: case Op::Smlawy: case Op::Smlalxy:
             case Op::Smuad: case Op::Smusd: case Op::Smlad: case Op::Smlsd: case Op::Smlald: case Op::Smlsld:
@@ -423,15 +499,11 @@ class Translator {
             case Op::Strexb: case Op::Strexh: case Op::Strexd: case Op::Clrex: case Op::Swp: case Op::Swpb:
             case Op::Mrs: case Op::Msr: case Op::Cps: case Op::Srs: case Op::Rfe: case Op::Setend: case Op::Svc:
             case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe: case Op::Wfi: case Op::Sev: case Op::Isb:
-            case Op::Mcr: case Op::Mcrr: case Op::Mrrc: case Op::VLdr: case Op::VStr: case Op::VLdm:
-            case Op::VStm: case Op::VMovCoreS: case Op::VMovCoreD: case Op::VMovCore2S: case Op::VMovCoreScalar:
-            case Op::VMovScalarCore: case Op::VMrs: case Op::VMsr: case Op::VMla: case Op::VMls: case Op::VNmla:
-            case Op::VNmls: case Op::VNmul: case Op::VMul: case Op::VAdd: case Op::VSub: case Op::VDiv:
-            case Op::VMovImm: case Op::VMovReg: case Op::VAbs: case Op::VNeg: case Op::VSqrt: case Op::VCmp:
-            case Op::VCmpe: case Op::VCvtFF: case Op::VCvtToFloat: case Op::VCvtToInt: case Op::VCvtFixed:
-            case Op::VCvtHalf: case Op::NeonThreeSame: case Op::NeonThreeDiff: case Op::NeonScalar:
-            case Op::NeonShift: case Op::NeonMisc: case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl:
-            case Op::NeonDup: case Op::NeonLdStMulti: case Op::NeonLdStLane: case Op::NeonLdStAll: case Op::Count_:
+            case Op::Mcr: case Op::Mcrr: case Op::Mrrc: case Op::VMovCoreScalar: case Op::VMovScalarCore:
+            case Op::VMsr: case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonThreeSame: case Op::NeonThreeDiff:
+            case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc: case Op::NeonImm: case Op::NeonExt:
+            case Op::NeonTbl: case Op::NeonDup: case Op::NeonLdStMulti: case Op::NeonLdStLane: case Op::NeonLdStAll:
+            case Op::Count_:
                 return false;
         }
         return false;
@@ -1015,6 +1087,280 @@ class Translator {
         return false;
     }
 
+
+    // ------------------------------------------------------------------------------------------------- VFP
+
+    // `body` emits the native form, branching to its `slow` argument where the helper must run the instruction
+    // instead; the instruction runs only when Context::vfp has `gate_bit` set.
+    template <class Body>
+    bool vfp_guarded(const Insn& in, uint32_t gate_bit, Body&& body) {
+        Label skip;
+        const bool conditional = condition(in, &skip);
+        const Label slow = a_.new_label();
+        const Label done = a_.new_label();
+        a_.ldr(w15, ptr(kContext, kCtxVfp));
+        a_.tbz(w15, imm(gate_bit), slow);
+        body(slow);
+        a_.b(done);
+        a_.bind(slow);
+        call_step(in);
+        a_.bind(done);
+        if (conditional) {
+            a_.bind(skip);
+        }
+        return true;
+    }
+
+    // The host address of `bytes` at the guest address in w13, all on one page the software TLB holds for this
+    // access, into x16; else to `slow`. The address is word aligned (VFP transfers are words, and fault otherwise).
+    void vfp_host_address(bool load, uint32_t bytes, const Label& slow) {
+        const int32_t kind = load ? kSoftRead : kSoftWrite;
+        a_.tst(w13, imm(3));
+        a_.b_ne(slow);
+        a_.ubfx(w15, w13, imm(12), imm(8));
+        a_.add(x15, kSoft, x15, lsl(4));
+        a_.ldr(w16, ptr(x15, kind + kEntryTag));
+        a_.and_(w17, w13, imm(0xFFFFF000u));
+        a_.cmp(w16, w17);
+        a_.b_ne(slow);
+        a_.and_(w17, w13, imm(0xFFFu));
+        if (bytes > 4) {
+            a_.cmp(w17, imm(0x1000u - bytes));
+            a_.b_hi(slow);
+        }
+        if (!load) {
+            a_.ldr(x16, ptr(kContext, kCtxMonitors));
+            a_.ldr(w16, ptr(x16));
+            a_.cbnz(w16, slow);
+        }
+        a_.ldr(x16, ptr(x15, kind + kEntryHost));
+        a_.add(x16, x16, x17);
+    }
+
+    // VLDR/VSTR.
+    bool vfp_single(const Insn& in) {
+        const bool load = in.op == Op::VLdr;
+        const bool dbl = in.has(flag::kDouble);
+        return vfp_guarded(in, kVfpEnabledBit, [&](const Label& slow) {
+            if (in.rn == 15) {
+                const uint32_t base = pc_value(in) & ~3u;
+                load_imm(w13, in.has(flag::kU) ? base + in.imm : base - in.imm);
+            } else {
+                const Gp base = in_reg(in.rn, w9, 0);
+                if (in.has(flag::kU)) a_.add(w13, base, imm(in.imm)); else a_.sub(w13, base, imm(in.imm));
+            }
+            vfp_host_address(load, dbl ? 8 : 4, slow);
+            const int32_t reg = dbl ? d_offset(in.rd) : s_offset(in.rd);
+            const Gp v = dbl ? x14 : w14;
+            if (load) {
+                a_.ldr(v, ptr(x16));
+                a_.str(v, ptr(kState, reg));
+            } else {
+                a_.ldr(v, ptr(kState, reg));
+                a_.str(v, ptr(x16));
+            }
+        });
+    }
+
+    // VLDM/VSTM (VPUSH/VPOP): the registers are consecutive words of the CpuState, so the transfer is a copy.
+    bool vfp_multiple(const Insn& in) {
+        if (in.rn == 15) {
+            return false;
+        }
+        const bool load = in.op == Op::VLdm;
+        const bool dbl = in.has(flag::kDouble);
+        const uint32_t bytes = 4u * (dbl ? 2u * in.reglist : in.reglist);
+        return vfp_guarded(in, kVfpEnabledBit, [&](const Label& slow) {
+            const Gp base = in_reg(in.rn, w9, 0);
+            if (in.has(flag::kP)) a_.sub(w13, base, imm(in.imm)); else a_.mov(w13, base);
+            if (in.has(flag::kW)) {
+                if (in.has(flag::kU)) a_.add(w12, base, imm(in.imm)); else a_.sub(w12, base, imm(in.imm));
+            }
+            vfp_host_address(load, bytes, slow);
+            a_.add(x15, kState, imm(dbl ? d_offset(in.rd) : s_offset(in.rd)));
+            const Gp& from = load ? x16 : x15;
+            const Gp& to = load ? x15 : x16;
+            uint32_t at = 0;
+            for (; at + 8 <= bytes; at += 8) {
+                a_.ldr(x14, ptr(from, int32_t(at)));
+                a_.str(x14, ptr(to, int32_t(at)));
+            }
+            if (at < bytes) {
+                a_.ldr(w14, ptr(from, int32_t(at)));
+                a_.str(w14, ptr(to, int32_t(at)));
+            }
+            if (in.has(flag::kW)) {
+                commit(in.rn, w12);
+            }
+        });
+    }
+
+    // VMOV between core registers and S or D registers.
+    bool vfp_move(const Insn& in) {
+        const bool to_core = in.has(flag::kToCore);
+        if (in.op == Op::VMovCoreS) {
+            if (in.rd == 15) {
+                return false;
+            }
+            return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
+                if (to_core) {
+                    const Gp v = out_reg(in.rd, w14);
+                    a_.ldr(v, ptr(kState, s_offset(in.rn)));
+                    commit(in.rd, v);
+                } else {
+                    a_.str(in_reg(in.rd, w14, 0), ptr(kState, s_offset(in.rn)));
+                }
+            });
+        }
+        // VMovCoreD, VMovCore2S: two core registers and two words
+        if (in.rd == 15 || in.ra == 15 || (to_core && in.rd == in.ra) || (in.op == Op::VMovCore2S && in.rm == 31)) {
+            return false;
+        }
+        const int32_t lo = in.op == Op::VMovCoreD ? d_offset(in.rm) : s_offset(in.rm);
+        return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
+            if (to_core) {
+                a_.ldr(w14, ptr(kState, lo));
+                a_.ldr(w12, ptr(kState, lo + 4));
+                commit(in.rd, w14);
+                commit(in.ra, w12);
+            } else {
+                a_.str(in_reg(in.rd, w14, 0), ptr(kState, lo));
+                a_.str(in_reg(in.ra, w12, 0), ptr(kState, lo + 4));
+            }
+        });
+    }
+
+    // VMRS of the FPSCR, to a core register or to the CPSR's N Z C V.
+    bool vmrs(const Insn& in) {
+        if (in.imm != 1) {
+            return false;
+        }
+        return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
+            if (fp_flags_) {
+                harvest_fp_flags();
+            }
+            if (in.rd == 15) {
+                a_.ldr(w14, ptr(kState, kStateFpscr));
+                a_.lsr(w14, w14, imm(28));
+                a_.bfi(kCpsr, w14, imm(28), imm(4));
+            } else {
+                const Gp v = out_reg(in.rd, w14);
+                a_.ldr(v, ptr(kState, kStateFpscr));
+                commit(in.rd, v);
+            }
+        });
+    }
+
+    // The data processing: S or D (flag::kDouble) in v0..v3, the result stored back.
+    bool vfp_data(const Insn& in, Vfp op) {
+        if (!vfp_native_) {
+            return false;
+        }
+        const bool dbl = in.has(flag::kDouble);
+        const Vec r0 = dbl ? d0 : s0, r1 = dbl ? d1 : s1, r2 = dbl ? d2 : s2, r3 = dbl ? d3 : s3;
+        const auto off = [dbl](unsigned n) { return dbl ? d_offset(n) : s_offset(n); };
+        const auto load3 = [&] {  // d, n, m
+            a_.ldr(r1, ptr(kState, off(in.rn)));
+            a_.ldr(r2, ptr(kState, off(in.rm)));
+        };
+        const auto store = [&](const Vec& v) { a_.str(v, ptr(kState, off(in.rd))); };
+        // the bit-pattern ones depend on nothing in the FPSCR
+        switch (op) {
+            case Vfp::MovImm:
+                return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
+                    if (dbl) {
+                        load_imm64(x14, uint64_t(in.imm) << 32 | in.imm2);
+                        a_.str(x14, ptr(kState, off(in.rd)));
+                    } else {
+                        load_imm(w14, in.imm2);
+                        a_.str(w14, ptr(kState, off(in.rd)));
+                    }
+                });
+            case Vfp::MovReg:
+            case Vfp::Abs:
+            case Vfp::Neg:
+                return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
+                    const Gp v = dbl ? x14 : w14;
+                    a_.ldr(v, ptr(kState, off(in.rm)));
+                    if (op == Vfp::Abs) {
+                        if (dbl) a_.and_(x14, x14, imm(0x7FFFFFFFFFFFFFFFull)); else a_.and_(w14, w14, imm(0x7FFFFFFFu));
+                    } else if (op == Vfp::Neg) {
+                        if (dbl) a_.eor(x14, x14, imm(0x8000000000000000ull)); else a_.eor(w14, w14, imm(0x80000000u));
+                    }
+                    a_.str(v, ptr(kState, off(in.rd)));
+                });
+            case Vfp::Mla: case Vfp::Mls: case Vfp::Nmla: case Vfp::Nmls: case Vfp::Nmul: case Vfp::Mul:
+            case Vfp::Add: case Vfp::Sub: case Vfp::Div: case Vfp::Sqrt: case Vfp::Cmp: case Vfp::Cmpe:
+            case Vfp::CvtFF: case Vfp::CvtToFloat: case Vfp::CvtToInt:
+                break;
+        }
+        if (op == Vfp::CvtToInt && !in.has(flag::kRoundZero)) {
+            return false;
+        }
+        return vfp_guarded(in, kVfpNativeBit, [&](const Label&) {
+            switch (op) {
+                case Vfp::Add: load3(); a_.fadd(r0, r1, r2); store(r0); break;
+                case Vfp::Sub: load3(); a_.fsub(r0, r1, r2); store(r0); break;
+                case Vfp::Mul: load3(); a_.fmul(r0, r1, r2); store(r0); break;
+                case Vfp::Div: load3(); a_.fdiv(r0, r1, r2); store(r0); break;
+                case Vfp::Nmul: load3(); a_.fmul(r0, r1, r2); a_.fneg(r0, r0); store(r0); break;
+                // the multiply-accumulates round twice, as the A9 does: d + (n * m), never fused
+                case Vfp::Mla: case Vfp::Mls: case Vfp::Nmla: case Vfp::Nmls:
+                    load3();
+                    a_.ldr(r3, ptr(kState, off(in.rd)));
+                    a_.fmul(r0, r1, r2);
+                    if (op == Vfp::Mls || op == Vfp::Nmla) a_.fneg(r0, r0);
+                    if (op == Vfp::Nmla || op == Vfp::Nmls) a_.fneg(r3, r3);
+                    a_.fadd(r0, r3, r0);
+                    store(r0);
+                    break;
+                case Vfp::Sqrt:
+                    a_.ldr(r2, ptr(kState, off(in.rm)));
+                    a_.fsqrt(r0, r2);
+                    store(r0);
+                    break;
+                case Vfp::Cmp: case Vfp::Cmpe:
+                    a_.ldr(r1, ptr(kState, off(in.rd)));
+                    if (in.has(flag::kCompareZero)) {
+                        if (op == Vfp::Cmp) a_.fcmp(r1, imm(0)); else a_.fcmpe(r1, imm(0));
+                    } else {
+                        a_.ldr(r2, ptr(kState, off(in.rm)));
+                        if (op == Vfp::Cmp) a_.fcmp(r1, r2); else a_.fcmpe(r1, r2);
+                    }
+                    // the host's N Z C V for =, <, >, unordered are ARM's
+                    a_.mrs(x14, imm(Predicate::SysReg::kNZCV));
+                    a_.lsr(w14, w14, imm(28));
+                    a_.ldr(w16, ptr(kState, kStateFpscr));
+                    a_.bfi(w16, w14, imm(28), imm(4));
+                    a_.str(w16, ptr(kState, kStateFpscr));
+                    break;
+                case Vfp::CvtFF:  // flag::kDouble names the source
+                    if (dbl) {
+                        a_.ldr(d1, ptr(kState, d_offset(in.rm)));
+                        a_.fcvt(s0, d1);
+                        a_.str(s0, ptr(kState, s_offset(in.rd)));
+                    } else {
+                        a_.ldr(s1, ptr(kState, s_offset(in.rm)));
+                        a_.fcvt(d0, s1);
+                        a_.str(d0, ptr(kState, d_offset(in.rd)));
+                    }
+                    break;
+                case Vfp::CvtToFloat:  // a 32-bit integer in S[rm]
+                    a_.ldr(w14, ptr(kState, s_offset(in.rm)));
+                    if (in.has(flag::kUnsigned)) a_.ucvtf(r0, w14); else a_.scvtf(r0, w14);
+                    store(r0);
+                    break;
+                case Vfp::CvtToInt:  // toward zero, saturating, a NaN to 0: FCVTZ* is VCVT to the bit
+                    a_.ldr(r1, ptr(kState, off(in.rm)));
+                    if (in.has(flag::kUnsigned)) a_.fcvtzu(w14, r1); else a_.fcvtzs(w14, r1);
+                    a_.str(w14, ptr(kState, s_offset(in.rd)));
+                    break;
+                case Vfp::MovImm: case Vfp::MovReg: case Vfp::Abs: case Vfp::Neg:
+                    break;
+            }
+        });
+    }
+
     Assembler a_;
     Block& b_;
     std::vector<unsigned> cached_;
@@ -1024,6 +1370,8 @@ class Translator {
     uint32_t pc_ = 0;
     uint32_t next_ = 0;
     bool last_native_ = true;
+    bool vfp_native_ = false;  // the host's FP mode allows native VFP at all
+    bool fp_flags_ = false;    // the block holds VFP that raises flags: it keeps the FPSR (flush, reload)
 };
 
 }  // namespace

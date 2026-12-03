@@ -82,3 +82,13 @@
     ldr r6, [r0, #1]
 1:  b 1b
 
+
+@@ vfp_across_pages arm
+    @ r0 = the last word of RAM, a device after it; the VFP enabled. Each transfer but the last crosses.
+    vldr d0, [r0]
+    vstr d1, [r0]
+    vldmia r0, {s4-s5}
+    vstmia r0, {d3}
+    vldr s12, [r0]
+1:  wfi
+    b 1b

@@ -1,7 +1,7 @@
-// The armv7 machine: the little-endian bus and its device windows, unaligned accesses by memory type, two cores in
-// slices (a lock that holds, an unlocked counter that races, WFE/SEV), interrupts waking WFI, code that rewrites
-// itself under the block engine, remapping, a device's event ending a slice, and snapshots. Each program-driven case
-// runs on both engines and must agree.
+// The armv7 machine: the little-endian bus and its device windows, VFP transfers across a page into a device,
+// unaligned accesses by memory type, two cores in slices (a lock that holds, an unlocked counter that races, WFE/SEV),
+// interrupts waking WFI, code that rewrites itself under the block engine, remapping, a device's event ending a slice,
+// and snapshots. Each program-driven case runs on every engine and must agree.
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -136,6 +136,45 @@ TEST(device_window_sees_little_endian_values) {
         CHECK_EQ(s.cp15.dfsr & 0x40F, 0x1u);
         CHECK_EQ(s.cp15.dfar, kDevice + 1);
         CHECK_EQ(s.mode(), uint32_t(Mode::Abt));
+    }
+}
+
+// A VFP transfer whose words straddle the last page of RAM and a device: the device sees its half of every one. The
+// JIT's native transfers must take the whole access to the bus here, not read on past the page.
+TEST(vfp_transfer_across_a_page_reaches_the_device_beyond) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        auto dev = std::make_shared<Recorder>();
+        m->add(dev);
+        m->map(kRamSize, 0x1000, *dev);
+        put(*m, kCode0, mp::vfp_across_pages);
+        const uint32_t last = kRamSize - 4;
+        const uint32_t ram_word[] = {0x11111111u};
+        put(*m, last, ram_word);
+        CpuState& s = m->core(0).state;
+        s.cp15.cpacr = 0x00F00000;
+        s.fpexc = kFpexcEn;
+        s.r[0] = last;
+        s.d[1] = 0x2222222233333333ull;
+        s.d[3] = 0x4444444455555555ull;
+        m->run_until(200);
+        CHECK_EQ(s.d[0], uint64_t(0x0A0B0C0Du) << 32 | 0x11111111u);
+        CHECK_EQ(s.s(4), 0x33333333u);
+        CHECK_EQ(s.s(5), 0x0A0B0C0Du);
+        CHECK_EQ(s.s(12), 0x55555555u);
+        CHECK_EQ(word(*m, last), 0x55555555u);
+        const auto& log = dev->log;
+        CHECK_EQ(log.size(), size_t(4));
+        if (log.size() == 4) {
+            CHECK(!log[0].write && log[0].offset == 0 && log[0].size == 4);
+            CHECK(log[1].write && log[1].offset == 0 && log[1].value == 0x22222222u);
+            CHECK(!log[2].write && log[2].offset == 0);
+            CHECK(log[3].write && log[3].offset == 0 && log[3].value == 0x44444444u);
+        }
+        CHECK_EQ(s.pc, kCode0 + 0x18);  // asleep after the WFI
+        if (e == Engine::Jit) {
+            CHECK(m->jit_stats() && m->jit_stats()->native > 0);  // the non-crossing VLDR ran natively
+        }
     }
 }
 

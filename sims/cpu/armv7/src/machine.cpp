@@ -601,6 +601,7 @@ uint32_t Machine::jit_step(jit::Context* ctx, const Insn* insn, uint32_t pc, uin
     s.cycles = ctx->start_cycles + k;
     s.instructions = ctx->start_instructions + k;
     const Stop stop = execute_insn(s, c, *insn);
+    ctx->vfp = jit::vfp_gate(s);
     if (stop.kind != StopKind::None) {
         m.jit_stop_ = stop;
         return 1;
@@ -691,6 +692,7 @@ Stop Machine::run_jit(Core& c) {
             ctx.start_instructions = s.instructions;
             ctx.block_end = s.cycles + b->count();
             ctx.budget = c.limit_;
+            ctx.vfp = jit::vfp_gate(s);
             jit_dropped_ = false;
             jit_stop_ = Stop{};
             b->entry(&ctx);
