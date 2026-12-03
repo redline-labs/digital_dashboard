@@ -134,3 +134,32 @@ loop:
     bne 2b
 1:  wfi
     b 1b
+
+@@ msr_masks_and_modes arm
+    @ an IRQ is pending, and masked on entry. Twice: the second pass runs chained blocks.
+    mov r5, #2
+2:  mrs r0, cpsr
+    msr cpsr_f, #0x80000000
+    msr cpsr_c, #0x93              @ Supervisor, still masked: nothing is taken
+    add r1, r1, #1
+    msr cpsr_c, #0x13              @ unmasked: the IRQ is taken before the next instruction
+    add r2, r2, #1
+    subs r5, r5, #1
+    bne 2b
+    msr cpsr_c, #0xDF              @ System mode: the User bank's SP
+    mov r3, sp
+    mrs r4, cpsr
+    msr cpsr_c, #0xD0              @ User mode, still masked
+    msr cpsr_c, #0x10              @ ignored: User mode cannot unmask
+    mrs r10, cpsr
+1:  wfi
+    b 1b
+
+@@ irq_handler_masks_return arm
+    @ records r2 at the IRQ, and returns with IRQs masked, as the source stays asserted
+    mov r8, r2
+    add r7, r7, #1
+    mrs r9, spsr
+    orr r9, r9, #0x80
+    msr spsr_cxsf, r9
+    subs pc, lr, #4

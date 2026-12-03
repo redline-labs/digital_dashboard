@@ -505,6 +505,32 @@ TEST(irq_wakes_wfi_and_is_taken) {
     }
 }
 
+// MSR to the CPSR, which the JIT runs natively when it keeps the mode: the flags, an interrupt mask that is set and
+// one that is cleared under a pending IRQ -- taken before the next instruction, chained block or not -- then mode
+// changes, which it leaves to the helper, and User mode, which cannot unmask. MRS reads it back.
+TEST(msr_masks_and_modes_agree_on_every_engine) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        put(*m, kCode0, mp::msr_masks_and_modes);
+        put(*m, kVectors + 0x18, mp::irq_handler_masks_return);
+        CpuState& s = m->core(0).state;
+        s.cpsr = uint32_t(Mode::Svc) | kCpsrI;
+        s.banked_sp_lr[size_t(Bank::Usr)][0] = 0x1234;
+        m->set_irq(0, true);
+        m->run_until(500);
+        CHECK_EQ(s.r[1], 2u);
+        CHECK_EQ(s.r[2], 2u);
+        CHECK_EQ(s.r[7], 2u);  // taken once per pass
+        CHECK_EQ(s.r[8], 1u);  // in the second pass, before its add
+        CHECK_EQ(s.r[0], 0x20000093u);
+        CHECK_EQ(s.r[3], 0x1234u);
+        CHECK_EQ(s.r[4], 0x600000DFu);
+        CHECK_EQ(s.r[10], 0x600000D0u);
+        CHECK_EQ(s.r[7], 2u);
+        CHECK(s.pc >= kCode0 + 0x3C);  // in the WFI loop: the pending IRQ keeps waking it
+    }
+}
+
 TEST(masked_irq_wakes_wfi_without_being_taken) {
     auto m = make(Engine::Block, 1);
     put(*m, kCode0, mp::sleep_then_count);

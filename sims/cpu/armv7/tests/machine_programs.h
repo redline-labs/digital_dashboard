@@ -155,4 +155,35 @@ inline constexpr uint32_t neon_structures_and_float[] = {
     0xeafffffd,  // +30 b 2c <.text+0x2c>
 };
 
+// msr_masks_and_modes (A32)
+inline constexpr uint32_t msr_masks_and_modes[] = {
+    0xe3a05002,  // +00 mov r5, #2
+    0xe10f0000,  // +04 mrs r0, CPSR
+    0xe328f102,  // +08 msr CPSR_f, #-2147483648 @ 0x80000000
+    0xe321f093,  // +0c msr CPSR_c, #147 @ 0x93
+    0xe2811001,  // +10 add r1, r1, #1
+    0xe321f013,  // +14 msr CPSR_c, #19
+    0xe2822001,  // +18 add r2, r2, #1
+    0xe2555001,  // +1c subs r5, r5, #1
+    0x1afffff7,  // +20 bne 4 <.text+0x4>
+    0xe321f0df,  // +24 msr CPSR_c, #223 @ 0xdf
+    0xe1a0300d,  // +28 mov r3, sp
+    0xe10f4000,  // +2c mrs r4, CPSR
+    0xe321f0d0,  // +30 msr CPSR_c, #208 @ 0xd0
+    0xe321f010,  // +34 msr CPSR_c, #16
+    0xe10fa000,  // +38 mrs sl, CPSR
+    0xe320f003,  // +3c wfi
+    0xeafffffd,  // +40 b 3c <.text+0x3c>
+};
+
+// irq_handler_masks_return (A32)
+inline constexpr uint32_t irq_handler_masks_return[] = {
+    0xe1a08002,  // +00 mov r8, r2
+    0xe2877001,  // +04 add r7, r7, #1
+    0xe14f9000,  // +08 mrs r9, SPSR
+    0xe3899080,  // +0c orr r9, r9, #128 @ 0x80
+    0xe16ff009,  // +10 msr SPSR_fsxc, r9
+    0xe25ef004,  // +14 subs pc, lr, #4
+};
+
 }  // namespace sim::armv7::machine_programs

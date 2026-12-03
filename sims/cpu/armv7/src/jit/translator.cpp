@@ -518,6 +518,8 @@ class Translator {
             case Op::VCvtToInt: return vfp_data(in, Vfp::CvtToInt);
             case Op::NeonThreeSame: return vfp_native_ && neon_float_native(in) && neon_float(in);
             case Op::NeonLdStMulti: return neon_multiple(in);
+            case Op::Mrs: return mrs(in);
+            case Op::Msr: return last && end(msr(in));
             case Op::Undefined: case Op::Umull: case Op::Umlal: case Op::Smull: case Op::Smlal: case Op::Umaal:
             case Op::Mls: case Op::Smulxy: case Op::Smlaxy: case Op::Smulwy: case Op::Smlawy: case Op::Smlalxy:
             case Op::Smuad: case Op::Smusd: case Op::Smlad: case Op::Smlsd: case Op::Smlald: case Op::Smlsld:
@@ -528,7 +530,7 @@ class Translator {
             case Op::Bfi: case Op::Tbb: case Op::Tbh: case Op::It: case Op::Ldrd: case Op::Strd:
             case Op::Ldrex: case Op::Ldrexb: case Op::Ldrexh: case Op::Ldrexd: case Op::Strex:
             case Op::Strexb: case Op::Strexh: case Op::Strexd: case Op::Clrex: case Op::Swp: case Op::Swpb:
-            case Op::Mrs: case Op::Msr: case Op::Cps: case Op::Srs: case Op::Rfe: case Op::Setend: case Op::Svc:
+            case Op::Cps: case Op::Srs: case Op::Rfe: case Op::Setend: case Op::Svc:
             case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe: case Op::Wfi: case Op::Sev: case Op::Isb:
             case Op::Mcr: case Op::Mcrr: case Op::Mrrc: case Op::VMovCoreScalar: case Op::VMovScalarCore:
             case Op::VMsr: case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonThreeDiff: case Op::NeonScalar:
@@ -1462,6 +1464,74 @@ class Translator {
                 commit(in.rn, w12);
             }
         });
+    }
+
+
+    // ------------------------------------------------------------------------------------------- the CPSR
+
+    // MRS of the CPSR: the cached CPSR with the execution state bits read as zero.
+    bool mrs(const Insn& in) {
+        if (in.has(flag::kSpsr) || in.rd == 15) {
+            return false;
+        }
+        Label skip;
+        const bool conditional = condition(in, &skip);
+        const Gp v = out_reg(in.rd, w12);
+        a_.mov(w13, imm(0xF8FF03DFu));
+        a_.and_(v, kCpsr, w13);
+        commit(in.rd, v);
+        if (conditional) {
+            a_.bind(skip);
+        }
+        return true;
+    }
+
+    // MSR to the CPSR's c, s and f fields in a privileged mode that it leaves as it is -- what masking and unmasking
+    // interrupts are. It ends its block: a write that clears I or F returns to the engine loop, which takes an
+    // interrupt that is now unmasked; one that clears neither chains. A mode change, User mode, the x field: the helper.
+    bool msr(const Insn& in) {
+        const uint32_t fields = in.imm2;
+        if (in.has(flag::kSpsr) || (fields & ~0xDu) != 0 || (!in.has(flag::kImm) && in.rn == 15)) {
+            return false;
+        }
+        const Label slow = a_.new_label();
+        const Label to_loop = a_.new_label();
+        Label skip;
+        const bool conditional = condition(in, &skip);
+        const Gp value = in.has(flag::kImm) ? w13 : in_reg(in.rn, w13, 0);
+        if (in.has(flag::kImm)) {
+            load_imm(w13, in.imm);
+        }
+        a_.and_(w14, kCpsr, imm(kCpsrMode));
+        a_.cmp(w14, imm(uint32_t(Mode::Usr)));
+        a_.b_eq(slow);
+        if (fields & 1) {
+            a_.and_(w12, value, imm(kCpsrMode));
+            a_.cmp(w12, w14);
+            a_.b_ne(slow);
+        }
+        a_.mov(w11, kCpsr);  // the old one, for the unmask test
+        const uint32_t m = ((fields & 8) ? 0xF8000000u : 0u) | ((fields & 4) ? 0x000F0000u : 0u) |
+                           ((fields & 1) ? (kCpsrI | kCpsrF) : 0u);
+        load_imm(w12, m);
+        a_.bic(kCpsr, kCpsr, w12);
+        a_.and_(w12, value, w12);
+        a_.orr(kCpsr, kCpsr, w12);
+        a_.bic(w11, w11, kCpsr);
+        a_.tst(w11, imm(kCpsrI | kCpsrF));
+        a_.b_ne(to_loop);
+        if (conditional) {
+            a_.bind(skip);
+        }
+        exit_imm(next_, k_ + 1, b_.thumb());
+        a_.bind(slow);
+        call_step(in);
+        a_.bind(to_loop);
+        flush();
+        store_imm(kStatePc, next_);
+        set_counts(k_ + 1);
+        epilogue();
+        return true;
     }
 
     Assembler a_;

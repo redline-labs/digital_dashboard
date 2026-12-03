@@ -42,12 +42,35 @@ constexpr uint32_t kMovsPcSp = 0xE1B0F00D;     // movs pc, sp       (prefetch ab
 constexpr uint32_t kSubsPcLr4 = 0xE25EF004;    // subs pc, lr, #4   (data abort: past the access; IRQ, FIQ)
 
 // What a program may not contain: what would stop it doing anything further (WFI, with no interrupt to wake it), or
-// change what everything after means (CP15, the CPSR's mode and masks, the endianness). A new Op is fuzzed unless
-// it is added here.
-constexpr Op kExcluded[] = {Op::Wfi, Op::Mcr, Op::Mcrr, Op::Cps, Op::Msr, Op::Setend, Op::Srs, Op::Rfe, Op::VMsr};
+// change what everything after means (CP15, the CPSR's mode, the endianness). A new Op is fuzzed unless it is added
+// here. MSR is let through when it writes the CPSR's flags, GE bits and interrupt masks but keeps the mode.
+constexpr Op kExcluded[] = {Op::Wfi, Op::Mcr, Op::Mcrr, Op::Cps, Op::Setend, Op::Srs, Op::Rfe, Op::VMsr};
 
 bool wanted(const Insn& in) {
+    if (in.op == Op::Msr) {
+        const bool keeps_mode = !(in.imm2 & 1u) || (in.has(flag::kImm) && (in.imm & kCpsrMode) == uint32_t(Mode::Svc));
+        return !in.has(flag::kSpsr) && !(in.imm2 & 2u) && keeps_mode;
+    }
     return std::find(std::begin(kExcluded), std::end(kExcluded), in.op) == std::end(kExcluded);
+}
+
+// MRS and MSR, which random bits would seldom make: fixed bits from `value` where `fixed` has them, the rest random.
+// wanted() then keeps the MSRs that leave the mode alone. A32, or Thumb's first halfword in the low half.
+uint32_t status_word(std::mt19937_64& rng, bool thumb) {
+    struct Form {
+        uint32_t fixed, value;
+    };
+    static constexpr Form kArm[] = {
+        {0x0FBF0FFFu, 0x010F0000u},  // MRS Rd, CPSR/SPSR
+        {0x0FB0FFF0u, 0x0120F000u},  // MSR CPSR/SPSR_<fields>, Rn
+        {0x0FB0FF1Fu, 0x0320F013u},  // MSR CPSR/SPSR_<fields>, #imm with the mode Supervisor
+    };
+    static constexpr Form kThumb[] = {
+        {0xF0FFFFEFu, 0x8000F3EFu},  // MRS Rd, CPSR/SPSR
+        {0xF0FFFFE0u, 0x8000F380u},  // MSR CPSR/SPSR_<fields>, Rn
+    };
+    const Form& f = thumb ? kThumb[rng() % std::size(kThumb)] : kArm[rng() % std::size(kArm)];
+    return (static_cast<uint32_t>(rng()) & ~f.fixed) | f.value;
 }
 
 struct Case {
@@ -142,7 +165,9 @@ Case make_case(std::mt19937_64& rng) {
         const bool fp = (rng() & 1) != 0;
         auto& code = c.code[k];
         while (code.size() < kCodeSize / 4) {
-            const auto w = fp && (rng() & 1) ? vfp_word(rng, c.thumb[k]) : static_cast<uint32_t>(rng());
+            const auto w = fp && (rng() & 1)    ? vfp_word(rng, c.thumb[k])
+                           : rng() % 32 == 0 ? status_word(rng, c.thumb[k])
+                                             : static_cast<uint32_t>(rng());
             const Insn in = c.thumb[k] ? decode_thumb(static_cast<uint16_t>(w), static_cast<uint16_t>(w >> 16))
                                        : decode_arm(w);
             if (in.op == Op::Undefined && rng() % 8 != 0) continue;
