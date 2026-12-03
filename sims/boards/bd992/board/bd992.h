@@ -14,9 +14,9 @@
 //                so the second antenna's land on the first baseband's narrower channels), three 16550 UARTs at 0x83C00000 + 0x10000 * n on PL interrupts 2-4, and
 //                register storage for the rest of both general-purpose AXI ports. The first baseband's epoch, every
 //                millisecond on PL interrupt 0, is what ticks the firmware's OS once the receiver runs.
-//   Ethernet     GEM 0's management bus has a gigabit PHY at kPhyAddress, its link up; frames go to and come from
-//                the GEM's own callbacks. Which PHY part and address the board has is not known: the firmware scans
-//                every address and takes the first that answers, so the address and identifier are a choice.
+//   Ethernet     GEM 0's management bus has the board's PHY, a Micrel KSZ9031RNX (Trimble's integration notes name
+//                it), its link up; frames go to and come from the GEM's own callbacks. Its address is a strap that is
+//                not known: the firmware scans every address and takes the first that answers.
 #pragma once
 
 #include <array>
@@ -51,7 +51,7 @@ inline constexpr unsigned kPlUarts = 3, kPlUartIrq = 2;  // PL interrupt of the 
 inline constexpr unsigned kEpochIrq = 0;                  // PL interrupt of the first baseband's epoch
 inline constexpr uint64_t kPlUartRefHz = 100'000'000;     // assumed: the AXI clock
 inline constexpr unsigned kPhyAddress = 0;
-inline constexpr uint32_t kPhyId = 0x01410DD1;  // a gigabit copper PHY's OUI and model (the board's part is unknown)
+inline constexpr uint32_t kPhyId = 0x00221622;  // KSZ9031RNX: Micrel's OUI, model 0x22, revision 2
 inline constexpr std::array<uint8_t, 5> kRfAddresses = {0x31, 0x32, 0x33, 0x35, 0x36};
 
 struct BoardConfig {

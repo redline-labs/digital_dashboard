@@ -25,6 +25,8 @@ EthPhy::EthPhy(std::string name, uint32_t id, std::vector<std::pair<unsigned, ui
 
 void EthPhy::reset() {
     regs_ = {};
+    mmd_.clear();
+    mmd_address_ = 0;
     regs_[phy::kBmcr] = kBmcrDefault;
     regs_[phy::kAnar] = kAnarReset;
     regs_[phy::kGbcr] = kGbcrReset;
@@ -62,9 +64,26 @@ uint16_t EthPhy::read(unsigned reg) {
             return negotiated ? kGbsrLinked : 0;
         case phy::kEsr:
             return kEsrAbilities;
+        case phy::kMmdData: {
+            const uint16_t control = regs_[phy::kMmdControl];
+            const unsigned device = control & 0x1F;
+            if ((control >> 14) == 0) {
+                return mmd_address_;
+            }
+            const uint16_t v = mmd(device, mmd_address_);
+            if ((control >> 14) >= 2) {
+                ++mmd_address_;  // post-increment, on reads and writes alike
+            }
+            return v;
+        }
         default:
             return regs_[reg];
     }
+}
+
+uint16_t EthPhy::mmd(unsigned device, unsigned reg) const {
+    const auto it = mmd_.find((device & 0x1F) << 16 | (reg & 0xFFFF));
+    return it == mmd_.end() ? 0 : it->second;
 }
 
 void EthPhy::write(unsigned reg, uint16_t value) {
@@ -75,6 +94,18 @@ void EthPhy::write(unsigned reg, uint16_t value) {
             return;
         }
         value &= static_cast<uint16_t>(~phy::kBmcrAnRestart);  // negotiation restarts and completes at once
+    }
+    if (reg == phy::kMmdData) {
+        const uint16_t control = regs_[phy::kMmdControl];
+        if ((control >> 14) == 0) {
+            mmd_address_ = value;
+        } else {
+            mmd_[(control & 0x1Fu) << 16 | mmd_address_] = value;
+            if ((control >> 14) >= 2) {
+                ++mmd_address_;
+            }
+        }
+        return;
     }
     switch (reg) {
         case phy::kBmsr:
@@ -104,6 +135,12 @@ void EthPhy::save(std::vector<uint8_t>& out) const {
     }
     common::put_value(out, link_);
     common::put_value(out, link_latched_low_);
+    common::put_value(out, mmd_address_);
+    common::put_value(out, static_cast<uint32_t>(mmd_.size()));
+    for (const auto& [k, v] : mmd_) {
+        common::put_value(out, k);
+        common::put_value(out, v);
+    }
 }
 
 void EthPhy::load(const uint8_t*& in) {
@@ -112,6 +149,17 @@ void EthPhy::load(const uint8_t*& in) {
     }
     common::get_value(in, link_);
     common::get_value(in, link_latched_low_);
+    common::get_value(in, mmd_address_);
+    uint32_t n = 0;
+    common::get_value(in, n);
+    mmd_.clear();
+    for (uint32_t k = 0; k < n; ++k) {
+        uint32_t key = 0;
+        uint16_t v = 0;
+        common::get_value(in, key);
+        common::get_value(in, v);
+        mmd_[key] = v;
+    }
 }
 
 }  // namespace sim::devices

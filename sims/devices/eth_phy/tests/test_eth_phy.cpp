@@ -7,9 +7,9 @@
 using namespace sim::devices;
 
 TEST(eth_phy_identifies_itself_and_reports_a_negotiated_link) {
-    EthPhy p("phy", 0x01410DD1);
-    CHECK_EQ(p.read(phy::kId1), 0x0141u);
-    CHECK_EQ(p.read(phy::kId2), 0x0DD1u);
+    EthPhy p("phy", 0x00221622);
+    CHECK_EQ(p.read(phy::kId1), 0x0022u);
+    CHECK_EQ(p.read(phy::kId2), 0x1622u);
     const uint16_t bmsr = p.read(phy::kBmsr);
     CHECK((bmsr & phy::kBmsrLink) != 0);
     CHECK((bmsr & phy::kBmsrAnComplete) != 0);
@@ -52,4 +52,36 @@ TEST(eth_phy_reset_and_restart_clear_themselves_and_read_only_stays) {
     const uint8_t* in = snap.data();
     q.load(in);
     CHECK_EQ(q.read(0x10), 0xBEEFu);
+}
+
+TEST(eth_phy_mmd_registers_through_13_and_14) {
+    EthPhy p("phy", 0x00221622);
+    auto mmd_write = [&p](unsigned device, unsigned reg, uint16_t v) {
+        p.write(phy::kMmdControl, static_cast<uint16_t>(device));  // address function
+        p.write(phy::kMmdData, static_cast<uint16_t>(reg));
+        p.write(phy::kMmdControl, static_cast<uint16_t>(0x4000 | device));  // data, no post-increment
+        p.write(phy::kMmdData, v);
+    };
+    mmd_write(0, 4, 0x0006);
+    mmd_write(0, 3, 0x1A80);
+    CHECK_EQ(p.mmd(0, 4), 0x0006u);
+    CHECK_EQ(p.mmd(0, 3), 0x1A80u);
+    CHECK_EQ(p.read(phy::kMmdData), 0x1A80u);  // still at register 3
+    CHECK_EQ(p.read(phy::kMmdData), 0x1A80u);  // no post-increment
+    // post-increment on reads: device 2 registers 8, 9
+    mmd_write(2, 8, 0x1111);
+    mmd_write(2, 9, 0x2222);
+    p.write(phy::kMmdControl, 2);
+    p.write(phy::kMmdData, 8);
+    p.write(phy::kMmdControl, 0x8002);
+    CHECK_EQ(p.read(phy::kMmdData), 0x1111u);
+    CHECK_EQ(p.read(phy::kMmdData), 0x2222u);
+    CHECK_EQ(p.mmd(1, 8), 0u);  // another device is separate
+    std::vector<uint8_t> snap;
+    p.save(snap);
+    EthPhy q("phy", 0x00221622);
+    const uint8_t* in = snap.data();
+    q.load(in);
+    CHECK_EQ(q.mmd(0, 3), 0x1A80u);
+    CHECK(in == snap.data() + snap.size());
 }
