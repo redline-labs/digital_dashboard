@@ -1,0 +1,84 @@
+@@ locked_increment arm
+    @ r0 = &lock, r1 = &counter, r2 = iterations
+1:  ldrex r3, [r0]
+    cmp r3, #0
+    wfene
+    bne 1b
+    mov r3, #1
+    strex r4, r3, [r0]
+    cmp r4, #0
+    bne 1b
+    dmb
+    ldr r5, [r1]
+    add r5, r5, #1
+    str r5, [r1]
+    dmb
+    mov r3, #0
+    str r3, [r0]
+    dsb
+    sev
+    subs r2, r2, #1
+    bne 1b
+2:  wfi
+    b 2b
+
+@@ unlocked_increment arm
+    @ r1 = &counter, r2 = iterations
+1:  ldr r5, [r1]
+    add r5, r5, #1
+    nop
+    nop
+    str r5, [r1]
+    subs r2, r2, #1
+    bne 1b
+2:  wfi
+    b 2b
+
+@@ wait_for_flag arm
+    @ r0 = &flag; sleeps in WFE until it is set
+1:  ldr r1, [r0]
+    cmp r1, #0
+    wfeeq
+    beq 1b
+    mov r9, #9
+2:  wfi
+    b 2b
+
+@@ set_flag arm
+    @ r0 = &flag
+    mov r1, #1
+    str r1, [r0]
+    dsb
+    sev
+2:  wfi
+    b 2b
+
+@@ patch_own_code arm
+    @ r0 = the address of `target`, r1 = the instruction to put there; runs `target` once before and once after
+    b 2f
+1:  str r1, [r0]
+2:  mov r2, #1
+    add r3, r3, #1
+    cmp r3, #2
+    bne 1b
+3:  b 3b
+
+@@ sleep_then_count arm
+    wfi
+    add r6, r6, #1
+1:  b 1b
+
+@@ irq_handler_count arm
+    add r7, r7, #1
+    subs pc, lr, #4
+
+@@ device_access arm
+    @ r0 = the device window
+    str r1, [r0]
+    strb r2, [r0, #5]
+    strh r3, [r0, #10]
+    ldr r4, [r0, #16]
+    ldrh r5, [r0, #18]
+    ldr r6, [r0, #1]
+1:  b 1b
+
