@@ -14,6 +14,7 @@
 //   Fault exclusive_check(uint32_t va, unsigned size, bool* pass)   STREX: whether the monitors still hold it (they
 //                                                   are cleared either way)
 //   void  exclusive_clear()                         CLREX, and an exception return
+//   bool  read_phys(uint32_t pa, uint32_t* v)       a translation table walk's word read (false: nothing there)
 //   void  translation_changed(bool broadcast)       the TLB was invalidated, or the translation regime changed;
 //                                                   `broadcast`: an inner-shareable operation (every core)
 //   void  privilege_changed()                       the CPSR's mode changed (the software TLB set to use may differ)

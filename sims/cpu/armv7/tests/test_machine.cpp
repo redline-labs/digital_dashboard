@@ -1,0 +1,365 @@
+// The armv7 machine: the little-endian bus and its device windows, unaligned accesses by memory type, two cores in
+// slices (a lock that holds, an unlocked counter that races, WFE/SEV), interrupts waking WFI, code that rewrites
+// itself under the block engine, remapping, a device's event ending a slice, and snapshots. Each program-driven case
+// runs on both engines and must agree.
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+#include "armv7/machine.h"
+#include "common/mmio.h"
+#include "machine_programs.h"
+#include "mctest/test.h"
+
+using namespace sim::armv7;
+namespace mp = sim::armv7::machine_programs;
+
+namespace {
+
+constexpr uint32_t kRam = 0x00000000;
+constexpr uint32_t kRamSize = 0x00100000;
+constexpr uint32_t kCode0 = 0x1000;
+constexpr uint32_t kCode1 = 0x3000;
+constexpr uint32_t kVectors = 0x8000;
+constexpr uint32_t kData = 0x10000;
+constexpr uint32_t kDevice = 0xE0000000;
+
+constexpr Engine kEngines[] = {Engine::Interpreter, Engine::Block};
+
+const char* name(Engine e) {
+    switch (e) {
+        case Engine::Interpreter: return "interpreter";
+        case Engine::Block: return "block";
+    }
+    return "?";
+}
+
+std::unique_ptr<Machine> make(Engine engine, unsigned cores, uint64_t quantum = 1000) {
+    MachineConfig cfg;
+    cfg.cores = cores;
+    cfg.engine = engine;
+    cfg.quantum_cycles = quantum;
+    auto m = std::make_unique<Machine>(cfg);
+    m->map_ram(kRam, kRamSize);
+    for (unsigned i = 0; i < cores; ++i) {
+        CpuState& s = m->core(i).state;
+        s.cp15.vbar = kVectors;
+        s.pc = i == 0 ? kCode0 : kCode1;
+    }
+    return m;
+}
+
+template <size_t N>
+void put(Machine& m, uint32_t at, const uint32_t (&words)[N]) {
+    CHECK(m.load_image(at, reinterpret_cast<const uint8_t*>(words), sizeof(words)));
+}
+
+uint32_t word(Machine& m, uint32_t pa) {
+    uint32_t v = 0;
+    std::memcpy(&v, m.host(pa), 4);
+    return v;
+}
+
+// A register file that records what it is asked.
+class Recorder final : public sim::common::MmioDevice {
+   public:
+    Recorder() : MmioDevice("recorder") {
+    }
+    struct Access {
+        uint32_t offset;
+        unsigned size;
+        uint32_t value;
+        bool write;
+    };
+    std::vector<Access> log;
+    uint32_t read(uint32_t offset, unsigned size) override {
+        const uint32_t v = 0x0A0B0C0Du + offset;
+        log.push_back({offset, size, v, false});
+        return size == 4 ? v : v & ((1u << (8 * size)) - 1);
+    }
+    void write(uint32_t offset, unsigned size, uint32_t value) override {
+        log.push_back({offset, size, value, true});
+    }
+};
+
+// A device with an event: records the times it was synced at.
+class Ticker final : public sim::common::MmioDevice {
+   public:
+    explicit Ticker(uint64_t first) : MmioDevice("ticker", sim::common::Timing::Timed), next_(first) {
+    }
+    std::vector<uint64_t> synced;
+    uint64_t next_event() const override {
+        return next_;
+    }
+    void sync(uint64_t now) override {
+        if (now >= next_) {
+            synced.push_back(now);
+            next_ = sim::kNever;
+        }
+    }
+    uint32_t read(uint32_t, unsigned) override {
+        return 0;
+    }
+    void write(uint32_t, unsigned, uint32_t value) override {
+        next_ = host->now() + value;  // an event `value` ticks from now
+    }
+
+   private:
+    uint64_t next_;
+};
+
+// ------------------------------------------------------------------------------------------------ the bus
+
+TEST(device_window_sees_little_endian_values) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        auto dev = std::make_shared<Recorder>();
+        m->add(dev);
+        m->map(kDevice, 0x1000, *dev);
+        put(*m, kCode0, mp::device_access);
+        CpuState& s = m->core(0).state;
+        s.r[0] = kDevice;
+        s.r[1] = 0x11223344;
+        s.r[2] = 0x55;
+        s.r[3] = 0x6677;
+        m->run_until(200);
+        const auto& log = dev->log;
+        CHECK_EQ(log.size(), size_t(6) - 1);  // the unaligned word faults before reaching it
+        CHECK(log.at(0).write && log.at(0).offset == 0 && log.at(0).size == 4 && log.at(0).value == 0x11223344);
+        CHECK(log.at(1).write && log.at(1).offset == 5 && log.at(1).size == 1 && log.at(1).value == 0x55);
+        CHECK(log.at(2).write && log.at(2).offset == 10 && log.at(2).size == 2 && log.at(2).value == 0x6677);
+        CHECK_EQ(s.r[4], 0x0A0B0C0Du + 16);
+        CHECK_EQ(s.r[5], (0x0A0B0C0Du + 18) & 0xFFFF);
+        // MMU off: data is Strongly-ordered, so the unaligned word is an alignment fault, not split bytes
+        CHECK_EQ(s.cp15.dfsr & 0x40F, 0x1u);
+        CHECK_EQ(s.cp15.dfar, kDevice + 1);
+        CHECK_EQ(s.mode(), uint32_t(Mode::Abt));
+    }
+}
+
+TEST(unaligned_normal_access_crosses_pages) {
+    auto m = make(Engine::Block, 1);
+    // MMU on, a flat Normal section over the RAM
+    const uint32_t table = 0x40000;
+    uint32_t l1 = (3u << 10) | (1u << 3) | (1u << 2) | 2;
+    m->load_image(table, reinterpret_cast<const uint8_t*>(&l1), 4);
+    CpuState& s = m->core(0).state;
+    s.cp15.ttbr0 = table;
+    s.cp15.dacr = 1;
+    s.cp15.sctlr |= kSctlrM;
+    const uint32_t at = 0x1FFE;  // two bytes on each side of a page boundary
+    CHECK(m->poke(0, at, 4, 0xA1B2C3D4));
+    uint32_t v = 0;
+    CHECK(m->peek(0, at, 4, &v));
+    CHECK_EQ(v, 0xA1B2C3D4u);
+    CHECK_EQ(word(*m, 0x1FFC) >> 16, 0xC3D4u);
+    CHECK_EQ(word(*m, 0x2000) & 0xFFFF, 0xA1B2u);
+    Core& c = m->core(0);
+    uint32_t r = 0;
+    CHECK(!c.load(at, 4, &r, false));
+    CHECK_EQ(r, 0xA1B2C3D4u);
+    CHECK(!c.store(at, 4, 0x01020304, false));
+    CHECK_EQ(word(*m, 0x1FFC) >> 16, 0x0304u);
+    CHECK_EQ(word(*m, 0x2000) & 0xFFFF, 0x0102u);
+}
+
+TEST(hole_is_an_external_abort) {
+    auto m = make(Engine::Block, 1);
+    Core& c = m->core(0);
+    uint32_t v = 0;
+    const Fault f = c.load(0x40000000, 4, &v, false);
+    CHECK_EQ(unsigned(f.status), unsigned(fs::kExternal));
+}
+
+// ------------------------------------------------------------------------------------------ two cores
+
+TEST(lock_holds_across_slices) {
+    for (Engine e : kEngines) {
+        for (uint64_t quantum : {7u, 31u, 1000u}) {
+            auto m = make(e, 2, quantum);
+            put(*m, kCode0, mp::locked_increment);
+            put(*m, kCode1, mp::locked_increment);
+            for (unsigned i = 0; i < 2; ++i) {
+                CpuState& s = m->core(i).state;
+                s.r[0] = kData;
+                s.r[1] = kData + 0x100;
+                s.r[2] = 500;
+            }
+            m->run_until(400'000);
+            if (word(*m, kData + 0x100) != 1000) {
+                std::fprintf(stderr, "%s, quantum %llu: counter %u\n", name(e), static_cast<unsigned long long>(quantum),
+                             word(*m, kData + 0x100));
+            }
+            CHECK_EQ(word(*m, kData + 0x100), 1000u);
+            CHECK_EQ(word(*m, kData), 0u);
+            CHECK(m->core(0).waiting && m->core(1).waiting);  // both finished, in their WFI
+        }
+    }
+}
+
+TEST(unlocked_counter_races) {
+    // The control for the test above: without the lock, a short slice cuts a read-modify-write and updates are lost.
+    // If the cores did not really interleave, this would count every one. (A slice of 3, not 7: the loop is seven
+    // instructions, and a slice its own length always cuts it in the same place, between iterations.)
+    for (Engine e : kEngines) {
+        auto m = make(e, 2, 3);
+        put(*m, kCode0, mp::unlocked_increment);
+        put(*m, kCode1, mp::unlocked_increment);
+        for (unsigned i = 0; i < 2; ++i) {
+            m->core(i).state.r[1] = kData + 0x100;
+            m->core(i).state.r[2] = 500;
+        }
+        m->run_until(100'000);
+        CHECK(word(*m, kData + 0x100) < 1000u);
+        CHECK(word(*m, kData + 0x100) >= 500u);
+    }
+}
+
+TEST(engines_interleave_identically) {
+    auto a = make(Engine::Interpreter, 2, 3);
+    auto b = make(Engine::Block, 2, 3);
+    for (Machine* m : {a.get(), b.get()}) {
+        put(*m, kCode0, mp::unlocked_increment);
+        put(*m, kCode1, mp::unlocked_increment);
+        for (unsigned i = 0; i < 2; ++i) {
+            m->core(i).state.r[1] = kData + 0x100;
+            m->core(i).state.r[2] = 500;
+        }
+        m->run_until(100'000);
+    }
+    CHECK_EQ(word(*a, kData + 0x100), word(*b, kData + 0x100));
+    CHECK_EQ(a->core(1).state.cycles, b->core(1).state.cycles);
+}
+
+TEST(wfe_sleeps_until_sev) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 2);
+        put(*m, kCode0, mp::set_flag);
+        put(*m, kCode1, mp::wait_for_flag);
+        m->core(0).state.r[0] = kData;
+        m->core(1).state.r[0] = kData;
+        // core 0 is held back (asleep, nothing will wake it) while core 1 goes to sleep on the flag
+        m->core(0).waiting = true;
+        m->run_until(5'000);
+        CHECK(m->core(1).waiting && m->core(1).waiting_for_event);
+        const uint64_t asleep = m->core(1).state.instructions;
+        m->run_until(50'000);
+        CHECK_EQ(m->core(1).state.instructions, asleep);  // asleep: not spinning
+        // release core 0: it sets the flag and signals
+        m->core(0).waiting = false;
+        m->run_until(60'000);
+        CHECK_EQ(m->core(1).state.r[9], 9u);
+    }
+}
+
+TEST(irq_wakes_wfi_and_is_taken) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        put(*m, kCode0, mp::sleep_then_count);
+        put(*m, kVectors + 0x18, mp::irq_handler_count);
+        CpuState& s = m->core(0).state;
+        s.cpsr = uint32_t(Mode::Svc);  // IRQs unmasked
+        m->run_until(1'000);
+        CHECK(m->core(0).waiting);
+        CHECK_EQ(s.r[6], 0u);
+        m->set_irq(0, true);
+        m->run_until(1'000 + 1);
+        m->set_irq(0, false);  // the handler would have cleared the source
+        m->run_until(3'000);
+        CHECK_EQ(s.r[7], 1u);
+        CHECK_EQ(s.r[6], 1u);
+    }
+}
+
+TEST(masked_irq_wakes_wfi_without_being_taken) {
+    auto m = make(Engine::Block, 1);
+    put(*m, kCode0, mp::sleep_then_count);
+    put(*m, kVectors + 0x18, mp::irq_handler_count);
+    CpuState& s = m->core(0).state;
+    s.cpsr = uint32_t(Mode::Svc) | kCpsrI;
+    m->run_until(1'000);
+    m->set_irq(0, true);
+    m->run_until(2'000);
+    CHECK_EQ(s.r[6], 1u);
+    CHECK_EQ(s.r[7], 0u);
+}
+
+// ------------------------------------------------------------------------------------------------ code
+
+TEST(code_that_rewrites_itself) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        put(*m, kCode0, mp::patch_own_code);
+        CpuState& s = m->core(0).state;
+        s.r[0] = kCode0 + 8;  // `mov r2, #1` ...
+        s.r[1] = 0xE3A02007;  // ... becomes `mov r2, #7` after it has run once
+        m->run_until(100);
+        CHECK_EQ(s.r[3], 2u);
+        CHECK_EQ(s.r[2], 7u);
+        if (e == Engine::Block) {
+            CHECK(m->stats().invalidated >= 1);
+        }
+    }
+}
+
+TEST(remap_drops_decoded_code) {
+    auto m = make(Engine::Block, 1);
+    uint8_t* other = m->map_ram(0x00200000, 0x1000);
+    const uint32_t first[] = {0xE3A02001, 0xEAFFFFFE};   // mov r2, #1; b .
+    const uint32_t second[] = {0xE3A02009, 0xEAFFFFFE};  // mov r2, #9; b .
+    put(*m, kCode0, first);
+    std::memcpy(other, second, sizeof second);
+    m->run_until(10);
+    CHECK_EQ(m->core(0).state.r[2], 1u);
+    // the page at kCode0 is now the other memory: the same address, different code
+    m->map_alias(kCode0 & ~0xFFFu, 0x1000, other);
+    m->core(0).state.pc = kCode0 & ~0xFFFu;
+    m->run_until(20);
+    CHECK_EQ(m->core(0).state.r[2], 9u);
+}
+
+// ------------------------------------------------------------------------------------------------ time
+
+TEST(device_event_ends_the_slice_on_time) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 2, 1000);
+        auto t = std::make_shared<Ticker>(sim::kNever);
+        m->add(t);
+        m->map(kDevice, 0x1000, *t);
+        const uint32_t prog[] = {0xE5801000, 0xEAFFFFFE};  // str r1, [r0]; b .
+        put(*m, kCode0, prog);
+        put(*m, kCode1, prog);
+        m->core(0).state.r[0] = kDevice;
+        m->core(0).state.r[1] = 123;     // an event 123 ticks after the store
+        m->core(1).state.r[0] = kData;   // core 1 stores to memory
+        m->run_until(10'000);
+        CHECK_EQ(t->synced.size(), size_t(1));
+        // the store ran at cycle 1, so the event is due at 124, and is synced exactly then
+        CHECK_EQ(t->synced.at(0), 124u);
+    }
+}
+
+TEST(snapshot_restores_two_cores) {
+    auto m = make(Engine::Block, 2, 31);
+    put(*m, kCode0, mp::locked_increment);
+    put(*m, kCode1, mp::locked_increment);
+    for (unsigned i = 0; i < 2; ++i) {
+        CpuState& s = m->core(i).state;
+        s.r[0] = kData;
+        s.r[1] = kData + 0x100;
+        s.r[2] = 500;
+    }
+    m->run_until(5'000);
+    const Machine::Snapshot snap = m->snapshot();
+    m->run_until(400'000);
+    const uint32_t counter = word(*m, kData + 0x100);
+    const uint64_t cycles = m->core(1).state.cycles;
+    m->restore(snap);
+    CHECK(word(*m, kData + 0x100) < counter);
+    m->run_until(400'000);
+    CHECK_EQ(word(*m, kData + 0x100), counter);
+    CHECK_EQ(m->core(1).state.cycles, cycles);
+}
+
+}  // namespace
