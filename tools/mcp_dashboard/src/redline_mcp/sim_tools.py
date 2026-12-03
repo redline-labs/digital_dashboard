@@ -1,4 +1,4 @@
-"""Typed tools for the simulators under sims/: pdm32_sim and m150_sim.
+"""Typed tools for the simulators under sims/: pdm32_sim, m150_sim and bd992_sim.
 
 Each is a thin wrapper over one of the simulator's agent methods (app_methods
 lists them all; app_call reaches any without a wrapper here). Every simulator
@@ -23,7 +23,7 @@ from pydantic import Field
 from .client import AgentError
 from .supervisor import LaunchError
 
-SIMULATORS = ("pdm32_sim", "m150_sim")
+SIMULATORS = ("pdm32_sim", "m150_sim", "bd992_sim")
 
 # The server's _call, _fail and the running apps, set by register(): this module is imported by it, not the other
 # way round.
@@ -35,7 +35,7 @@ def target() -> str:
     running = [app for app in _server["running"]() if app in SIMULATORS]
     if not running:
         raise LaunchError(
-            f"No simulator is running ({', '.join(SIMULATORS)}). Call app_launch(app='pdm32_sim' or 'm150_sim') first."
+            f"No simulator is running ({', '.join(SIMULATORS)}). Call app_launch(app='pdm32_sim', 'm150_sim' or 'bd992_sim') first."
         )
     if len(running) > 1:
         raise LaunchError(

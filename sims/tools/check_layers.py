@@ -30,6 +30,7 @@ LAYERS: dict[str, dict[str, set[str]]] = {
     },
     "bd992": {
         "board": {"board"},
+        "top": {"board", "top"},
     },
 }
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"')

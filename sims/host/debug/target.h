@@ -50,6 +50,10 @@ class DebugTarget {
     // "hc08", "e200"; hex digits of an address (4, 8)
     virtual std::string cpu() const = 0;
     virtual int address_digits() const = 0;
+    // The order of a multi-byte value's bytes in memory: the names .w .l .f read and write it this way.
+    virtual bool little_endian() const {
+        return false;
+    }
 
     // ---- time
     virtual double seconds() const = 0;

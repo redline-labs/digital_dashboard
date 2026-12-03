@@ -20,7 +20,7 @@ from .supervisor import AppName, LaunchError, Supervisor
 APP_FIELD = Field(
     default=None,
     description=(
-        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim' or 'm150_sim' "
+        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim', 'm150_sim' or 'bd992_sim' "
         "(the simulator, for app_logs/app_call/app_methods). Optional when only one app is "
         "running; a simulator is never the default. There is at most one instance of each type."
     ),
@@ -68,6 +68,12 @@ CAN1 on vehicle/can0. It needs a flash image built outside the tree
 (M150_IMAGE, or extra_args ["--image", path]) and, for names, the image's ELF
 files (extra_args ["--symbols", "kernel.elf,app.elf"]). The same sim_* debugger
 tools drive it, plus sim_console for its log; the connector tools are the PDM's.
+
+bd992_sim boots a Trimble BD992's .timg (BD992_TIMG, or extra_args ["--timg",
+path]) on an emulated Zynq-7010: two Cortex-A9 cores, so sim_registers and
+sim_step follow one selected core (the one that stopped; sim_set name "core" to
+change it). CAN1 is on vehicle/can0. sim_console has what the serial ports
+printed; app_call methods serial / serial.send read and feed a port as hex.
 
 Launch a node when what you are looking at depends on it. A map widget with no
 map_server behind it draws its background and says "No reply from map_server",

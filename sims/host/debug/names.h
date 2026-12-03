@@ -3,7 +3,7 @@
 //   t                    simulated time, seconds
 //   pc sp r3 lr ...      the CPU's registers, by their assembler names (DebugTarget::registers lists them)
 //   SYMBOL  SYMBOL[k]    a byte of a firmware symbol, k bytes on
-//   SYMBOL.w .l .f       a 16-bit, 32-bit or single-precision value there (big-endian, as both CPUs are)
+//   SYMBOL.w .l .f       a 16-bit, 32-bit or single-precision value there, in the target's byte order
 //   $0100  0x0100        a byte at an address (and .w .l .f after it)
 //
 // and the device's own (DebugTarget::read_device_name): a connector's pins, decoded CAN signals, device registers.

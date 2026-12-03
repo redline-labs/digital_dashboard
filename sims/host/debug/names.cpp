@@ -76,7 +76,7 @@ std::optional<double> read_name(DebugTarget& target, const std::string& name, st
         }
         uint32_t v = 0;
         for (unsigned k = 0; k < mem->size; ++k) {
-            v = (v << 8) | bytes[k];
+            v = (v << 8) | bytes[target.little_endian() ? mem->size - 1 - k : k];
         }
         return mem->real ? double(std::bit_cast<float>(v)) : double(v);
     }
@@ -118,7 +118,8 @@ std::string set_name(DebugTarget& target, const std::string& name, const nlohman
         }
         uint8_t bytes[4];
         for (unsigned k = 0; k < mem->size; ++k) {
-            bytes[k] = uint8_t(bits >> (8 * (mem->size - 1 - k)));
+            const unsigned shift = target.little_endian() ? k : mem->size - 1 - k;
+            bytes[k] = uint8_t(bits >> (8 * shift));
         }
         return target.poke(mem->address, bytes, mem->size) ? "" : name + ": not writable";
     }
