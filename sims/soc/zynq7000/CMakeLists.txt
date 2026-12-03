@@ -2,6 +2,7 @@
 # Quad-SPI boot, the MPCore region (SCU, GIC, global and private timers), the SLCR, both UARTs, the L2 cache
 # controller, and storage stubs (model gaps) for the rest.
 add_library(zynq7000 STATIC
+    src/can.cpp
     src/devcfg.cpp
     src/gpio.cpp
     src/i2c.cpp

@@ -128,6 +128,16 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
     machine.add(devcfg);
     machine.map(map::kDevcfg, 0x1000, *devcfg);
 
+    const unsigned can_irq[2] = {irq::kCan0, irq::kCan1};
+    const uint32_t can_base[2] = {map::kCan0, map::kCan1};
+    for (size_t k = 0; k < 2; ++k) {
+        can[k] = std::make_shared<CanPs>("can" + std::to_string(k), cfg.can_ref_hz);
+        can[k]->irq = mpcore->line(can_irq[k]);
+        can[k]->attach(can_bus[k]);
+        machine.add(can[k]);
+        machine.map(can_base[k], 0x1000, *can[k]);
+    }
+
     l2c = std::make_shared<L2c310>();
     machine.add(l2c);
     machine.map(map::kL2c, 0x1000, *l2c);
@@ -144,7 +154,8 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
     }
     for (const Window& w : kWindows) {
         const std::string_view modelled[] = {"mpcore", "slcr", "uart0", "uart1", "l2c",  "ddrc", "devcfg", "i2c0",
-                                             "i2c1",   "qspi", "gpio",  "usb0",  "usb1", "gem0", "gem1"};
+                                             "i2c1",   "qspi", "gpio",  "usb0",  "usb1", "gem0", "gem1",
+                                             "can0",   "can1"};
         if (std::find(std::begin(modelled), std::end(modelled), w.name) == std::end(modelled)) {
             add_stub(w);
         }

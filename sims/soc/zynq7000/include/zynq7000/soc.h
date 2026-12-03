@@ -15,7 +15,7 @@
 //
 // Not yet modelled: Quad-SPI linear mode as a mode (the linear window is always mapped), the PL beyond devcfg's
 // configuration handshake,
-// TTC, SWDT, DMA, CAN and the rest -- stubs until the boot chain needs them.
+// TTC, SWDT, DMA and the rest -- stubs until the boot chain needs them.
 #pragma once
 
 #include <array>
@@ -25,8 +25,10 @@
 #include <vector>
 
 #include "armv7/machine.h"
+#include "common/can_bus.h"
 #include "common/registers.h"
 #include "zynq7000/boot_header.h"
+#include "zynq7000/can.h"
 #include "zynq7000/devcfg.h"
 #include "zynq7000/gpio.h"
 #include "zynq7000/i2c.h"
@@ -60,6 +62,7 @@ struct SocConfig {
     uint64_t quantum_cycles = 1000;
     uint32_t ddr_bytes = 0x20000000;           // what the board fits, up to 1 GB
     uint64_t uart_ref_hz = 100'000'000;        // UART_CLK_CTRL's output (not yet derived from the SLCR)
+    uint64_t can_ref_hz = 100'000'000;         // CAN_CLK_CTRL's output (likewise)
     uint32_t revision = 0;                     // PSS_IDCODE's revision field
     uint32_t boot_mode = kBootModeQspi;        // the mode pins
 };
@@ -83,6 +86,8 @@ class Zynq7010 {
     std::shared_ptr<Gpio> gpio;  // the board drives its inputs
     std::shared_ptr<Qspi> qspi;  // I/O mode; the board puts its flash on it
     std::shared_ptr<Devcfg> devcfg;
+    std::array<common::CanBus, 2> can_bus;  // the bus each controller is on; the board attaches the other nodes
+    std::array<std::shared_ptr<CanPs>, 2> can;
     std::shared_ptr<common::MmioDevice> l2c;  // the L2C-310: maintenance completes at once
     std::vector<std::shared_ptr<common::MmioDevice>> stubs;
 
