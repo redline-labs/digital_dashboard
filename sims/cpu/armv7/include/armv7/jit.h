@@ -152,13 +152,19 @@ class JitCache {
     }
 
     // The block for `key` at physical `pa`, or null if none is translated (or it was translated from another page).
-    Block* find(uint32_t key, uint32_t pa) const {
-        const ChainEntry* e = table_[(key >> 1) & (kChainTableSize - 1)];
-        if (e && e->key == key && e->pa_page == (pa >> 12)) {
-            return e->block;
+    // A block found past the table takes its slot back: the table holds the blocks last run, which is what a chained
+    // exit needs to find. Filled only by translation, it soon held only the last ones translated.
+    Block* find(uint32_t key, uint32_t pa) {
+        ChainEntry*& slot = table_[(key >> 1) & (kChainTableSize - 1)];
+        if (slot && slot->key == key && slot->pa_page == (pa >> 12)) {
+            return slot->block;
         }
         auto it = blocks_.find(key);
-        return (it != blocks_.end() && (it->second->pa >> 12) == (pa >> 12)) ? it->second.get() : nullptr;
+        if (it == blocks_.end() || (it->second->pa >> 12) != (pa >> 12)) {
+            return nullptr;
+        }
+        slot = &it->second->chain;
+        return it->second.get();
     }
     ChainEntry* const* table() const {
         return table_.data();

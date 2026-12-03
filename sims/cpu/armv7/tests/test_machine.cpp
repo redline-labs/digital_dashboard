@@ -1,7 +1,8 @@
 // The armv7 machine: the little-endian bus and its device windows, VFP transfers across a page into a device, VMSR
-// changing how the VFP after it runs, unaligned accesses by memory type, two cores in slices (a lock that holds, an
-// unlocked counter that races, WFE/SEV), interrupts waking WFI, code that rewrites itself under the block engine,
-// remapping, a device's event ending a slice, and snapshots. Each program-driven case runs on every engine and must agree.
+// changing how the VFP after it runs, the JIT's chain table, unaligned accesses by memory type, two cores in slices
+// (a lock that holds, an unlocked counter that races, WFE/SEV), interrupts waking WFI, code that rewrites itself under
+// the block engine, remapping, a device's event ending a slice, and snapshots. Each program-driven case runs on every
+// engine and must agree.
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -200,6 +201,30 @@ TEST(vmsr_changes_how_the_vfp_after_it_runs) {
         CHECK_EQ(s.s(4), 0xDEADBEEFu);  // the VFP disabled: undefined, so nothing written
         CHECK_EQ(s.fpscr, 0x00400000u | kFpscrIxc);
         CHECK_EQ(s.pc, kCode0 + 0x18);
+    }
+}
+
+// The chain table is direct-mapped, so a block translated later can take a hot block's slot. The hot block must get it
+// back when it next runs, or no exit can chain into it again: every turn of the loop below would go through the
+// engine loop.
+TEST(jit_block_evicted_from_the_chain_table_chains_again) {
+    auto m = make(Engine::Jit, 1);
+    const uint32_t loop = kCode0 + 0x20;
+    const uint32_t rival = loop + 2 * jit::kChainTableSize;  // the same slot: the table is indexed by key >> 1
+    put(*m, kCode0, mp::chain_after_eviction);
+    const uint32_t bx_lr[] = {0xE12FFF1Eu};
+    put(*m, rival, bx_lr);
+    CpuState& s = m->core(0).state;
+    const uint32_t turns = 3000;
+    s.r[4] = turns;
+    s.r[5] = rival;
+    m->run_until(10'000);
+    CHECK_EQ(s.r[2], 0u);
+    CHECK_EQ(s.pc, kCode0 + 0x18);  // asleep after the WFI
+    const jit::JitStatistics* js = m->jit_stats();
+    CHECK(js != nullptr);
+    if (js) {
+        CHECK(js->blocks_run < turns / 10);  // the loop's exits chain: the engine loop sees one entry per slice
     }
 }
 

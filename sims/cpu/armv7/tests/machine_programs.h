@@ -123,4 +123,19 @@ inline constexpr uint32_t vmsr_changes_how_vfp_runs[] = {
     0xeafffffd,  // +18 b 14 <.text+0x14>
 };
 
+// chain_after_eviction (A32)
+inline constexpr uint32_t chain_after_eviction[] = {
+    0xe3a02001,  // +00 mov r2, #1
+    0xeb000005,  // +04 bl 20 <loop>
+    0xe12fff35,  // +08 blx r5
+    0xe1a02004,  // +0c mov r2, r4
+    0xeb000002,  // +10 bl 20 <loop>
+    0xe320f003,  // +14 wfi
+    0xeafffffd,  // +18 b 14 <loop-0xc>
+    0x00000000,  // +1c andeq r0, r0, r0
+    0xe2522001,  // +20 subs r2, r2, #1
+    0x1afffffd,  // +24 bne 20 <loop>
+    0xe12fff1e,  // +28 bx lr
+};
+
 }  // namespace sim::armv7::machine_programs

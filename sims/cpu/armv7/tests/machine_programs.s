@@ -102,3 +102,18 @@
     vadd.f32 s4, s1, s2
 1:  wfi
     b 1b
+
+@@ chain_after_eviction arm
+    @ r4 = iterations; r5 = a `bx lr` whose block takes the chain table's slot of `loop`'s
+    mov r2, #1
+    bl loop            @ loop's block is translated (and run once)
+    blx r5             @ the other is translated after it, into the same slot
+    mov r2, r4
+    bl loop            @ loop again, many times: each turn chains only if loop has its slot back
+1:  wfi
+    b 1b
+    .org 0x20
+loop:
+    subs r2, r2, #1
+    bne loop
+    bx lr
