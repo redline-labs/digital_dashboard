@@ -72,16 +72,28 @@ enum class Vfp : uint8_t { Mla, Mls, Nmla, Nmls, Nmul, Mul, Add, Sub, Div, MovIm
 // The ones that raise floating-point exceptions: their block keeps the host's FPSR.
 constexpr Op kRaisesFpFlags[] = {Op::VMla, Op::VMls, Op::VNmla, Op::VNmls, Op::VNmul, Op::VMul, Op::VAdd, Op::VSub,
                                  Op::VDiv, Op::VSqrt, Op::VCmp, Op::VCmpe, Op::VCvtFF, Op::VCvtToFloat, Op::VCvtToInt};
-bool raises_fp_flags(Op op) {
-    return std::find(std::begin(kRaisesFpFlags), std::end(kRaisesFpFlags), op) != std::end(kRaisesFpFlags);
+// The Advanced SIMD floating point with a native form: three registers of the same length, f32, D or Q.
+bool neon_float_native(const Insn& in) {
+    if (in.op != Op::NeonThreeSame || in.size != 4) {
+        return false;
+    }
+    const auto op = static_cast<NeonOp>(in.sub);
+    return op == NeonOp::VaddF || op == NeonOp::VsubF || op == NeonOp::VmulF;
+}
+bool raises_fp_flags(const Insn& in) {
+    return std::find(std::begin(kRaisesFpFlags), std::end(kRaisesFpFlags), in.op) != std::end(kRaisesFpFlags) ||
+           neon_float_native(in);
 }
 
-// Generated VFP code runs in the host's mode, which must therefore be round to nearest with no FZ, DN, AH or FIZ.
+// Generated VFP code runs in the host's mode, which must therefore be round to nearest with no FZ, DN, AH or FIZ, and
+// Advanced SIMD in that mode with FZ and DN set, written over it: nothing else may be set either.
 bool host_fp_mode_is_default() {
     uint64_t fpcr = 0;
     asm volatile("mrs %0, fpcr" : "=r"(fpcr));
-    return (fpcr & 0x07C00007u) == 0;
+    return fpcr == 0;
 }
+// FPCR for Advanced SIMD floating point: ARM's "standard FPSCR value", FZ and DN with round to nearest.
+constexpr uint32_t kNeonFpcr = 0x03000000u;
 
 // ARM condition `cond` (0..13) as asmjit's code
 CondCode host_cond(uint32_t cond) {
@@ -108,7 +120,7 @@ class Translator {
         choose_cached();
         vfp_native_ = host_fp_mode_is_default();
         fp_flags_ = vfp_native_ && std::any_of(b_.insns.begin(), b_.insns.end(),
-                                               [](const Insn& in) { return raises_fp_flags(in.op); });
+                                               [](const Insn& in) { return raises_fp_flags(in); });
         prologue();
         exit_raw_ = a_.new_label();
         body_ = a_.new_label();
@@ -126,6 +138,7 @@ class Translator {
             pc_ = pc;
             next_ = pc + in.length;
             const bool last = k + 1 == n;
+            neon_mode(vfp_native_ && neon_float_native(in));
             if (native(in, last, &ended)) {
                 b_.native++;
                 last_native_ = true;
@@ -136,6 +149,7 @@ class Translator {
             }
             pc = next_;
         }
+        neon_mode(false);
         if (!ended) {
             // fell off the end (the block's size, its page, or a helper instruction that ends it): go on at the next.
             // After a helper (a CPSR write, an exception) the engine loop must look before anything runs.
@@ -226,6 +240,9 @@ class Translator {
         if (fp_flags_) {
             harvest_fp_flags();
         }
+        if (neon_fpcr_) {
+            a_.msr(imm(Predicate::SysReg::kFPCR), xzr);
+        }
     }
     void reload() {
         for (size_t k = 0; k < cached_.size(); ++k) {
@@ -235,6 +252,26 @@ class Translator {
         if (fp_flags_) {
             a_.msr(imm(Predicate::SysReg::kFPSR), xzr);
         }
+        if (neon_fpcr_) {
+            set_neon_fpcr();
+        }
+    }
+    // FPCR = Advanced SIMD's mode, or the host's own (zero), for the instructions from here on. A run of Advanced
+    // SIMD floating point between other instructions pays for two writes, which serialise; flush() and reload() put
+    // the host's mode back around a helper.
+    void neon_mode(bool on) {
+        if (on != neon_fpcr_) {
+            if (on) {
+                set_neon_fpcr();
+            } else {
+                a_.msr(imm(Predicate::SysReg::kFPCR), xzr);
+            }
+            neon_fpcr_ = on;
+        }
+    }
+    void set_neon_fpcr() {
+        a_.movz(w0, imm(kNeonFpcr >> 16), lsl(16));
+        a_.msr(imm(Predicate::SysReg::kFPCR), x0);
     }
     // The FPSCR |= the flags the block's VFP raised (IOC..IXC, IDC). The FPSR keeps them: ORing them twice is once.
     // In x0 and w1, which only carry a helper's arguments: an exit's flush() runs with the next key in w15.
@@ -479,6 +516,8 @@ class Translator {
             case Op::VCvtFF: return vfp_data(in, Vfp::CvtFF);
             case Op::VCvtToFloat: return vfp_data(in, Vfp::CvtToFloat);
             case Op::VCvtToInt: return vfp_data(in, Vfp::CvtToInt);
+            case Op::NeonThreeSame: return vfp_native_ && neon_float_native(in) && neon_float(in);
+            case Op::NeonLdStMulti: return neon_multiple(in);
             case Op::Undefined: case Op::Umull: case Op::Umlal: case Op::Smull: case Op::Smlal: case Op::Umaal:
             case Op::Mls: case Op::Smulxy: case Op::Smlaxy: case Op::Smulwy: case Op::Smlawy: case Op::Smlalxy:
             case Op::Smuad: case Op::Smusd: case Op::Smlad: case Op::Smlsd: case Op::Smlald: case Op::Smlsld:
@@ -492,10 +531,9 @@ class Translator {
             case Op::Mrs: case Op::Msr: case Op::Cps: case Op::Srs: case Op::Rfe: case Op::Setend: case Op::Svc:
             case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe: case Op::Wfi: case Op::Sev: case Op::Isb:
             case Op::Mcr: case Op::Mcrr: case Op::Mrrc: case Op::VMovCoreScalar: case Op::VMovScalarCore:
-            case Op::VMsr: case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonThreeSame: case Op::NeonThreeDiff:
-            case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc: case Op::NeonImm: case Op::NeonExt:
-            case Op::NeonTbl: case Op::NeonDup: case Op::NeonLdStMulti: case Op::NeonLdStLane: case Op::NeonLdStAll:
-            case Op::Count_:
+            case Op::VMsr: case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonThreeDiff: case Op::NeonScalar:
+            case Op::NeonShift: case Op::NeonMisc: case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl:
+            case Op::NeonDup: case Op::NeonLdStLane: case Op::NeonLdStAll: case Op::Count_:
                 return false;
         }
         return false;
@@ -1353,6 +1391,79 @@ class Translator {
         });
     }
 
+
+    // ------------------------------------------------------------------------------------------ Advanced SIMD
+
+    // VADD/VSUB/VMUL.F32 on D or Q registers: the host's vector instruction, in Advanced SIMD's mode (neon_mode()).
+    bool neon_float(const Insn& in) {
+        const bool quad = in.has(flag::kQuad);
+        const auto op = static_cast<NeonOp>(in.sub);
+        return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
+            a_.add(x15, kState, imm(kStateD));
+            const Vec n = quad ? q1 : d1, m = quad ? q2 : d2, r = quad ? q0 : d0;
+            a_.ldr(n, ptr(x15, int32_t(8 * in.rn)));
+            a_.ldr(m, ptr(x15, int32_t(8 * in.rm)));
+            const Vec vr = quad ? v0.s4() : v0.s2(), vn = quad ? v1.s4() : v1.s2(), vm = quad ? v2.s4() : v2.s2();
+            if (op == NeonOp::VaddF) {
+                a_.fadd(vr, vn, vm);
+            } else if (op == NeonOp::VsubF) {
+                a_.fsub(vr, vn, vm);
+            } else {
+                a_.fmul(vr, vn, vm);
+            }
+            a_.str(r, ptr(x15, int32_t(8 * in.rd)));
+        });
+    }
+
+    // VLDn/VSTn of multiple structures: each element moved where the interpreter moves it, in its order, when the
+    // whole transfer is on one page the software TLB holds; else the helper (alignment faults included).
+    bool neon_multiple(const Insn& in) {
+        if (!vfp_native_ || in.rn == 15) {
+            return false;
+        }
+        const bool load = static_cast<NeonOp>(in.sub) == NeonOp::Vld;
+        const uint32_t n = in.imm & 0xF, regs = (in.imm >> 4) & 0xF, inc = (in.imm >> 8) & 0xF, align = in.imm >> 16;
+        const unsigned esize = in.size;
+        const uint32_t bytes = regs * n * 8;
+        return vfp_guarded(in, kVfpEnabledBit, [&](const Label& slow) {
+            const Gp base = in_reg(in.rn, w9, 0);
+            a_.mov(w13, base);
+            if (align > 4) {
+                a_.tst(w13, imm(align - 1));
+                a_.b_ne(slow);
+            }
+            vfp_host_address(load, bytes, slow);  // word aligned, so every element is
+            a_.add(x15, kState, imm(kStateD));
+            uint32_t at = 0;
+            for (uint32_t r = 0; r < regs; ++r) {
+                for (uint32_t e = 0; e < 8 / esize; ++e) {
+                    for (uint32_t k = 0; k < n; ++k) {
+                        const auto reg = int32_t(8 * ((in.rd + r + k * inc) & 31) + esize * e);
+                        const auto mem = int32_t(at);
+                        const Gp v = esize == 8 ? x14 : w14;
+                        const Gp& from = load ? x16 : x15;
+                        const Gp& to = load ? x15 : x16;
+                        const int32_t from_at = load ? mem : reg, to_at = load ? reg : mem;
+                        switch (esize) {
+                            case 1: a_.ldrb(v, ptr(from, from_at)); a_.strb(v, ptr(to, to_at)); break;
+                            case 2: a_.ldrh(v, ptr(from, from_at)); a_.strh(v, ptr(to, to_at)); break;
+                            default: a_.ldr(v, ptr(from, from_at)); a_.str(v, ptr(to, to_at)); break;
+                        }
+                        at += esize;
+                    }
+                }
+            }
+            if (in.rm != 15) {
+                if (in.rm == 13) {
+                    a_.add(w12, base, imm(bytes));
+                } else {
+                    a_.add(w12, base, in_reg(in.rm, w10, 0));
+                }
+                commit(in.rn, w12);
+            }
+        });
+    }
+
     Assembler a_;
     Block& b_;
     std::vector<unsigned> cached_;
@@ -1364,6 +1475,7 @@ class Translator {
     bool last_native_ = true;
     bool vfp_native_ = false;  // the host's FP mode allows native VFP at all
     bool fp_flags_ = false;    // the block holds VFP that raises flags: it keeps the FPSR (flush, reload)
+    bool neon_fpcr_ = false;   // FPCR holds Advanced SIMD's mode here (neon_mode)
 };
 
 }  // namespace

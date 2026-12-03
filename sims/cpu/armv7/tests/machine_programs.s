@@ -117,3 +117,20 @@ loop:
     subs r2, r2, #1
     bne loop
     bx lr
+
+@@ neon_structures_and_float arm
+    @ r6, r7, r3: data; r2 = a post-index; r4 = misaligned for :64; q9, q10, d23, d24: operands (see the test).
+    @ Twice: the first pass fills the software TLB, so the second takes the JIT's fast paths.
+    mov r5, #2
+2:  mov r0, r6
+    mov r1, r7
+    vld2.32 {d0-d3}, [r0]!
+    vst1.8 {d4}, [r1], r2
+    vld1.64 {d6-d7}, [r3:128]
+    vld1.32 {d8}, [r4:64]          @ an alignment fault: the data abort returns past it
+    vadd.f32 q8, q9, q10
+    vmul.f32 d22, d23, d24
+    subs r5, r5, #1
+    bne 2b
+1:  wfi
+    b 1b

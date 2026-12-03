@@ -11,8 +11,9 @@
 //
 // The guest registers live in the CpuState; a block keeps the CPSR and the core registers it uses most in host
 // registers, loaded at its body and written back at every exit and around every step-helper call. The integer data
-// processing without a register-specified shift, MOVW/MOVT, the single loads and stores, the branches and the scalar
-// VFP (below) have a native form; everything else is run by the step helper, which calls execute_insn. A load or store looks its page up in the
+// processing without a register-specified shift, MOVW/MOVT, the single loads and stores, the branches, the scalar
+// VFP, Advanced SIMD's f32 add, subtract and multiply, and its loads and stores of multiple structures (below) have a
+// native form; everything else is run by the step helper, which calls execute_insn. A load or store looks its page up in the
 // core's software TLB inline; on a miss (a device, an unaligned access, a fault, a watched page, a page of code, a
 // global monitor that a store may clear) the whole instruction goes to the step helper instead -- nothing has been done
 // yet, so the interpreter runs it as if the block were not there.
@@ -33,6 +34,10 @@
 // FZ, no DN; anything else goes to the helper. The flags accumulate in the host's FPSR across a block: a block with
 // such an instruction clears it on entry and after each helper call (the host's own code raises flags too), and ORs
 // it into the guest's FPSCR wherever it hands the CpuState back.
+//
+// Advanced SIMD floating point runs in ARM's "standard FPSCR value" (flush to zero, default NaN), which is an FPCR
+// value on the host: a run of those instructions sets it and the next other instruction puts zero back, as does every
+// exit and helper call, so no host code ever runs in it.
 //
 // On hosts other than AArch64 host_supported() is false and the machine runs the block engine instead.
 #pragma once

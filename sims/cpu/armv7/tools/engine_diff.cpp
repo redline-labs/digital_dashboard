@@ -10,7 +10,8 @@
 // VFP's enable not always the defaults, which the JIT's native VFP depends on. Exceptions return: an undefined instruction
 // or an SVC to the next instruction, a data abort past the access, a prefetch abort to the start of the core's code.
 // Both machines run to the same sequence of random times (with a random slice length, so the cores interleave at
-// different points), and every register of both cores, their cycle counts and all of RAM are compared after each.
+// different points), and every register of both cores, their cycle counts, all of RAM and the host's FPCR are
+// compared after each.
 // `broken` flips one register bit part-way through on the second machine: the checker must catch it (the test
 // expects a failure), or a checker that cannot fail would prove nothing.
 #include <algorithm>
@@ -59,34 +60,57 @@ struct Case {
     uint64_t quantum = 1000;
 };
 
-// A word from the VFP's part of the encoding space (coprocessor 10/11): ARM's 110x (loads, stores, 64-bit moves) and
-// 1110 (data processing, 32-bit moves), as Thumb encodes them when `thumb`. A quarter are one of the narrow forms
-// random bits would seldom make: fixed bits from `value` where `fixed` has them, the rest (registers, sizes) random.
+// A floating-point word: from the VFP's part of the encoding space (coprocessor 10/11, ARM's 110x and 1110), or one
+// of the narrow forms random bits would seldom make -- fixed bits from `value` where `fixed` has them, the rest
+// (registers, sizes, alignment) random -- including the Advanced SIMD ones the JIT runs natively. As Thumb encodes
+// each when `thumb`.
 uint32_t vfp_word(std::mt19937_64& rng, bool thumb) {
+    enum class Space : uint8_t { Coprocessor, SimdData, SimdLoadStore };
     struct Form {
         uint32_t fixed, value;
+        Space space;
     };
     static constexpr Form kForms[] = {
-        {0x0FFF0FFFu, 0x0EF10A10u},  // VMRS Rt, FPSCR (Rt = 15: APSR_nzcv)
-        {0x0FBE0E50u, 0x0EBC0A40u},  // VCVT{R} to a signed or unsigned integer
-        {0x0FBF0E50u, 0x0EB80A40u},  // VCVT from a signed or unsigned integer
-        {0x0FBE0E50u, 0x0EB40A40u},  // VCMP{E}, with a register or with zero
-        {0x0FBF0ED0u, 0x0EB70AC0u},  // VCVT between single and double
-        {0x0FE00F7Fu, 0x0E000A10u},  // VMOV between a core register and an S register
-        {0x0FE00ED0u, 0x0C400A10u},  // VMOV between two core registers and a D or two S registers
+        {0x0FFF0FFFu, 0x0EF10A10u, Space::Coprocessor},    // VMRS Rt, FPSCR (Rt = 15: APSR_nzcv)
+        {0x0FBE0E50u, 0x0EBC0A40u, Space::Coprocessor},    // VCVT{R} to a signed or unsigned integer
+        {0x0FBF0E50u, 0x0EB80A40u, Space::Coprocessor},    // VCVT from a signed or unsigned integer
+        {0x0FBE0E50u, 0x0EB40A40u, Space::Coprocessor},    // VCMP{E}, with a register or with zero
+        {0x0FBF0ED0u, 0x0EB70AC0u, Space::Coprocessor},    // VCVT between single and double
+        {0x0FE00F7Fu, 0x0E000A10u, Space::Coprocessor},    // VMOV between a core register and an S register
+        {0x0FE00ED0u, 0x0C400A10u, Space::Coprocessor},    // VMOV between two core registers and a D or two S
+        {0xFFB00F10u, 0xF2000D00u, Space::SimdData},       // VADD.F32, D or Q
+        {0xFFB00F10u, 0xF2200D00u, Space::SimdData},       // VSUB.F32
+        {0xFFB00F10u, 0xF3000D10u, Space::SimdData},       // VMUL.F32
+        {0xFF900000u, 0xF4000000u, Space::SimdLoadStore},  // VLDn/VSTn, multiple structures
     };
     auto w = static_cast<uint32_t>(rng());
+    Space space = Space::Coprocessor;
     if (rng() % 4 == 0) {
         const Form& f = kForms[rng() % std::size(kForms)];
         w = (w & ~f.fixed) | f.value;
+        space = f.space;
     } else {
-        const uint32_t space = (w & 0x40000000u) ? 0x0C000000u : 0x0E000000u;  // 110x or 1110
-        w = (w & ~0x0F000E00u) | space | (space == 0x0C000000u ? (w & 0x01000000u) : 0u) | 0x00000A00u;
+        const uint32_t top = (w & 0x40000000u) ? 0x0C000000u : 0x0E000000u;  // 110x or 1110
+        w = (w & ~0x0F000E00u) | top | (top == 0x0C000000u ? (w & 0x01000000u) : 0u) | 0x00000A00u;
     }
-    if (thumb) {  // the same encoding with 1110 for its condition, first halfword first
-        return (0xE000u | ((w >> 16) & 0x0FFFu)) | (w & 0xFFFFu) << 16;
+    switch (space) {
+        case Space::Coprocessor:  // Thumb: 1110 for the condition, first halfword first
+            if (thumb) {
+                return (0xE000u | ((w >> 16) & 0x0FFFu)) | (w & 0xFFFFu) << 16;
+            }
+            return (w & 0xF0000000u) == 0xF0000000u ? (w & 0x0FFFFFFFu) | 0xE0000000u : w;
+        case Space::SimdData:  // ARM 1111 001U, Thumb 111U 1111
+            if (thumb) {
+                return (0xEF00u | ((w >> 12) & 0x1000u) | ((w >> 16) & 0xFFu)) | (w & 0xFFFFu) << 16;
+            }
+            return w;
+        case Space::SimdLoadStore:  // ARM 1111 0100, Thumb 1111 1001
+            if (thumb) {
+                return (0xF900u | ((w >> 16) & 0xFFu)) | (w & 0xFFFFu) << 16;
+            }
+            return w;
     }
-    return (w & 0xF0000000u) == 0xF0000000u ? (w & 0x0FFFFFFFu) | 0xE0000000u : w;
+    return w;
 }
 
 // D register contents worth computing on: zeros, infinities, NaNs of both kinds, denormals, the edges of the normal
@@ -127,6 +151,9 @@ Case make_case(std::mt19937_64& rng) {
         }
         for (uint32_t& r : c.regs[k]) {
             r = (rng() & 1) ? static_cast<uint32_t>(rng() % kRamSize) : static_cast<uint32_t>(rng());
+            if (fp && r < kRamSize && (rng() & 1)) {
+                r &= ~3u;  // word aligned, as the transfers' fast paths need
+            }
         }
         for (uint64_t& v : c.d[k]) v = fp ? fp_value(rng) : rng();
         if (fp) {
@@ -172,7 +199,23 @@ std::unique_ptr<Machine> make_machine(Engine engine, const Case& c) {
     return m;
 }
 
+// The host's floating-point mode. The JIT changes it for Advanced SIMD and must put it back: left changed, it would
+// change every engine's arithmetic alike (they share the thread), so comparing them could never show it.
+uint64_t host_fpcr() {
+#if defined(__aarch64__)
+    uint64_t v = 0;
+    asm volatile("mrs %0, fpcr" : "=r"(v));
+    return v;
+#else
+    return 0;
+#endif
+}
+
 bool compare(Machine& a, Machine& b, std::string* why) {
+    if (const uint64_t fpcr = host_fpcr(); fpcr != 0) {
+        *why = "the host's FPCR was left at " + std::to_string(fpcr);
+        return false;
+    }
     char buf[256];
     for (unsigned k = 0; k < 2; ++k) {
         const CpuState& x = a.core(k).state;

@@ -138,4 +138,21 @@ inline constexpr uint32_t chain_after_eviction[] = {
     0xe12fff1e,  // +28 bx lr
 };
 
+// neon_structures_and_float (A32)
+inline constexpr uint32_t neon_structures_and_float[] = {
+    0xe3a05002,  // +00 mov r5, #2
+    0xe1a00006,  // +04 mov r0, r6
+    0xe1a01007,  // +08 mov r1, r7
+    0xf420038d,  // +0c vld2.32 {d0-d3}, [r0]!
+    0xf4014702,  // +10 vst1.8 {d4}, [r1], r2
+    0xf4236aef,  // +14 vld1.64 {d6-d7}, [r3 :128]
+    0xf424879f,  // +18 vld1.32 {d8}, [r4 :64]
+    0xf2420de4,  // +1c vadd.f32 q8, q9, q10
+    0xf3476db8,  // +20 vmul.f32 d22, d23, d24
+    0xe2555001,  // +24 subs r5, r5, #1
+    0x1afffff5,  // +28 bne 4 <.text+0x4>
+    0xe320f003,  // +2c wfi
+    0xeafffffd,  // +30 b 2c <.text+0x2c>
+};
+
 }  // namespace sim::armv7::machine_programs

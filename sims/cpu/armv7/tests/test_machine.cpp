@@ -1,5 +1,5 @@
 // The armv7 machine: the little-endian bus and its device windows, VFP transfers across a page into a device, VMSR
-// changing how the VFP after it runs, the JIT's chain table, unaligned accesses by memory type, two cores in slices
+// changing how the VFP after it runs, Advanced SIMD structures and floating point, the JIT's chain table, unaligned accesses by memory type, two cores in slices
 // (a lock that holds, an unlocked counter that races, WFE/SEV), interrupts waking WFI, code that rewrites itself under
 // the block engine, remapping, a device's event ending a slice, and snapshots. Each program-driven case runs on every
 // engine and must agree.
@@ -225,6 +225,59 @@ TEST(jit_block_evicted_from_the_chain_table_chains_again) {
     CHECK(js != nullptr);
     if (js) {
         CHECK(js->blocks_run < turns / 10);  // the loop's exits chain: the engine loop sees one entry per slice
+    }
+}
+
+// Advanced SIMD: VLD2 de-interleaving with writeback, VST1 with a register post-index, an aligned VLD1 and a misaligned
+// one that faults, and floating point in the standard FPSCR value (flush to zero, default NaN), whatever the FPSCR's
+// own mode -- the JIT runs these natively, the rest of the time in the host's mode.
+TEST(neon_structures_and_float_agree_on_every_engine) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        const uint32_t data_abort_returns[] = {0xE25EF004u};  // subs pc, lr, #4: on past the access
+        put(*m, kVectors + 0x10, data_abort_returns);
+        put(*m, kCode0, mp::neon_structures_and_float);
+        const uint32_t words[] = {0x100, 0x101, 0x102, 0x103, 0x104, 0x105, 0x106, 0x107};
+        put(*m, kData, words);
+        const uint32_t pair[] = {0xA0, 0xA1, 0xA2, 0xA3};
+        put(*m, kData + 0x200, pair);
+        CpuState& s = m->core(0).state;
+        s.cp15.cpacr = 0x00F00000;
+        s.fpexc = kFpexcEn;
+        s.r[6] = kData;
+        s.r[7] = kData + 0x100;
+        s.r[2] = 3;
+        s.r[3] = kData + 0x200;
+        s.r[4] = kData + 0x304;
+        s.d[4] = 0x0807060504030201ull;
+        s.d[8] = 0x5555555555555555ull;
+        s.d[18] = 0x3F80000000000001ull;  // q9 = {denormal, 1.0, signalling NaN, 2.0}
+        s.d[19] = 0x400000007F800001ull;
+        s.d[20] = 0x3F8000003F800000ull;  // q10 = {1.0, 1.0, 1.0, denormal}
+        s.d[21] = 0x000000013F800000ull;
+        s.d[23] = 0x4040000000800000ull;  // {the smallest normal, 3.0} * {0.5, 0.5}
+        s.d[24] = 0x3F0000003F000000ull;
+        m->run_until(500);
+        // VLD2 {d0-d3}: structure k of element e of register r goes to d[r + 2k]
+        CHECK_EQ(s.d[0], 0x0000010200000100ull);
+        CHECK_EQ(s.d[1], 0x0000010600000104ull);
+        CHECK_EQ(s.d[2], 0x0000010300000101ull);
+        CHECK_EQ(s.d[3], 0x0000010700000105ull);
+        CHECK_EQ(s.r[0], kData + 32);
+        CHECK_EQ(word(*m, kData + 0x100), 0x04030201u);
+        CHECK_EQ(word(*m, kData + 0x104), 0x08070605u);
+        CHECK_EQ(s.r[1], kData + 0x103);
+        CHECK_EQ(s.d[6], 0x000000A1000000A0ull);
+        CHECK_EQ(s.d[7], 0x000000A3000000A2ull);
+        CHECK_EQ(s.d[8], 0x5555555555555555ull);  // misaligned for :64: faulted, nothing loaded
+        CHECK_EQ(s.cp15.dfar, kData + 0x304);
+        // denormal inputs are zeros (IDC), a NaN is the default NaN (IOC)
+        CHECK_EQ(s.d[16], 0x400000003F800000ull);
+        CHECK_EQ(s.d[17], 0x400000007FC00000ull);
+        // a tiny product is a zero with Underflow alone
+        CHECK_EQ(s.d[22], 0x3FC0000000000000ull);
+        CHECK_EQ(s.fpscr, kFpscrIdc | kFpscrIoc | kFpscrUfc);
+        CHECK_EQ(s.pc, kCode0 + 0x30);  // asleep after the WFI
     }
 }
 
