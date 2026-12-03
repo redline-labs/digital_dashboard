@@ -7,7 +7,11 @@
 //   MIO 9        pulled high on the board; low makes the boot monitor stay in its own mode instead of starting the
 //                application.
 //   I2C 1        the RF front ends at 0x31-0x33 and 0x35-0x36, as registers that hold what is written (status reads
-//                ready). The EEPROMs at 0x50-0x52 and the parts at 0x41 and 0x48 are not fitted yet: they NACK.
+//                ready). Three 256-byte EUI-48 EEPROMs at 0x50-0x52, each holding a MAC address at 0xFA-0xFF in its
+//                write-protected upper half: 0x50's is the Ethernet MAC's, 0x51's and 0x52's the USB network
+//                interface's two ends (0x52's is also the unit's identity). The lower half takes what is written.
+//                The unit's real addresses are its own; these are locally administered (kMacs). A temperature
+//                sensor at 0x48 reads 25 C. The part at 0x41 is not fitted: it NACKs.
 //   PL           what the bitstream devcfg loads puts there: a baseband per antenna, at kBaseband[0] and
 //                kBaseband[1] (each one's identification register at +0 reads kBasebandId; the receiver is
 //                dual-antenna, and with the second absent the firmware still lays its channels out for two antennas,
@@ -52,6 +56,12 @@ inline constexpr unsigned kEpochIrq = 0;                  // PL interrupt of the
 inline constexpr uint64_t kPlUartRefHz = 100'000'000;     // assumed: the AXI clock
 inline constexpr unsigned kPhyAddress = 0;
 inline constexpr uint32_t kPhyId = 0x00221622;  // KSZ9031RNX: Micrel's OUI, model 0x22, revision 2
+inline constexpr uint8_t kEepromAddress = 0x50, kEeproms = 3, kMacOffset = 0xFA, kTempSensorAddress = 0x48;
+inline constexpr std::array<std::array<uint8_t, 6>, kEeproms> kMacs{{
+    {0x02, 0x00, 0x5E, 0x10, 0x00, 0x01},
+    {0x02, 0x00, 0x5E, 0x10, 0x00, 0x02},
+    {0x02, 0x00, 0x5E, 0x10, 0x00, 0x03},
+}};
 inline constexpr std::array<uint8_t, 5> kRfAddresses = {0x31, 0x32, 0x33, 0x35, 0x36};
 
 struct BoardConfig {
@@ -71,9 +81,11 @@ class Board {
     std::vector<std::shared_ptr<PlWindow>> pl;
     std::shared_ptr<BasebandEpochPage> epoch;  // the OS tick, once the receiver runs
     std::vector<std::unique_ptr<devices::I2cRegisters>> rf;
+    std::vector<std::unique_ptr<devices::I2cRegisters>> eeprom;
+    std::unique_ptr<devices::I2cRegisters> temperature;
     devices::EthPhy phy{"phy", kPhyId};
 
-    // The parts outside the SoC that hold state (the RF registers, the PHY), for snapshots.
+    // The parts outside the SoC that hold state (the RF registers, the EEPROMs, the PHY), for snapshots.
     void save_parts(std::vector<uint8_t>& out) const;
     void load_parts(const uint8_t*& in);
 

@@ -57,6 +57,18 @@ Board::Board(BoardConfig config)
         rf.push_back(std::make_unique<devices::I2cRegisters>("rf"));
         soc.i2c[1]->bus.attach(address, *rf.back());
     }
+    for (uint8_t k = 0; k < kEeproms; ++k) {
+        std::vector<std::pair<uint8_t, uint8_t>> fixed;  // the upper half is write-protected
+        for (unsigned at = 0x80; at < 0x100; ++at) {
+            fixed.emplace_back(static_cast<uint8_t>(at), at >= kMacOffset ? kMacs[k][at - kMacOffset] : 0xFF);
+        }
+        eeprom.push_back(std::make_unique<devices::I2cRegisters>("eeprom" + std::to_string(k), 0xFF, fixed));
+        soc.i2c[1]->bus.attach(static_cast<uint8_t>(kEepromAddress + k), *eeprom.back());
+    }
+    // a temperature register (pointer 0) of 25 C: a 12-bit count of 1/16 C, left-justified, most significant first
+    temperature = std::make_unique<devices::I2cRegisters>("temperature", 0, std::vector<std::pair<uint8_t, uint8_t>>{
+                                                                                {0x00, 0x19}, {0x01, 0x00}});
+    soc.i2c[1]->bus.attach(kTempSensorAddress, *temperature);
     soc.gpio->set_input(kBootStrapPin, true);
 
     soc.gem[0]->mdio_read = [this](unsigned address, unsigned reg) -> std::optional<uint16_t> {
@@ -76,12 +88,18 @@ void Board::save_parts(std::vector<uint8_t>& out) const {
     for (const auto& r : rf) {
         r->save(out);
     }
+    for (const auto& e : eeprom) {
+        e->save(out);
+    }
     phy.save(out);
 }
 
 void Board::load_parts(const uint8_t*& in) {
     for (const auto& r : rf) {
         r->load(in);
+    }
+    for (const auto& e : eeprom) {
+        e->load(in);
     }
     phy.load(in);
 }

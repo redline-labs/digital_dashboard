@@ -33,6 +33,11 @@ add_executable(bd992_sim_test_can tests/test_can.cpp)
 target_link_libraries(bd992_sim_test_can PRIVATE bd992_sim_board mctest)
 add_project_test(TARGET bd992_sim_test_can LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
 
+# The firmware's Ethernet: its MAC from the EEPROM, a DHCP DISCOVER on the wire. Slow; skips without BD992_TIMG.
+add_executable(bd992_sim_test_ethernet tests/test_ethernet.cpp)
+target_link_libraries(bd992_sim_test_ethernet PRIVATE bd992_sim_board mctest)
+add_project_test(TARGET bd992_sim_test_ethernet LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+
 # The JIT held to the block engine on the vendor's firmware, register for register, into the application. Slow;
 # skips without BD992_TIMG.
 add_executable(bd992_sim_test_engines tests/test_engines.cpp)

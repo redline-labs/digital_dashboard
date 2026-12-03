@@ -71,13 +71,30 @@ TEST(bd992_boot_strap_reads_high) {
     CHECK((rd(b, kGpio + 0x060) & (1u << bd992::kBootStrapPin)) != 0);
 }
 
-TEST(bd992_rf_parts_answer_and_the_eeproms_are_absent) {
+TEST(bd992_i2c_parts_answer_and_the_eeproms_hold_their_macs) {
     Board b;
     b.power_on();
     for (uint8_t a : bd992::kRfAddresses) {
         CHECK(i2c_write(b, a));
     }
-    CHECK(!i2c_write(b, 0x50));
+    for (uint8_t k = 0; k < bd992::kEeproms; ++k) {
+        CHECK(i2c_write(b, static_cast<uint8_t>(bd992::kEepromAddress + k)));
+        devices::I2cRegisters& e = *b.eeprom[k];
+        for (uint8_t j = 0; j < 6; ++j) {
+            CHECK_EQ(e.reg(static_cast<uint8_t>(bd992::kMacOffset + j)), bd992::kMacs[k][j]);
+        }
+        // the upper half is write-protected; the lower half (where a fatal record goes) is not
+        CHECK(e.start(false) && e.write(bd992::kMacOffset) && e.write(0x00));
+        e.stop();
+        CHECK_EQ(e.reg(bd992::kMacOffset), bd992::kMacs[k][0]);
+        CHECK(e.start(false) && e.write(0x00) && e.write(0x5A));
+        e.stop();
+        CHECK_EQ(e.reg(0x00), 0x5Au);
+        CHECK_EQ(e.reg(0x01), 0xFFu);
+    }
+    CHECK(i2c_write(b, bd992::kTempSensorAddress));
+    CHECK_EQ(b.temperature->reg(0), 0x19u);  // 25 C
+    CHECK(!i2c_write(b, 0x41));
     CHECK(!i2c_write(b, 0x34));
 }
 
