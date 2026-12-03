@@ -1,8 +1,10 @@
 // The PS peripherals the boot chain programs, through their registers on the SoC's bus with no program running:
 // devcfg's PL-configuration handshake and PCAP DMA, the I2C controller's transfers to parts on its bus, the Quad-SPI
-// controller's FIFOs and chip select in I/O mode, and the GPIO pins and interrupts.
+// controller's FIFOs and chip select in I/O mode, the GPIO pins and interrupts, CAN, the DMA controller's programs
+// (and what makes them fault), and the SD controller with nothing in its slot.
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
@@ -455,4 +457,174 @@ TEST(zynq7000_can_snoop_listens_only_and_sleep_wakes_on_traffic) {
     CHECK_EQ(rd(soc, kCan + can::kSr) & can::kSrConfig, can::kSrConfig);
     CHECK_EQ(rd(soc, kCan + can::kBrpr), 0u);
     CHECK_EQ(rd(soc, kCan + can::kRxFifo), 0u);
+}
+
+namespace {
+
+void put_bytes(Zynq7010& soc, uint32_t pa, std::initializer_list<uint8_t> bytes) {
+    for (uint8_t b : bytes) {
+        CHECK(soc.machine.bus_write(pa++, 1, b));
+    }
+}
+
+void put32(Zynq7010& soc, uint32_t pa, uint32_t v) {
+    put_bytes(soc, pa, {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)});
+}
+
+// DMAMOV rd, imm32
+void dmamov(Zynq7010& soc, uint32_t& pc, uint8_t rd, uint32_t v) {
+    put_bytes(soc, pc, {0xBC, rd});
+    put32(soc, pc + 2, v);
+    pc += 6;
+}
+
+constexpr uint32_t kDmac = map::kDmacSecure;
+
+void dmago(Zynq7010& soc, unsigned channel, uint32_t program) {
+    wr(soc, kDmac + 0xD08, (channel << 24) | (0xA0u << 16));
+    wr(soc, kDmac + 0xD0C, program);
+    wr(soc, kDmac + 0xD04, 0);
+}
+
+bool gic_pending(Zynq7010& soc, unsigned id) {
+    return (rd(soc, map::kMpCore + 0x1200 + 4 * (id / 32)) >> (id % 32) & 1) != 0;
+}
+
+}  // namespace
+
+TEST(zynq7000_dmac_runs_a_memory_to_memory_program_and_signals) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    constexpr uint32_t kProgram = 0x1000, kSrc = 0x2000, kDst = 0x3000;
+    for (uint32_t k = 0; k < 64; ++k) {
+        CHECK(soc.machine.bus_write(kSrc + k, 1, 0xA0 + k));
+    }
+    // 4-byte beats, 4 to a burst, both addresses incrementing; four bursts: 64 bytes
+    const uint32_t ccr = 1u | (2u << 1) | (3u << 4) | (1u << 14) | (2u << 15) | (3u << 18);
+    uint32_t pc = kProgram;
+    dmamov(soc, pc, 1, ccr);
+    dmamov(soc, pc, 0, kSrc);
+    dmamov(soc, pc, 2, kDst);
+    put_bytes(soc, pc, {0x20, 3, 0x04, 0x08, 0x38, 2, 0x34, 0 << 3, 0x00});  // LP 4, LD, ST, LPEND, SEV 0, END
+    wr(soc, kDmac + 0x020, 1);  // INTEN: event 0 is an interrupt
+    dmago(soc, 0, kProgram);
+    for (uint32_t k = 0; k < 64; ++k) {
+        uint32_t v = 0;
+        CHECK(soc.machine.bus_read(kDst + k, 1, &v) && v == 0xA0 + k);
+    }
+    uint32_t after = 0;
+    CHECK(soc.machine.bus_read(kDst + 64, 1, &after) && after == 0);
+    CHECK_EQ(rd(soc, kDmac + 0x100) & 0xF, 0u);           // CSR0: stopped
+    CHECK_EQ(rd(soc, kDmac + 0x104), pc + 9);              // CPC0: past DMAEND
+    CHECK_EQ(rd(soc, kDmac + 0x400), kSrc + 64);           // SAR0
+    CHECK_EQ(rd(soc, kDmac + 0x404), kDst + 64);           // DAR0
+    CHECK_EQ(rd(soc, kDmac + 0x028), 1u);                  // INTMIS
+    CHECK(gic_pending(soc, irq::kDmac0));
+    wr(soc, kDmac + 0x02C, 1);                              // INTCLR
+    CHECK_EQ(rd(soc, kDmac + 0x024), 0u);
+    CHECK(!gic_pending(soc, irq::kDmac0));
+    CHECK_EQ(soc.dmac->bytes_moved(), uint64_t{64});
+    // event 5 raises the second group's line (72-75)
+    pc = kProgram + 0x100;
+    put_bytes(soc, pc, {0x34, 5 << 3, 0x00});
+    wr(soc, kDmac + 0x020, 1u << 5);
+    dmago(soc, 1, pc);
+    CHECK(gic_pending(soc, irq::kDmac4 + 1));
+}
+
+TEST(zynq7000_dmac_faults_on_what_it_cannot_run) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    // an undefined instruction
+    put_bytes(soc, 0x1000, {0x18, 0xFF});
+    dmago(soc, 0, 0x1000);
+    CHECK_EQ(rd(soc, kDmac + 0x100) & 0xF, 15u);  // faulting
+    CHECK_EQ(rd(soc, kDmac + 0x104), 0x1001u);     // at the instruction
+    CHECK_EQ(rd(soc, kDmac + 0x034), 1u);          // FSRC
+    CHECK_EQ(rd(soc, kDmac + 0x040) & 1u, 1u);     // FTR0: undefined instruction
+    CHECK(gic_pending(soc, irq::kDmacAbort));
+    // DMAGO on a channel that has not been killed does nothing
+    put_bytes(soc, 0x1100, {0x00});
+    dmago(soc, 0, 0x1100);
+    CHECK_EQ(rd(soc, kDmac + 0x100) & 0xF, 15u);
+    // a peripheral request (DMAWFP) on another channel
+    put_bytes(soc, 0x1200, {0x30, 0x00, 0x00});
+    dmago(soc, 1, 0x1200);
+    CHECK_EQ(rd(soc, kDmac + 0x044) & (1u << 6), 1u << 6);
+    // a load from where nothing answers
+    uint32_t pc = 0x1300;
+    dmamov(soc, pc, 1, 0);
+    dmamov(soc, pc, 0, 0x40000000);  // the PL's port: nothing mapped on a bare SoC
+    put_bytes(soc, pc, {0x04, 0x00});
+    dmago(soc, 2, 0x1300);
+    CHECK_EQ(rd(soc, kDmac + 0x048) & (1u << 18), 1u << 18);
+    // a program counter where nothing answers
+    dmago(soc, 3, 0x40000000);
+    CHECK_EQ(rd(soc, kDmac + 0x04C) & (1u << 16), 1u << 16);
+    // a store with nothing loaded
+    put_bytes(soc, 0x1400, {0x08, 0x00});
+    dmago(soc, 4, 0x1400);
+    CHECK_EQ(rd(soc, kDmac + 0x050) & (1u << 12), 1u << 12);
+    CHECK_EQ(rd(soc, kDmac + 0x034), 0x1Fu);
+    // DMAKILL through the debug interface stops a channel; the abort line drops with the last fault
+    for (unsigned n = 0; n < 5; ++n) {
+        wr(soc, kDmac + 0xD08, (n << 8) | (0x01u << 16) | 1u);
+        wr(soc, kDmac + 0xD04, 0);
+    }
+    CHECK_EQ(rd(soc, kDmac + 0x034), 0u);
+    CHECK(!gic_pending(soc, irq::kDmacAbort));
+}
+
+TEST(zynq7000_dmac_waits_for_an_event) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    put_bytes(soc, 0x1000, {0x36, 3 << 3, 0x34, 0 << 3, 0x00});  // WFE 3, SEV 0, END
+    wr(soc, kDmac + 0x020, 1);
+    dmago(soc, 0, 0x1000);
+    CHECK_EQ(rd(soc, kDmac + 0x100), 4u | (3u << 4));  // waiting for event 3
+    CHECK(!gic_pending(soc, irq::kDmac0));
+    wr(soc, kDmac + 0xD08, (0x34u << 16) | ((3u << 3) << 24));  // DMASEV 3 from the debug interface
+    wr(soc, kDmac + 0xD04, 0);
+    CHECK_EQ(rd(soc, kDmac + 0x100) & 0xF, 0u);
+    CHECK(gic_pending(soc, irq::kDmac0));
+}
+
+TEST(zynq7000_sd_controller_with_an_empty_slot) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    constexpr uint32_t kSd = map::kSdio1;
+    CHECK_EQ(rd(soc, kSd + 0x24) & (1u << 16), 0u);  // PRESENT_STATE: no card inserted
+    wr(soc, kSd + 0x2C, 1u);                          // internal clock enable
+    CHECK_EQ(rd(soc, kSd + 0x2C) & 3u, 3u);           // ... and stable
+    wr(soc, kSd + 0x34, 0xFFFF00FFu);                 // status enables
+    wr(soc, kSd + 0x38, 1u << 16);                    // signal the command timeout
+    wr(soc, kSd + 0x0C, (8u << 24) | (0x1Au << 16));  // CMD8
+    CHECK_EQ(rd(soc, kSd + 0x30) & ((1u << 16) | (1u << 15)), (1u << 16) | (1u << 15));
+    CHECK(gic_pending(soc, irq::kSdio1));
+    wr(soc, kSd + 0x30, 1u << 16);  // write one to clear
+    CHECK_EQ(rd(soc, kSd + 0x30), 0u);
+    CHECK(!gic_pending(soc, irq::kSdio1));
+    CHECK_EQ(soc.sd[1]->commands(), uint64_t{1});
+    // a software reset of everything clears the registers and reads back clear
+    wr(soc, kSd + 0x2C, (1u << 24) | 1u);
+    CHECK_EQ(rd(soc, kSd + 0x2C), 0u);
+    CHECK_EQ(rd(soc, kSd + 0x34), 0u);
+    CHECK_EQ(rd(soc, kSd + 0xFC) >> 16, 0x8901u);  // SDHCI 2.0
+}
+
+TEST(zynq7000_dmac_adds_to_an_address_either_way) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    uint32_t pc = 0x1000;
+    dmamov(soc, pc, 0, 0x100);
+    dmamov(soc, pc, 2, 0x200);
+    put_bytes(soc, pc, {0x54, 0x10, 0x00, 0x5E, 0xF0, 0xFF, 0x00});  // ADDH SAR 0x10, ADNH DAR 0xFFF0 (-16), END
+    dmago(soc, 0, 0x1000);
+    CHECK_EQ(rd(soc, kDmac + 0x400), 0x110u);
+    CHECK_EQ(rd(soc, kDmac + 0x404), 0x1F0u);
 }

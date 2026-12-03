@@ -31,6 +31,8 @@
 #include "zynq7000/can.h"
 #include "zynq7000/devcfg.h"
 #include "zynq7000/gpio.h"
+#include "zynq7000/pl330.h"
+#include "zynq7000/sdhci.h"
 #include "zynq7000/i2c.h"
 #include "zynq7000/qspi.h"
 #include "zynq7000/map.h"
@@ -84,6 +86,8 @@ class Zynq7010 {
     std::array<std::shared_ptr<Uart>, 2> uart;
     std::array<std::shared_ptr<I2c>, 2> i2c;  // the board attaches its parts to each one's bus
     std::shared_ptr<Gpio> gpio;  // the board drives its inputs
+    std::array<std::shared_ptr<Sdhci>, 2> sd;  // both slots empty
+    std::shared_ptr<Pl330> dmac;
     std::shared_ptr<Qspi> qspi;  // I/O mode; the board puts its flash on it
     std::shared_ptr<Devcfg> devcfg;
     std::array<common::CanBus, 2> can_bus;  // the bus each controller is on; the board attaches the other nodes

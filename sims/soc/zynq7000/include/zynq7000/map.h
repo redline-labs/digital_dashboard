@@ -76,6 +76,7 @@ namespace irq {
 inline constexpr unsigned kGlobalTimer = 27, kPrivateTimer = 29, kPrivateWatchdog = 30;
 inline constexpr unsigned kL2 = 34, kOcm = 35, kDevcfg = 40, kSwdt = 41;
 inline constexpr unsigned kTtc0 = 42;  // 42-44, one per counter
+inline constexpr unsigned kDmacAbort = 45, kDmac0 = 46, kDmac4 = 72;  // DMAC events 0-3 are 46-49, 4-7 are 72-75
 inline constexpr unsigned kQspi = 51, kGpio = 52, kUsb0 = 53, kGem0 = 54, kSdio0 = 56, kI2c0 = 57, kSpi0 = 58;
 inline constexpr unsigned kUart0 = 59, kCan0 = 60;
 inline constexpr unsigned kTtc1 = 69;  // 69-71

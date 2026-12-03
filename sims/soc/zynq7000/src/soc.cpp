@@ -138,6 +138,27 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
         machine.map(can_base[k], 0x1000, *can[k]);
     }
 
+    const unsigned sd_irq[2] = {irq::kSdio0, irq::kSdio1};
+    const uint32_t sd_base[2] = {map::kSdio0, map::kSdio1};
+    for (size_t k = 0; k < 2; ++k) {
+        sd[k] = std::make_shared<Sdhci>("sdio" + std::to_string(k));
+        sd[k]->irq = mpcore->line(sd_irq[k]);
+        machine.add(sd[k]);
+        machine.map(sd_base[k], 0x1000, *sd[k]);
+    }
+
+    // One controller behind both its secure and non-secure windows: security is not modelled
+    dmac = std::make_shared<Pl330>();
+    for (unsigned k = 0; k < Pl330::kIrqs; ++k) {
+        dmac->irq[k] = mpcore->line(k < 4 ? irq::kDmac0 + k : irq::kDmac4 + k - 4);
+    }
+    dmac->abort_irq = mpcore->line(irq::kDmacAbort);
+    dmac->bus_read = [this](uint32_t pa, unsigned size, uint32_t* v) { return machine.bus_read(pa, size, v); };
+    dmac->bus_write = [this](uint32_t pa, unsigned size, uint32_t v) { return machine.bus_write(pa, size, v); };
+    machine.add(dmac);
+    machine.map(map::kDmacSecure, 0x1000, *dmac);
+    machine.map(map::kDmacNonSecure, 0x1000, *dmac);
+
     l2c = std::make_shared<L2c310>();
     machine.add(l2c);
     machine.map(map::kL2c, 0x1000, *l2c);
@@ -155,7 +176,7 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
     for (const Window& w : kWindows) {
         const std::string_view modelled[] = {"mpcore", "slcr", "uart0", "uart1", "l2c",  "ddrc", "devcfg", "i2c0",
                                              "i2c1",   "qspi", "gpio",  "usb0",  "usb1", "gem0", "gem1",
-                                             "can0",   "can1"};
+                                             "can0",   "can1",  "sdio0", "sdio1", "dmac_s", "dmac_ns"};
         if (std::find(std::begin(modelled), std::end(modelled), w.name) == std::end(modelled)) {
             add_stub(w);
         }
