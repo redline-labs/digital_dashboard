@@ -112,4 +112,15 @@ inline constexpr uint32_t vfp_across_pages[] = {
     0xeafffffd,  // +18 b 14 <.text+0x14>
 };
 
+// vmsr_changes_how_vfp_runs (A32)
+inline constexpr uint32_t vmsr_changes_how_vfp_runs[] = {
+    0xee300a81,  // +00 vadd.f32 s0, s1, s2
+    0xeee10a10,  // +04 vmsr fpscr, r0
+    0xee701a81,  // +08 vadd.f32 s3, s1, s2
+    0xeee81a10,  // +0c vmsr fpexc, r1
+    0xee302a81,  // +10 vadd.f32 s4, s1, s2
+    0xe320f003,  // +14 wfi
+    0xeafffffd,  // +18 b 14 <.text+0x14>
+};
+
 }  // namespace sim::armv7::machine_programs

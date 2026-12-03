@@ -87,14 +87,14 @@ struct Context {
     uint64_t budget = 0;                 // a chained block runs only if it ends by here (the core's limit)
     uint64_t block_end = 0;              // where the running block ends
     const unsigned* monitors = nullptr;  // the machine's count of set global monitors: a store with any set is slow
-    uint32_t vfp = 0;                    // kVfpEnabledBit, kVfpNativeBit, as the CpuState is now (vfp_gate())
+    uint32_t vfp = 0;                    // kVfpEnabledBit, kVfpNativeBit, for the CpuState as it is now
 };
 
-// What a native VFP instruction may assume. Only the step helper and the engine loop change what they depend on
-// (CPACR, FPEXC, the FPSCR's mode, the CPU mode), and both set Context::vfp after.
+// What a native VFP instruction may assume, set by the engine loop before each block. Within a block nothing changes
+// what it depends on: every instruction that can (VMSR, MCR, MSR, CPS, an exception return) ends its block, and an
+// exception leaves the block.
 inline constexpr uint32_t kVfpEnabledBit = 0;  // VFP instructions execute (vfp_enabled)
 inline constexpr uint32_t kVfpNativeBit = 1;   // ...and the FPSCR's DN, FZ and RMode are clear: the host's own mode
-uint32_t vfp_gate(const CpuState& s);
 
 inline constexpr int32_t kCtxState = int32_t(offsetof(Context, state));
 inline constexpr int32_t kCtxSoft = int32_t(offsetof(Context, soft));

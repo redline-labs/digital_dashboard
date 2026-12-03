@@ -24,14 +24,6 @@
 
 namespace sim::armv7::jit {
 
-uint32_t vfp_gate(const CpuState& s) {
-    constexpr uint32_t kHostMode = 0x03C00000u;  // DN, FZ, RMode
-    if (!vfp_enabled(s, false)) {
-        return 0;
-    }
-    return 1u << kVfpEnabledBit | ((s.fpscr & kHostMode) == 0 ? 1u << kVfpNativeBit : 0u);
-}
-
 #if defined(__aarch64__)
 
 namespace {

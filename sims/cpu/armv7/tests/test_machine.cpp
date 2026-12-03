@@ -1,7 +1,7 @@
-// The armv7 machine: the little-endian bus and its device windows, VFP transfers across a page into a device,
-// unaligned accesses by memory type, two cores in slices (a lock that holds, an unlocked counter that races, WFE/SEV),
-// interrupts waking WFI, code that rewrites itself under the block engine, remapping, a device's event ending a slice,
-// and snapshots. Each program-driven case runs on every engine and must agree.
+// The armv7 machine: the little-endian bus and its device windows, VFP transfers across a page into a device, VMSR
+// changing how the VFP after it runs, unaligned accesses by memory type, two cores in slices (a lock that holds, an
+// unlocked counter that races, WFE/SEV), interrupts waking WFI, code that rewrites itself under the block engine,
+// remapping, a device's event ending a slice, and snapshots. Each program-driven case runs on every engine and must agree.
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -175,6 +175,31 @@ TEST(vfp_transfer_across_a_page_reaches_the_device_beyond) {
         if (e == Engine::Jit) {
             CHECK(m->jit_stats() && m->jit_stats()->native > 0);  // the non-crossing VLDR ran natively
         }
+    }
+}
+
+// VMSR changes how the VFP after it runs -- its rounding mode, then whether it runs at all -- under every engine. The
+// JIT decides once per block whether VFP may run natively; a VMSR has to end the block for that to hold.
+TEST(vmsr_changes_how_the_vfp_after_it_runs) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        const uint32_t undefined_returns[] = {0xE1B0F00Eu};  // movs pc, lr: on at the next instruction
+        put(*m, kVectors + 4, undefined_returns);
+        put(*m, kCode0, mp::vmsr_changes_how_vfp_runs);
+        CpuState& s = m->core(0).state;
+        s.cp15.cpacr = 0x00F00000;
+        s.fpexc = kFpexcEn;
+        s.set_s(1, 0x3F800000u);  // 1.0
+        s.set_s(2, 0x33800000u);  // 2^-24: 1 + 2^-24 is halfway between 1 and the next float
+        s.set_s(4, 0xDEADBEEFu);
+        s.r[0] = 0x00400000u;  // RMode = round toward plus infinity
+        s.r[1] = 0;
+        m->run_until(200);
+        CHECK_EQ(s.s(0), 0x3F800000u);  // to nearest: down to the even one
+        CHECK_EQ(s.s(3), 0x3F800001u);  // toward plus infinity: up
+        CHECK_EQ(s.s(4), 0xDEADBEEFu);  // the VFP disabled: undefined, so nothing written
+        CHECK_EQ(s.fpscr, 0x00400000u | kFpscrIxc);
+        CHECK_EQ(s.pc, kCode0 + 0x18);
     }
 }
 

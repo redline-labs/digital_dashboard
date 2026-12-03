@@ -92,3 +92,13 @@
     vldr s12, [r0]
 1:  wfi
     b 1b
+
+@@ vmsr_changes_how_vfp_runs arm
+    @ s1 = 1.0, s2 = 2^-24 (a tie); r0 = the FPSCR with RMode = RP; r1 = 0 (FPEXC.EN clear)
+    vadd.f32 s0, s1, s2
+    vmsr fpscr, r0
+    vadd.f32 s3, s1, s2
+    vmsr fpexc, r1
+    vadd.f32 s4, s1, s2
+1:  wfi
+    b 1b

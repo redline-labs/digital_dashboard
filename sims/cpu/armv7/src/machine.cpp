@@ -10,6 +10,15 @@ namespace sim::armv7 {
 
 namespace {
 
+// Context::vfp for the CpuState as it is.
+inline uint32_t vfp_gate(const CpuState& s) {
+    constexpr uint32_t kHostMode = 0x03C00000u;  // DN, FZ, RMode
+    if (!vfp_enabled(s, false)) {
+        return 0;
+    }
+    return 1u << jit::kVfpEnabledBit | ((s.fpscr & kHostMode) == 0 ? 1u << jit::kVfpNativeBit : 0u);
+}
+
 constexpr uint32_t kPage = 0x1000;
 
 Fault external() {
@@ -601,7 +610,6 @@ uint32_t Machine::jit_step(jit::Context* ctx, const Insn* insn, uint32_t pc, uin
     s.cycles = ctx->start_cycles + k;
     s.instructions = ctx->start_instructions + k;
     const Stop stop = execute_insn(s, c, *insn);
-    ctx->vfp = jit::vfp_gate(s);
     if (stop.kind != StopKind::None) {
         m.jit_stop_ = stop;
         return 1;
@@ -692,7 +700,7 @@ Stop Machine::run_jit(Core& c) {
             ctx.start_instructions = s.instructions;
             ctx.block_end = s.cycles + b->count();
             ctx.budget = c.limit_;
-            ctx.vfp = jit::vfp_gate(s);
+            ctx.vfp = vfp_gate(s);
             jit_dropped_ = false;
             jit_stop_ = Stop{};
             b->entry(&ctx);
