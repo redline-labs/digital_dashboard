@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <span>
 #include <string>
@@ -89,16 +90,33 @@ class Board {
     void save_parts(std::vector<uint8_t>& out) const;
     void load_parts(const uint8_t*& in);
 
-    // Installs a .timg as a unit holds it (the rest of the flash erased). Throws std::runtime_error naming what is
-    // wrong with the file.
-    void install(std::span<const uint8_t> timg);
-    void install_file(const std::string& path);
+    // Installs a .timg as a unit holds it: the rest of the flash erased, or with `keep_rest` left as it is (an
+    // upgrade, which keeps what the firmware stored). Throws std::runtime_error naming what is wrong with the file,
+    // before anything is changed.
+    void install(std::span<const uint8_t> timg, bool keep_rest = false);
+    void install_file(const std::string& path, bool keep_rest = false);
+
+    // The flash kept in a file, as a unit keeps it across power cycles: each program and erase is written to it as
+    // it happens. An existing file is the flash, and `timg`, if given, is installed over it keeping the rest. A
+    // missing file is created holding `timg` installed, which it then needs. Throws std::runtime_error naming what is
+    // wrong; a file not this part's size, or a .timg that is not usable, is refused before anything is changed.
+    void open_flash_file(const std::string& path, const std::string& timg);
+    // Why writing to the file stopped, or empty. A failed write is not retried: what follows would be out of order.
+    const std::string& flash_file_error() const {
+        return flash_file_error_;
+    }
+    // After flash_bytes was replaced as a whole (a snapshot restored): the linear window and the file follow.
+    void flash_replaced();
 
     // Power-on: the flash part and the SoC reset, then the BootROM's work.
     zynq7000::boot::Plan power_on();
 
    private:
     void flash_changed(uint32_t offset, uint32_t length);
+    void write_flash_file(uint32_t offset, uint32_t length);
+
+    std::fstream flash_file_;
+    std::string flash_file_error_;
 };
 
 }  // namespace sim::bd992

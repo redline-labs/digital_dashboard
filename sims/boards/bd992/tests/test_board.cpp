@@ -1,13 +1,22 @@
 // The board without its firmware: what the firmware finds where, through the SoC's bus as the firmware reaches it --
 // the flash part's ID through Quad-SPI, a program reaching the linear window, the boot strap, the parts on I2C 1, the
 // PL's identification register, storage and UARTs -- and a .timg that is not one refused before anything is erased.
+// The flash kept in a file: created from a .timg, followed by every program and erase, kept across a restart and an
+// upgrade, and a file or .timg that will not do refused without touching either.
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "bd992/board/bd992.h"
 #include "mctest/test.h"
+#include "timg/synthetic.h"
 
 using namespace sim;
 using sim::bd992::Board;
@@ -43,6 +52,58 @@ void flash_command(Board& b, std::vector<uint8_t> bytes) {
     }
     b.flash.select(false);
 }
+
+namespace fs = std::filesystem;
+namespace synthetic = sim::firmware::timg::synthetic;
+
+// A directory of this process's own, emptied when the test is done.
+struct Scratch {
+    fs::path dir = fs::temp_directory_path() / ("bd992_flash_" + std::to_string(getpid()));
+    Scratch() {
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+    }
+    ~Scratch() {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    std::string path(const char* name) const {
+        return (dir / name).string();
+    }
+};
+
+std::vector<uint8_t> read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), {});
+}
+
+void write_file(const std::string& path, const std::vector<uint8_t>& bytes) {
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+}
+
+// A .timg whose region A is all `fill`.
+std::string write_timg(const Scratch& s, const char* name, uint8_t fill) {
+    synthetic::Parts parts = synthetic::default_parts();
+    std::fill(parts.region_a.begin(), parts.region_a.end(), fill);
+    const std::string path = s.path(name);
+    write_file(path, synthetic::build(parts));
+    return path;
+}
+
+// Throws std::runtime_error, which open_flash_file must.
+template <typename F>
+bool refused(F f) {
+    try {
+        f();
+    } catch (const std::runtime_error&) {
+        return true;
+    }
+    return false;
+}
+
+constexpr uint32_t kStored = 0x100000;   // a sector in the linear window
+constexpr uint32_t kHigh = 0x3FC0000;    // one past it, reached with 4-byte addresses
 
 }  // namespace
 
@@ -226,4 +287,90 @@ TEST(bd992_baseband_epoch_ticks_every_millisecond_until_acknowledged) {
     CHECK_EQ(rd(b, bd992::kBaseband[0] + 0xD800), 0x12345678u);
     wr(b, bd992::kBaseband[0] + 0xC000, 7);
     CHECK_EQ(rd(b, bd992::kBaseband[0] + 0xC000), 7u);
+}
+
+TEST(bd992_flash_file_is_created_from_the_timg_and_follows_programs_and_erases) {
+    Scratch scratch;
+    const std::string timg = write_timg(scratch, "a.timg", 0xA5);
+    const std::string file = scratch.path("flash.bin");
+    Board b;
+    b.open_flash_file(file, timg);
+    std::vector<uint8_t> f = read_file(file);
+    CHECK_EQ(f.size(), size_t{bd992::kFlashBytes});
+    CHECK(f == b.flash_bytes);
+    CHECK_EQ(f[0], 0xA5u);
+    CHECK_EQ(f[kStored], 0xFFu);
+
+    b.power_on();
+    flash_command(b, {0x06});
+    flash_command(b, {0x02, 0x10, 0x00, 0x00, 0x12, 0x34});
+    flash_command(b, {0x06});
+    flash_command(b, {0x12, 0x03, 0xFC, 0x00, 0x00, 0x56});  // 4-byte program, past the linear window
+    f = read_file(file);
+    CHECK_EQ(f[kStored], 0x12u);
+    CHECK_EQ(f[kStored + 1], 0x34u);
+    CHECK_EQ(f[kHigh], 0x56u);
+
+    flash_command(b, {0x06});
+    flash_command(b, {0xD8, 0x10, 0x00, 0x00});
+    f = read_file(file);
+    CHECK_EQ(f[kStored], 0xFFu);
+    CHECK_EQ(f[kHigh], 0x56u);
+    CHECK(b.flash_file_error().empty());
+}
+
+TEST(bd992_flash_file_keeps_what_the_firmware_stored_across_a_restart_and_an_upgrade) {
+    Scratch scratch;
+    const std::string file = scratch.path("flash.bin");
+    {
+        Board b;
+        b.open_flash_file(file, write_timg(scratch, "a.timg", 0xA5));
+        b.power_on();
+        flash_command(b, {0x06});
+        flash_command(b, {0x02, 0x10, 0x00, 0x00, 0x77});
+    }
+    {
+        Board b;  // a restart: the file is the flash, no .timg needed
+        b.open_flash_file(file, "");
+        b.power_on();
+        CHECK_EQ(b.flash_bytes[kStored], 0x77u);
+        CHECK_EQ(rd(b, zynq7000::map::kLinearQspi + kStored, 1), 0x77u);  // and the linear window shows it
+        CHECK_EQ(rd(b, zynq7000::map::kLinearQspi, 1), 0xA5u);
+    }
+    {
+        Board b;  // an upgrade: the new .timg's regions replace the old, what was stored stays
+        b.open_flash_file(file, write_timg(scratch, "b.timg", 0x5A));
+        CHECK_EQ(b.flash_bytes[0], 0x5Au);
+        CHECK_EQ(b.flash_bytes[kStored], 0x77u);
+        const std::vector<uint8_t> f = read_file(file);
+        CHECK_EQ(f[0], 0x5Au);
+        CHECK_EQ(f[kStored], 0x77u);
+    }
+}
+
+TEST(bd992_flash_file_refuses_what_will_not_do_and_changes_nothing) {
+    Scratch scratch;
+    const std::string timg = write_timg(scratch, "a.timg", 0xA5);
+
+    const std::string missing = scratch.path("missing.bin");
+    CHECK(refused([&] { Board().open_flash_file(missing, ""); }));
+    CHECK(!fs::exists(missing));
+
+    const std::string short_file = scratch.path("short.bin");
+    write_file(short_file, std::vector<uint8_t>(1000, 0x11));
+    CHECK(refused([&] { Board().open_flash_file(short_file, timg); }));
+    CHECK_EQ(read_file(short_file).size(), size_t{1000});
+
+    const std::string bad_timg = scratch.path("bad.timg");
+    write_file(bad_timg, std::vector<uint8_t>(64, 0xAB));
+    const std::string file = scratch.path("flash.bin");
+    Board().open_flash_file(file, timg);
+    const std::vector<uint8_t> before = read_file(file);
+    Board b;
+    b.flash_bytes[0] = 0x12;
+    CHECK(refused([&] { b.open_flash_file(file, bad_timg); }));
+    CHECK(read_file(file) == before);
+    CHECK_EQ(b.flash_bytes[0], 0x12u);  // neither is the board's flash changed
+    CHECK(refused([&] { Board().open_flash_file(scratch.path("new.bin"), bad_timg); }));
+    CHECK(!fs::exists(scratch.path("new.bin")));
 }

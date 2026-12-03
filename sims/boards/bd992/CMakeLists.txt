@@ -19,7 +19,7 @@ add_executable(bd992_sim main.cpp verbs.cpp)
 target_link_libraries(bd992_sim PRIVATE bd992_sim_top core cli node_health zenoh_pub_sub)
 
 add_executable(bd992_sim_test_board tests/test_board.cpp)
-target_link_libraries(bd992_sim_test_board PRIVATE bd992_sim_board mctest)
+target_link_libraries(bd992_sim_test_board PRIVATE bd992_sim_board sim_timg_synthetic mctest)
 add_project_test(TARGET bd992_sim_test_board LABELS bd992_sim unit)
 
 set(BD992_TIMG "" CACHE FILEPATH "a BD992 .timg (the vendor's firmware, kept outside the tree)")

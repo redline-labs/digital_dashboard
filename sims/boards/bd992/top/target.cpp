@@ -290,6 +290,7 @@ void Bd992Target::restore(const std::any& snapshot) {
     b_.flash_bytes = saved.flash_bytes;
     const uint8_t* in = saved.flash_state.data();
     b_.flash.load(in);
+    b_.flash_replaced();
     const uint8_t* parts = saved.parts.data();
     b_.load_parts(parts);
     core_ = saved.core;

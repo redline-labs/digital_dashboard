@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -105,6 +106,7 @@ void Board::load_parts(const uint8_t*& in) {
 }
 
 void Board::flash_changed(uint32_t offset, uint32_t length) {
+    write_flash_file(offset, length);
     // the linear window shows the first 32 MB; a program or erase there must be seen by code reading it
     if (offset >= zynq7000::map::kLinearQspiSize) {
         return;
@@ -114,7 +116,27 @@ void Board::flash_changed(uint32_t offset, uint32_t length) {
     soc.machine.memory_changed(zynq7000::map::kLinearQspi + offset, length);
 }
 
-void Board::install(std::span<const uint8_t> timg) {
+void Board::write_flash_file(uint32_t offset, uint32_t length) {
+    if (!flash_file_.is_open()) {
+        return;
+    }
+    flash_file_.seekp(std::streamoff(offset));
+    flash_file_.write(reinterpret_cast<const char*>(flash_bytes.data() + offset), std::streamsize(length));
+    flash_file_.flush();  // what was programmed survives the process, as it survives a power cut
+    if (!flash_file_) {
+        flash_file_error_ = "writing the flash file failed; it no longer follows the flash";
+        flash_file_.close();
+    }
+}
+
+void Board::flash_replaced() {
+    write_flash_file(0, kFlashBytes);
+    if (!soc.load_flash(std::span<const uint8_t>(flash_bytes).first(zynq7000::map::kLinearQspiSize))) {
+        throw std::runtime_error("the flash does not fit the linear window");
+    }
+}
+
+void Board::install(std::span<const uint8_t> timg, bool keep_rest) {
     firmware::timg::Image image;
     if (const auto e = firmware::timg::parse(timg, &image); e != firmware::timg::Error::None) {
         throw std::runtime_error("not a usable .timg: " + std::string(firmware::timg::describe(e)));
@@ -124,21 +146,71 @@ void Board::install(std::span<const uint8_t> timg) {
     if (a.length > kRegionB || uint64_t(kRegionB) + b.length > flash_bytes.size()) {
         throw std::runtime_error("the .timg's regions do not fit the flash's layout");
     }
-    std::fill(flash_bytes.begin(), flash_bytes.end(), uint8_t{0xFF});
+    if (!keep_rest) {
+        std::fill(flash_bytes.begin(), flash_bytes.end(), uint8_t{0xFF});
+    }
     std::memcpy(flash_bytes.data(), timg.data() + a.offset, a.length);
     std::memcpy(flash_bytes.data() + kRegionB, timg.data() + b.offset, b.length);
-    if (!soc.load_flash(std::span<const uint8_t>(flash_bytes).first(zynq7000::map::kLinearQspiSize))) {
-        throw std::runtime_error("the flash does not fit the linear window");
-    }
+    flash_replaced();
 }
 
-void Board::install_file(const std::string& path) {
+void Board::install_file(const std::string& path, bool keep_rest) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         throw std::runtime_error("cannot read " + path);
     }
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-    install(bytes);
+    install(bytes, keep_rest);
+}
+
+void Board::open_flash_file(const std::string& path, const std::string& timg) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec);
+    if (exists) {
+        const auto size = fs::file_size(path, ec);
+        if (ec || size != kFlashBytes) {
+            throw std::runtime_error(path + ": not a flash image of this board (" +
+                                     (ec ? ec.message() : std::to_string(size) + " bytes") + ", " +
+                                     std::to_string(kFlashBytes) + " expected)");
+        }
+        std::ifstream in(path, std::ios::binary);
+        std::vector<uint8_t> bytes(kFlashBytes);
+        if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) {
+            throw std::runtime_error("cannot read " + path);
+        }
+        // copied in, not moved: the flash part keeps a span onto flash_bytes
+        const std::vector<uint8_t> was = flash_bytes;
+        std::copy(bytes.begin(), bytes.end(), flash_bytes.begin());
+        try {
+            if (!timg.empty()) {
+                install_file(timg, true);
+            }
+        } catch (...) {
+            std::copy(was.begin(), was.end(), flash_bytes.begin());
+            throw;
+        }
+    } else {
+        if (timg.empty()) {
+            throw std::runtime_error(path + " does not exist, and creating it needs a .timg");
+        }
+        install_file(timg);
+    }
+    if (!soc.load_flash(std::span<const uint8_t>(flash_bytes).first(zynq7000::map::kLinearQspiSize))) {
+        throw std::runtime_error("the flash does not fit the linear window");
+    }
+    const auto mode = std::ios::binary | std::ios::in | std::ios::out;
+    flash_file_.open(path, exists ? mode : mode | std::ios::trunc);
+    if (!flash_file_) {
+        throw std::runtime_error("cannot write " + path);
+    }
+    flash_file_error_.clear();
+    if (!exists || !timg.empty()) {
+        write_flash_file(0, kFlashBytes);
+        if (!flash_file_error_.empty()) {
+            throw std::runtime_error(path + ": " + flash_file_error_);
+        }
+    }
 }
 
 zynq7000::boot::Plan Board::power_on() {

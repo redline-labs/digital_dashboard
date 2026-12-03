@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -52,6 +53,20 @@ struct Port {
     }
 };
 
+// The .timg to install: the one named, else $BD992_TIMG -- unless a flash file already holds the firmware, which
+// the environment's default would otherwise reinstall over on every start.
+std::string firmware_path(const std::string& named, const std::string& flash) {
+    if (!named.empty()) {
+        return named;
+    }
+    std::error_code ec;
+    if (!flash.empty() && std::filesystem::exists(flash, ec)) {
+        return {};
+    }
+    const char* env = std::getenv("BD992_TIMG");
+    return env ? env : "";
+}
+
 }  // namespace
 
 void addServeOptions(cxxopts::Options& options) {
@@ -59,6 +74,8 @@ void addServeOptions(cxxopts::Options& options) {
                           cxxopts::value<std::string>())(
         "stepped", "Time moves only when an agent says (run, step), not with the wall clock")(
         "timg", "The firmware (.timg); default $BD992_TIMG", cxxopts::value<std::string>())(
+        "flash", "Keep the flash in FILE: created from the .timg, or loaded with the .timg installed over it",
+        cxxopts::value<std::string>())(
         "symbols", "Symbol files for the debugger (JSON tables or ELF files), comma-separated",
         cxxopts::value<std::string>())("engine", "CPU engine: interp, block or jit (default jit)",
                                        cxxopts::value<std::string>())(
@@ -80,7 +97,7 @@ int runServe(::cli::Context& context) {
         }
         options.config = std::move(*config);
     }
-    for (const char* key : {"timg", "symbols", "engine", "forward"}) {
+    for (const char* key : {"timg", "flash", "symbols", "engine", "forward"}) {
         if (context.has(key)) {
             options.config.device[key] = context.stringOr(key, "");
         }
@@ -91,16 +108,13 @@ int runServe(::cli::Context& context) {
         agent_control::installLogRing();
     }
 
-    std::string timg = options.config.device_value("timg");
-    if (timg.empty()) {
-        const char* env = std::getenv("BD992_TIMG");
-        timg = env ? env : "";
-    }
+    const std::string flash = options.config.device_value("flash");
+    const std::string timg = firmware_path(options.config.device_value("timg"), flash);
     const std::string engine_text = options.config.device_value("engine");
     const auto engine = bd992::parse_engine(engine_text.empty() ? "jit" : engine_text);
-    if (timg.empty() || !engine) {
-        SPDLOG_ERROR(timg.empty() ? "no .timg: --timg, timg: in the config, or $BD992_TIMG"
-                                  : "engine: not interp, block or jit");
+    if ((timg.empty() && flash.empty()) || !engine) {
+        SPDLOG_ERROR(!engine ? "engine: not interp, block or jit"
+                             : "no .timg: --timg, timg: in the config, or $BD992_TIMG");
         return ::cli::kFailure;
     }
 
@@ -112,6 +126,7 @@ int runServe(::cli::Context& context) {
     try {
         bd992::Bd992Options device;
         device.timg = timg;
+        device.flash = flash;
         const std::string symbols = options.config.device_value("symbols");
         for (size_t start = 0; start < symbols.size();) {
             const size_t comma = std::min(symbols.find(',', start), symbols.size());
@@ -182,6 +197,7 @@ int write_trace(bd992::Board& board, const std::string& path, uint64_t count) {
 
 void addRunOptions(cxxopts::Options& options) {
     options.add_options()("timg", "The firmware (.timg); default $BD992_TIMG", cxxopts::value<std::string>())(
+        "flash", "Keep the flash in FILE, as serve does", cxxopts::value<std::string>())(
         "seconds", "Simulated seconds to run (default 5)", cxxopts::value<double>())(
         "engine", "CPU engine: interp, block or jit (default jit)", cxxopts::value<std::string>())(
         "bench", "Print the real-time factor and the guest instruction rate")(
@@ -193,13 +209,10 @@ void addRunOptions(cxxopts::Options& options) {
 }
 
 int runRun(::cli::Context& context) {
-    std::string timg = context.stringOr("timg", "");
-    if (timg.empty()) {
-        const char* env = std::getenv("BD992_TIMG");
-        timg = env ? env : "";
-    }
+    const std::string flash = context.stringOr("flash", "");
+    const std::string timg = firmware_path(context.stringOr("timg", ""), flash);
     const auto engine = bd992::parse_engine(context.stringOr("engine", "jit"));
-    if (timg.empty() || !engine) {
+    if ((timg.empty() && flash.empty()) || !engine) {
         std::fprintf(stderr, "bd992_sim run: %s\n", timg.empty() ? "no .timg" : "engine: not interp, block or jit");
         return ::cli::kUsage;
     }
@@ -207,7 +220,11 @@ int runRun(::cli::Context& context) {
     config.engine = *engine;
     bd992::Board board(config);
     try {
-        board.install_file(timg);
+        if (flash.empty()) {
+            board.install_file(timg);
+        } else {
+            board.open_flash_file(flash, timg);
+        }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "bd992_sim: %s\n", e.what());
         return ::cli::kFailure;
@@ -250,6 +267,10 @@ int runRun(::cli::Context& context) {
         std::fprintf(stderr, " %s %llu", p.name.c_str(), static_cast<unsigned long long>(p.bytes));
     }
     std::fprintf(stderr, "\n");
+    if (!board.flash_file_error().empty()) {
+        std::fprintf(stderr, "bd992_sim: %s: %s\n", flash.c_str(), board.flash_file_error().c_str());
+        return ::cli::kFailure;
+    }
     if (context.flag("bench")) {
         uint64_t instructions = 0;
         for (unsigned c = 0; c < zynq7000::kCores; ++c) {

@@ -32,7 +32,7 @@ const char* engine_name(armv7::Engine e) {
 
 const common::ServeSchema& bd992_serve_schema() {
     static const common::ServeSchema schema{
-        "bd992_sim", "bd992", {{"CAN1", "can0"}, {"CAN2", ""}}, {"timg", "symbols", "engine", "forward"}};
+        "bd992_sim", "bd992", {{"CAN1", "can0"}, {"CAN2", ""}}, {"timg", "flash", "symbols", "engine", "forward"}};
     return schema;
 }
 
@@ -58,7 +58,11 @@ Bd992Served::Bd992Served(Bd992Options options) : options_(std::move(options)) {
     BoardConfig cfg;
     cfg.engine = options_.engine;
     board_ = std::make_unique<Board>(cfg);
-    board_->install_file(options_.timg);
+    if (options_.flash.empty()) {
+        board_->install_file(options_.timg);
+    } else {
+        board_->open_flash_file(options_.flash, options_.timg);
+    }
     common::Symbols symbols;
     for (const std::string& path : options_.symbols) {
         symbols.merge(common::Symbols::load_any(path));
@@ -86,7 +90,7 @@ Bd992Served::Bd992Served(Bd992Options options) : options_(std::move(options)) {
     }
     const zynq7000::boot::Plan plan = board_->power_on();
     if (plan.error != zynq7000::boot::Error::None) {
-        throw std::runtime_error(options_.timg + ": the BootROM refused the flash: " +
+        throw std::runtime_error("the BootROM refused the flash: " +
                                  std::string(zynq7000::boot::describe(plan.error)));
     }
 }
@@ -202,7 +206,8 @@ nlohmann::json Bd992Served::status() {
                           {"allow_write", options_.allow_write},
                           {"serial_bytes", serial},
                           {"can", can},
-                          {"ethernet", ethernet_status()}};
+                          {"ethernet", ethernet_status()},
+                          {"flash", {{"file", options_.flash}, {"error", board_->flash_file_error()}}}};
 }
 
 nlohmann::json Bd992Served::ethernet_status() const {
@@ -344,7 +349,8 @@ void Bd992Served::register_methods(agent_control::Dispatcher& dispatcher, const 
 
 nlohmann::json Bd992Served::info() const {
     return nlohmann::json{
-        {"timg", options_.timg}, {"symbol_files", options_.symbols}, {"engine", engine_name(options_.engine)}};
+        {"timg", options_.timg}, {"flash", options_.flash}, {"symbol_files", options_.symbols},
+        {"engine", engine_name(options_.engine)}};
 }
 
 }  // namespace sim::bd992
