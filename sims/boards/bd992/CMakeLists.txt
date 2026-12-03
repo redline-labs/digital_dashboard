@@ -10,7 +10,7 @@
 add_library(bd992_sim_board STATIC board/baseband.cpp board/bd992.cpp board/pl.cpp)
 # Included as "bd992/board/bd992.h".
 target_include_directories(bd992_sim_board PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(bd992_sim_board PUBLIC zynq7000 sim_spi_nor sim_ns16550 sim_i2c_regs sim_timg)
+target_link_libraries(bd992_sim_board PUBLIC zynq7000 sim_spi_nor sim_ns16550 sim_i2c_regs sim_eth_phy sim_timg)
 
 add_library(bd992_sim_top STATIC top/served.cpp top/target.cpp)
 target_link_libraries(bd992_sim_top PUBLIC bd992_sim_board sim_host)

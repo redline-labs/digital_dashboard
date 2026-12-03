@@ -4,7 +4,8 @@
 // this CPU model, so any wrong instruction in it shows here. Then the application must reach its steady state and
 // stay there: every baseband epoch taken in time once its handler is installed (the OS ticks from it), the FFT
 // sample DMA moving data, and neither core's watchdog expiring -- each of the three stopped the run before the board
-// modelled what it waits for. Skipped without BD992_TIMG.
+// modelled what it waits for. Its Ethernet MAC is up too, configured from the link the PHY negotiated: with no PHY
+// answering, the firmware resets one that is not there and waits on it for ever. Skipped without BD992_TIMG.
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -68,6 +69,9 @@ TEST(bd992_application_reaches_its_steady_state) {
     CHECK_EQ(b.epoch->late(), late);
     CHECK_EQ(b.epoch->epochs(), uint64_t{12000});
     CHECK(b.soc.dmac->bytes_moved() > 0);
+    const uint32_t net_ctrl = b.soc.gem[0]->peek(zynq7000::gem::kNetCtrl, 4);
+    CHECK((net_ctrl & (zynq7000::gem::kRxEn | zynq7000::gem::kTxEn)) == (zynq7000::gem::kRxEn | zynq7000::gem::kTxEn));
+    CHECK((b.phy.read(devices::phy::kBmsr) & devices::phy::kBmsrAnComplete) != 0);
     CHECK(!watchdog_fired(0));
     CHECK(!watchdog_fired(1));
 }

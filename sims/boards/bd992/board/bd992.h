@@ -14,6 +14,9 @@
 //                so the second antenna's land on the first baseband's narrower channels), three 16550 UARTs at 0x83C00000 + 0x10000 * n on PL interrupts 2-4, and
 //                register storage for the rest of both general-purpose AXI ports. The first baseband's epoch, every
 //                millisecond on PL interrupt 0, is what ticks the firmware's OS once the receiver runs.
+//   Ethernet     GEM 0's management bus has a gigabit PHY at kPhyAddress, its link up; frames go to and come from
+//                the GEM's own callbacks. Which PHY part and address the board has is not known: the firmware scans
+//                every address and takes the first that answers, so the address and identifier are a choice.
 #pragma once
 
 #include <array>
@@ -25,6 +28,7 @@
 
 #include "bd992/board/baseband.h"
 #include "bd992/board/pl.h"
+#include "eth_phy/eth_phy.h"
 #include "i2c_regs/i2c_regs.h"
 #include "ns16550/ns16550.h"
 #include "spi_nor/spi_nor.h"
@@ -46,6 +50,8 @@ inline constexpr uint32_t kPlUart = 0x83C00000, kPlUartStride = 0x10000;
 inline constexpr unsigned kPlUarts = 3, kPlUartIrq = 2;  // PL interrupt of the first
 inline constexpr unsigned kEpochIrq = 0;                  // PL interrupt of the first baseband's epoch
 inline constexpr uint64_t kPlUartRefHz = 100'000'000;     // assumed: the AXI clock
+inline constexpr unsigned kPhyAddress = 0;
+inline constexpr uint32_t kPhyId = 0x01410DD1;  // a gigabit copper PHY's OUI and model (the board's part is unknown)
 inline constexpr std::array<uint8_t, 5> kRfAddresses = {0x31, 0x32, 0x33, 0x35, 0x36};
 
 struct BoardConfig {
@@ -65,6 +71,11 @@ class Board {
     std::vector<std::shared_ptr<PlWindow>> pl;
     std::shared_ptr<BasebandEpochPage> epoch;  // the OS tick, once the receiver runs
     std::vector<std::unique_ptr<devices::I2cRegisters>> rf;
+    devices::EthPhy phy{"phy", kPhyId};
+
+    // The parts outside the SoC that hold state (the RF registers, the PHY), for snapshots.
+    void save_parts(std::vector<uint8_t>& out) const;
+    void load_parts(const uint8_t*& in);
 
     // Installs a .timg as a unit holds it (the rest of the flash erased). Throws std::runtime_error naming what is
     // wrong with the file.

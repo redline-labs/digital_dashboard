@@ -18,6 +18,7 @@ struct Saved {
     armv7::Machine::Snapshot machine;
     std::vector<uint8_t> flash_bytes;
     std::vector<uint8_t> flash_state;
+    std::vector<uint8_t> parts;
     unsigned core = 0;
 };
 
@@ -277,8 +278,9 @@ std::vector<uint64_t> Bd992Target::return_addresses() {
 }
 
 std::any Bd992Target::snapshot() {
-    Saved saved{b_.soc.machine.snapshot(), b_.flash_bytes, {}, core_};
+    Saved saved{b_.soc.machine.snapshot(), b_.flash_bytes, {}, {}, core_};
     b_.flash.save(saved.flash_state);
+    b_.save_parts(saved.parts);
     return saved;
 }
 
@@ -288,6 +290,8 @@ void Bd992Target::restore(const std::any& snapshot) {
     b_.flash_bytes = saved.flash_bytes;
     const uint8_t* in = saved.flash_state.data();
     b_.flash.load(in);
+    const uint8_t* parts = saved.parts.data();
+    b_.load_parts(parts);
     core_ = saved.core;
 }
 

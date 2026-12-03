@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 
 #include "timg/timg.h"
@@ -57,6 +58,32 @@ Board::Board(BoardConfig config)
         soc.i2c[1]->bus.attach(address, *rf.back());
     }
     soc.gpio->set_input(kBootStrapPin, true);
+
+    soc.gem[0]->mdio_read = [this](unsigned address, unsigned reg) -> std::optional<uint16_t> {
+        if (address != kPhyAddress) {
+            return std::nullopt;
+        }
+        return phy.read(reg);
+    };
+    soc.gem[0]->mdio_write = [this](unsigned address, unsigned reg, uint16_t value) {
+        if (address == kPhyAddress) {
+            phy.write(reg, value);
+        }
+    };
+}
+
+void Board::save_parts(std::vector<uint8_t>& out) const {
+    for (const auto& r : rf) {
+        r->save(out);
+    }
+    phy.save(out);
+}
+
+void Board::load_parts(const uint8_t*& in) {
+    for (const auto& r : rf) {
+        r->load(in);
+    }
+    phy.load(in);
 }
 
 void Board::flash_changed(uint32_t offset, uint32_t length) {
