@@ -5,6 +5,8 @@
 #   common/  what every simulator is wired from: time, IRQ lines, the CAN bus, snapshots, JIT plumbing
 #   cpu/     the cores: ISA, interpreter, block engine, JIT
 #   soc/     fixed silicon: cores and on-die peripherals at their addresses, and the boot ROM's work
+#   peripherals/ IP more than one SoC or fabric carries: a 16550
+#   devices/ the parts on a PCB: a flash, a sensor
 #   host/    the serve loop, the zenoh bridge and the debugger every board shares
 #   boards/  a whole product: its SoC, the parts on the PCB, and what is wired to them
 add_subdirectory(common)
@@ -14,6 +16,9 @@ add_subdirectory(cpu/armv7)
 add_subdirectory(soc/mpc55xx)
 add_subdirectory(soc/gz60)
 add_subdirectory(soc/zynq7000)
+add_subdirectory(peripherals/ns16550)
+add_subdirectory(devices/spi_nor)
+add_subdirectory(devices/i2c_regs)
 add_subdirectory(firmware/timg)
 add_subdirectory(host)
 add_subdirectory(boards/pdm32)

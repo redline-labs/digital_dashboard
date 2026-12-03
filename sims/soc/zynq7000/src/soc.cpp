@@ -1,6 +1,7 @@
 #include "zynq7000/soc.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -103,14 +104,47 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
         machine.map(uart_base[k], 0x1000, *uart[k]);
     }
 
+    const unsigned i2c_irq[2] = {irq::kI2c0, irq::kI2c1};
+    const uint32_t i2c_base[2] = {map::kI2c0, map::kI2c1};
+    for (size_t k = 0; k < 2; ++k) {
+        i2c[k] = std::make_shared<I2c>("i2c" + std::to_string(k));
+        i2c[k]->irq = mpcore->line(i2c_irq[k]);
+        machine.add(i2c[k]);
+        machine.map(i2c_base[k], 0x1000, *i2c[k]);
+    }
+
+    gpio = std::make_shared<Gpio>();
+    gpio->irq = mpcore->line(irq::kGpio);
+    machine.add(gpio);
+    machine.map(map::kGpio, 0x1000, *gpio);
+
+    qspi = std::make_shared<Qspi>();
+    qspi->irq = mpcore->line(irq::kQspi);
+    machine.add(qspi);
+    machine.map(map::kQspi, 0x1000, *qspi);
+
+    devcfg = std::make_shared<Devcfg>();
+    devcfg->irq = mpcore->line(irq::kDevcfg);
+    machine.add(devcfg);
+    machine.map(map::kDevcfg, 0x1000, *devcfg);
+
     l2c = std::make_shared<L2c310>();
     machine.add(l2c);
     machine.map(map::kL2c, 0x1000, *l2c);
 
     // DDR controller: its timing registers are electrical and expected; the mode status reads "normal operation"
     add_stub(window("ddrc"), {{0x054, 0x1}}, false);
+    // USB: USBCMD's controller reset completes at once
+    for (std::string_view usb : {"usb0", "usb1"}) {
+        add_stub(window(usb)).self_clearing = {{0x140, 1u << 1}};
+    }
+    // Ethernet: the PHY management port is always idle (no PHY answers yet)
+    for (std::string_view gem : {"gem0", "gem1"}) {
+        add_stub(window(gem), {{0x008, 1u << 2}});
+    }
     for (const Window& w : kWindows) {
-        const std::string_view modelled[] = {"mpcore", "slcr", "uart0", "uart1", "l2c", "ddrc"};
+        const std::string_view modelled[] = {"mpcore", "slcr", "uart0", "uart1", "l2c",  "ddrc", "devcfg", "i2c0",
+                                             "i2c1",   "qspi", "gpio",  "usb0",  "usb1", "gem0", "gem1"};
         if (std::find(std::begin(modelled), std::end(modelled), w.name) == std::end(modelled)) {
             add_stub(w);
         }
@@ -118,12 +152,14 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
     map_ocm(0);
 }
 
-void Zynq7010::add_stub(const Window& w, std::vector<Stub::Fixed> fixed, bool log_writes) {
+common::StubModule<std::endian::little>& Zynq7010::add_stub(const Window& w, std::vector<Stub::Fixed> fixed,
+                                                             bool log_writes) {
     auto stub = std::make_shared<Stub>(std::string(w.name), w.size, std::move(fixed));
     stub->log_writes = log_writes;
     machine.add(stub);
     machine.map(w.base, w.size, *stub);
-    stubs.push_back(std::move(stub));
+    stubs.push_back(stub);
+    return *stub;
 }
 
 void Zynq7010::map_ocm(uint32_t ram_hi) {

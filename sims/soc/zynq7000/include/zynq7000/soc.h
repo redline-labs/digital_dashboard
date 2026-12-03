@@ -13,8 +13,9 @@
 // at 0xFFFFFE00 that jumps to whatever is written at 0xFFFFFFF0 (6.1.10), and CPU 0 at the image's start. On an
 // error the ROM locks down: CPU 0 sleeps in a loop too, and REBOOT_STATUS holds the error code.
 //
-// Not yet modelled: the Quad-SPI controller itself (the linear window is always mapped), devcfg and the PL,
-// TTC, SWDT, DMA, I2C, CAN, GPIO and the rest -- stubs until the boot chain needs them.
+// Not yet modelled: Quad-SPI linear mode as a mode (the linear window is always mapped), the PL beyond devcfg's
+// configuration handshake,
+// TTC, SWDT, DMA, CAN and the rest -- stubs until the boot chain needs them.
 #pragma once
 
 #include <array>
@@ -26,6 +27,10 @@
 #include "armv7/machine.h"
 #include "common/registers.h"
 #include "zynq7000/boot_header.h"
+#include "zynq7000/devcfg.h"
+#include "zynq7000/gpio.h"
+#include "zynq7000/i2c.h"
+#include "zynq7000/qspi.h"
 #include "zynq7000/map.h"
 #include "zynq7000/mpcore.h"
 #include "zynq7000/slcr.h"
@@ -74,6 +79,10 @@ class Zynq7010 {
     std::shared_ptr<MpCore> mpcore;
     std::shared_ptr<Slcr> slcr;
     std::array<std::shared_ptr<Uart>, 2> uart;
+    std::array<std::shared_ptr<I2c>, 2> i2c;  // the board attaches its parts to each one's bus
+    std::shared_ptr<Gpio> gpio;  // the board drives its inputs
+    std::shared_ptr<Qspi> qspi;  // I/O mode; the board puts its flash on it
+    std::shared_ptr<Devcfg> devcfg;
     std::shared_ptr<common::MmioDevice> l2c;  // the L2C-310: maintenance completes at once
     std::vector<std::shared_ptr<common::MmioDevice>> stubs;
 
@@ -89,7 +98,7 @@ class Zynq7010 {
     void map_ocm(uint32_t ram_hi);
 
    private:
-    void add_stub(const Window& w, std::vector<common::StubModule<std::endian::little>::Fixed> fixed = {},
+    common::StubModule<std::endian::little>& add_stub(const Window& w, std::vector<common::StubModule<std::endian::little>::Fixed> fixed = {},
                   bool log_writes = true);
 
     std::vector<uint8_t> flash_;

@@ -118,6 +118,11 @@ class StubModule final : public MmioDevice {
                                  "{}: register 0x{:04x} written (0x{:x}), stored only", name(), offset & ~3u, value);
         }
         regs_.set(offset, size, value);
+        for (const Fixed& a : self_clearing) {
+            if ((offset & ~3u) == a.offset) {
+                regs_.set32(a.offset, regs_.get32(a.offset) & ~a.value);
+            }
+        }
     }
     void reset() override {
         regs_.clear();
@@ -132,6 +137,9 @@ class StubModule final : public MmioDevice {
     // False for a module whose registers configure only what is not modelled (a DDR controller's timing), where a
     // write is expected and a warning per register would bury the ones that matter.
     bool log_writes = true;
+    // Command bits that clear themselves once the action is done (a reset, a flush): here it is done at once, so a
+    // driver that polls for the bit to clear goes on. `value` is the mask.
+    std::vector<Fixed> self_clearing;
 
    private:
     RegisterFile<Order> regs_;

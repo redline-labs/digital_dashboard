@@ -2,7 +2,11 @@
 # Quad-SPI boot, the MPCore region (SCU, GIC, global and private timers), the SLCR, both UARTs, the L2 cache
 # controller, and storage stubs (model gaps) for the rest.
 add_library(zynq7000 STATIC
+    src/devcfg.cpp
+    src/gpio.cpp
+    src/i2c.cpp
     src/mpcore.cpp
+    src/qspi.cpp
     src/slcr.cpp
     src/soc.cpp
     src/uart.cpp
@@ -20,3 +24,8 @@ add_project_test(TARGET zynq7000_test_boot_header LABELS zynq7000 unit)
 add_executable(zynq7000_test_soc tests/test_soc.cpp)
 target_link_libraries(zynq7000_test_soc PRIVATE zynq7000 mctest)
 add_project_test(TARGET zynq7000_test_soc LABELS zynq7000 unit)
+
+# The peripherals the boot chain programs, register by register: devcfg, I2C, Quad-SPI, GPIO.
+add_executable(zynq7000_test_peripherals tests/test_peripherals.cpp)
+target_link_libraries(zynq7000_test_peripherals PRIVATE zynq7000 mctest)
+add_project_test(TARGET zynq7000_test_peripherals LABELS zynq7000 unit)
