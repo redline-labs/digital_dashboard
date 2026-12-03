@@ -34,3 +34,18 @@ target_link_libraries(sim_host
 add_executable(sim_host_test_channel_config tests/test_sim_channel.cpp)
 target_link_libraries(sim_host_test_channel_config PRIVATE sim_host mctest)
 add_project_test(TARGET sim_host_test_channel_config LABELS sim_host unit)
+
+# A simulated device's Ethernet reaching the host: a gateway on a private subnet (ARP, DHCP, echo, TCP to the
+# device) and host ports forwarded through it. Workstation only, like everything under sims/.
+add_library(sim_host_net STATIC net/gateway.cpp net/forwarder.cpp net/link.cpp)
+target_include_directories(sim_host_net PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(sim_host_net PUBLIC sim_common PRIVATE spdlog::spdlog)
+
+add_executable(sim_host_net_test_gateway net/tests/test_gateway.cpp)
+target_link_libraries(sim_host_net_test_gateway PRIVATE sim_host_net mctest)
+add_project_test(TARGET sim_host_net_test_gateway LABELS sim_host_net unit)
+
+# Over loopback sockets.
+add_executable(sim_host_net_test_forwarder net/tests/test_forwarder.cpp)
+target_link_libraries(sim_host_net_test_forwarder PRIVATE sim_host_net mctest)
+add_project_test(TARGET sim_host_net_test_forwarder LABELS sim_host_net net)
