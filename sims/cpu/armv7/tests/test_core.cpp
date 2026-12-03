@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "armv7/cpu.h"
@@ -568,6 +569,93 @@ TEST(fz_flushes_tiny_results_with_underflow_only) {
     const uint32_t s = fp::add32(fp::vfp_env(&fpscr), 0x00000001u, 0x3F800000u);
     CHECK_EQ(s, 0x3F800000u);
     CHECK((fpscr & kFpscrIdc) != 0);
+}
+
+// Each rounding mode, and the flags each operation raises, operation by operation: the host's rounding mode and
+// flags are borrowed for every operation and must be the FPSCR's during it, and neither may leak into the next one.
+TEST(rounding_modes_and_flags_per_operation) {
+    constexpr uint32_t kRn = 0u << 22, kRp = 1u << 22, kRm = 2u << 22, kRz = 3u << 22;
+    struct Case {
+        uint32_t mode, a, b, want;
+    };
+    // 1 + 2^-24 is halfway between 1 and the next float: ties to even, or the direction asked for
+    for (const Case& c : {Case{kRn, 0x3F800000u, 0x33800000u, 0x3F800000u}, Case{kRp, 0x3F800000u, 0x33800000u, 0x3F800001u},
+                          Case{kRm, 0x3F800000u, 0x33800000u, 0x3F800000u}, Case{kRz, 0x3F800000u, 0x33800000u, 0x3F800000u},
+                          Case{kRn, 0xBF800000u, 0xB3800000u, 0xBF800000u}, Case{kRp, 0xBF800000u, 0xB3800000u, 0xBF800000u},
+                          Case{kRm, 0xBF800000u, 0xB3800000u, 0xBF800001u}, Case{kRz, 0xBF800000u, 0xB3800000u, 0xBF800000u}}) {
+        uint32_t fpscr = c.mode;
+        CHECK_EQ(fp::add32(fp::vfp_env(&fpscr), c.a, c.b), c.want);
+        CHECK_EQ(fpscr & 0x9Fu, kFpscrIxc);
+    }
+    // 1/3, and the same in double precision for 1 + 2^-53
+    for (const auto& [mode, want] : {std::pair{kRn, 0x3EAAAAABu}, std::pair{kRp, 0x3EAAAAABu}, std::pair{kRm, 0x3EAAAAAAu},
+                                     std::pair{kRz, 0x3EAAAAAAu}}) {
+        uint32_t fpscr = mode;
+        CHECK_EQ(fp::div32(fp::vfp_env(&fpscr), 0x3F800000u, 0x40400000u), want);
+    }
+    uint32_t fpscr = kRp;
+    CHECK_EQ(fp::add64(fp::vfp_env(&fpscr), 0x3FF0000000000000ull, 0x3CA0000000000000ull), 0x3FF0000000000001ull);
+    fpscr = kRn;
+    CHECK_EQ(fp::add64(fp::vfp_env(&fpscr), 0x3FF0000000000000ull, 0x3CA0000000000000ull), 0x3FF0000000000000ull);
+    // 2^24 + 1 does not fit a float
+    fpscr = kRp;
+    CHECK_EQ(fp::fixed_to_f32(fp::vfp_env(&fpscr), 0x01000001u, 0, 32, false), 0x4B800001u);
+    fpscr = kRn;
+    CHECK_EQ(fp::fixed_to_f32(fp::vfp_env(&fpscr), 0x01000001u, 0, 32, false), 0x4B800000u);
+
+    // inexact by a residual far below the result (the error term must still see it), and exact ones that are not
+    struct Flagged {
+        uint32_t (*op)(fp::Env, uint32_t, uint32_t);
+        uint32_t a, b, want, flags;
+    };
+    for (const Flagged& c : {Flagged{fp::add32, 0x4E800000u, 0x3F800000u, 0x4E800000u, kFpscrIxc},   // 2^30 + 1
+                             Flagged{fp::add32, 0x3F800000u, 0x30800000u, 0x3F800000u, kFpscrIxc},   // 1 + 2^-30
+                             Flagged{fp::sub32, 0x3F800000u, 0x30800000u, 0x3F800000u, kFpscrIxc},   // 1 - 2^-30
+                             Flagged{fp::add32, 0x4B000000u, 0x3F800000u, 0x4B000001u, 0u},          // 2^23 + 1
+                             Flagged{fp::sub32, 0x3F800000u, 0x3F800000u, 0x00000000u, 0u},          // +0
+                             Flagged{fp::mul32, 0x3EAAAAABu, 0x40400000u, 0x3F800000u, kFpscrIxc},   // (1/3) * 3
+                             Flagged{fp::mul32, 0x3FC00000u, 0x40000000u, 0x40400000u, 0u},          // 1.5 * 2
+                             Flagged{fp::mul32, 0x80000000u, 0x40000000u, 0x80000000u, 0u},          // -0 * 2
+                             Flagged{fp::mul32, 0x3F800001u, 0x3F800001u, 0x3F800002u, kFpscrIxc}}) {
+        fpscr = kRn;
+        CHECK_EQ(c.op(fp::vfp_env(&fpscr), c.a, c.b), c.want);
+        CHECK_EQ(fpscr & 0x9Fu, c.flags);
+    }
+    fpscr = kRn;
+    CHECK_EQ(fp::mul64(fp::vfp_env(&fpscr), 0x3FF0000000000001ull, 0x3FF0000000000001ull), 0x3FF0000000000002ull);
+    CHECK_EQ(fpscr & 0x9Fu, kFpscrIxc);
+    fpscr = kRn;
+    CHECK_EQ(fp::sub64(fp::vfp_env(&fpscr), 0x4330000000000000ull, 0x3FF0000000000000ull), 0x432FFFFFFFFFFFFEull);
+    CHECK_EQ(fpscr & 0x9Fu, 0u);  // 2^52 - 1, exact
+    // a product that underflows: tiny and inexact
+    fpscr = kRn;
+    CHECK_EQ(fp::mul32(fp::vfp_env(&fpscr), 0x00800001u, 0x3F000000u), 0x00400000u);
+    CHECK_EQ(fpscr & 0x9Fu, kFpscrUfc | kFpscrIxc);
+
+    // exact: no flags, even straight after an inexact operation in another mode
+    fpscr = kRn;
+    CHECK_EQ(fp::add32(fp::vfp_env(&fpscr), 0x3F800000u, 0x3F800000u), 0x40000000u);
+    CHECK_EQ(fpscr & 0x9Fu, 0u);
+    // overflow: infinity, or the largest finite value toward zero
+    fpscr = kRn;
+    CHECK_EQ(fp::mul32(fp::vfp_env(&fpscr), 0x7F7FFFFFu, 0x40000000u), 0x7F800000u);
+    CHECK_EQ(fpscr & 0x9Fu, kFpscrOfc | kFpscrIxc);
+    fpscr = kRz;
+    CHECK_EQ(fp::mul32(fp::vfp_env(&fpscr), 0x7F7FFFFFu, 0x40000000u), 0x7F7FFFFFu);
+    CHECK_EQ(fpscr & 0x9Fu, kFpscrOfc | kFpscrIxc);
+    // division by zero, and 0/0
+    fpscr = kRn;
+    CHECK_EQ(fp::div32(fp::vfp_env(&fpscr), 0x3F800000u, 0u), 0x7F800000u);
+    CHECK_EQ(fpscr & 0x9Fu, kFpscrDzc);
+    fpscr = kRn;
+    CHECK_EQ(fp::div32(fp::vfp_env(&fpscr), 0u, 0u), 0x7FC00000u);
+    CHECK_EQ(fpscr & 0x9Fu, kFpscrIoc);
+
+    // the host is left rounding to nearest: an RP operation, then the host's own arithmetic
+    fpscr = kRp;
+    (void)fp::add32(fp::vfp_env(&fpscr), 0x3F800000u, 0x33800000u);
+    volatile float one = 1.0f, half_ulp = 0x1p-24f;
+    CHECK_EQ(std::bit_cast<uint32_t>(one + half_ulp), 0x3F800000u);
 }
 
 TEST(nan_propagation_and_default_nan) {

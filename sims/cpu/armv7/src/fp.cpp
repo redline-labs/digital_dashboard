@@ -104,6 +104,31 @@ bool process_nans(Env e, typename Traits<F>::U a, typename Traits<F>::U b, typen
     return false;
 }
 
+// Runs `op` in the FPSCR's rounding mode with the host's flags cleared, and returns the flags it raised as FPSCR
+// bits. The host rounds to nearest outside it.
+#if defined(__aarch64__)
+// AArch64's FPSR holds IOC..IXC at the FPSCR's bit positions and FPCR.RMode is FPSCR.RMode, so this is an instruction
+// each way. <cfenv>'s calls cost about half of all host time on the BD992's firmware; FPCR is written only for a
+// mode other than round to nearest, because that write is the expensive one.
+template <class Op>
+uint32_t with_host_mode(uint32_t mode, Op&& op) {
+    constexpr uint64_t kRMode = 0x00C00000u;
+    const uint64_t rmode = mode & kRMode;
+    uint64_t fpcr = 0;
+    if (rmode != 0) {
+        asm volatile("mrs %0, fpcr" : "=r"(fpcr)::"memory");
+        asm volatile("msr fpcr, %0" ::"r"((fpcr & ~kRMode) | rmode) : "memory");
+    }
+    asm volatile("msr fpsr, xzr" ::: "memory");
+    op();
+    uint64_t fpsr = 0;
+    asm volatile("mrs %0, fpsr" : "=r"(fpsr)::"memory");
+    if (rmode != 0) {
+        asm volatile("msr fpcr, %0" ::"r"(fpcr) : "memory");
+    }
+    return static_cast<uint32_t>(fpsr) & (kIoc | kDzc | kOfc | kUfc | kIxc);
+}
+#else
 int host_mode(uint32_t mode) {
     switch ((mode >> 22) & 3) {
         case 0: return FE_TONEAREST;
@@ -113,8 +138,6 @@ int host_mode(uint32_t mode) {
     }
 }
 
-// Runs `op` in the FPSCR's rounding mode with the host's flags cleared, and returns the flags it raised as FPSCR
-// bits. The host's mode is put back to round-to-nearest after.
 template <class Op>
 uint32_t with_host_mode(uint32_t mode, Op&& op) {
     std::fesetround(host_mode(mode));
@@ -130,6 +153,7 @@ uint32_t with_host_mode(uint32_t mode, Op&& op) {
     if (raised & FE_INEXACT) bits |= kIxc;
     return bits;
 }
+#endif
 
 // The result of host arithmetic, made ARM's: a NaN the host produced is an invalid operation's default NaN (x86
 // would give the negative one), and with FZ a result that was tiny before rounding becomes a zero of its sign with
@@ -151,8 +175,49 @@ typename Traits<F>::U finish(Env e, F r, uint32_t raised) {
     return u;
 }
 
+// Add, subtract and multiply in round to nearest without touching the host's status register, whose every access
+// serialises the pipeline and cost more than the arithmetic. The rounding error is exact -- TwoSum for a sum, an fma
+// for a product -- so it says whether the result was inexact, which is the only flag these can raise away from
+// overflow and underflow. Anything near either edge, where the error term is not exact, returns false and takes the
+// host-flag path. The host rounds to nearest outside with_host_mode, so `fn` here does too.
+enum class Kind : uint8_t { Add, Sub, Mul, Other };
+
+template <class F>
+bool quick(Env e, Kind kind, F x, F y, typename Traits<F>::U* out) {
+    constexpr uint32_t kRMode = 0x00C00000u;
+    if ((e.mode & kRMode) != 0 || !std::isfinite(x) || !std::isfinite(y)) {
+        return false;
+    }
+    F r = 0, err = 0;
+    switch (kind) {
+        case Kind::Sub: y = -y; [[fallthrough]];
+        case Kind::Add: {
+            r = x + y;
+            const F yy = r - x;
+            err = (x - (r - yy)) + (y - yy);
+            break;
+        }
+        case Kind::Mul:
+            r = x * y;
+            // the residual is exact above this; below it the product may have lost bits to underflow
+            if (std::fabs(r) < std::numeric_limits<F>::min() / std::numeric_limits<F>::epsilon() * 4) {
+                if (r != 0 || (x != 0 && y != 0)) {
+                    return false;
+                }
+            }
+            err = std::fma(x, y, -r);
+            break;
+        case Kind::Other: return false;
+    }
+    if (!std::isfinite(r) || (r != 0 && std::fabs(r) < std::numeric_limits<F>::min())) {
+        return false;
+    }
+    *out = finish<F>(e, r, err != 0 ? kIxc : 0u);
+    return true;
+}
+
 template <class F, class Fn>
-typename Traits<F>::U binary(Env e, typename Traits<F>::U a, typename Traits<F>::U b, Fn&& fn) {
+typename Traits<F>::U binary(Env e, typename Traits<F>::U a, typename Traits<F>::U b, Fn&& fn, Kind kind = Kind::Other) {
     using U = typename Traits<F>::U;
     a = flush_in<F>(e, a);
     b = flush_in<F>(e, b);
@@ -162,6 +227,9 @@ typename Traits<F>::U binary(Env e, typename Traits<F>::U a, typename Traits<F>:
     }
     const F x = std::bit_cast<F>(a);
     const F y = std::bit_cast<F>(b);
+    if (U out = 0; quick<F>(e, kind, x, y, &out)) {
+        return out;
+    }
     volatile F r = 0;
     const uint32_t raised = with_host_mode(e.mode, [&] { r = fn(x, y); });
     return finish<F>(e, r, raised);
@@ -265,14 +333,14 @@ double fixed_value(uint32_t v, unsigned fbits, unsigned width, bool is_unsigned)
 
 }  // namespace
 
-uint32_t add32(Env e, uint32_t a, uint32_t b) { return binary<float>(e, a, b, [](float x, float y) { return x + y; }); }
-uint32_t sub32(Env e, uint32_t a, uint32_t b) { return binary<float>(e, a, b, [](float x, float y) { return x - y; }); }
-uint32_t mul32(Env e, uint32_t a, uint32_t b) { return binary<float>(e, a, b, [](float x, float y) { return x * y; }); }
+uint32_t add32(Env e, uint32_t a, uint32_t b) { return binary<float>(e, a, b, [](float x, float y) { return x + y; }, Kind::Add); }
+uint32_t sub32(Env e, uint32_t a, uint32_t b) { return binary<float>(e, a, b, [](float x, float y) { return x - y; }, Kind::Sub); }
+uint32_t mul32(Env e, uint32_t a, uint32_t b) { return binary<float>(e, a, b, [](float x, float y) { return x * y; }, Kind::Mul); }
 uint32_t div32(Env e, uint32_t a, uint32_t b) { return binary<float>(e, a, b, [](float x, float y) { return x / y; }); }
 uint32_t sqrt32(Env e, uint32_t a) { return square_root<float>(e, a); }
-uint64_t add64(Env e, uint64_t a, uint64_t b) { return binary<double>(e, a, b, [](double x, double y) { return x + y; }); }
-uint64_t sub64(Env e, uint64_t a, uint64_t b) { return binary<double>(e, a, b, [](double x, double y) { return x - y; }); }
-uint64_t mul64(Env e, uint64_t a, uint64_t b) { return binary<double>(e, a, b, [](double x, double y) { return x * y; }); }
+uint64_t add64(Env e, uint64_t a, uint64_t b) { return binary<double>(e, a, b, [](double x, double y) { return x + y; }, Kind::Add); }
+uint64_t sub64(Env e, uint64_t a, uint64_t b) { return binary<double>(e, a, b, [](double x, double y) { return x - y; }, Kind::Sub); }
+uint64_t mul64(Env e, uint64_t a, uint64_t b) { return binary<double>(e, a, b, [](double x, double y) { return x * y; }, Kind::Mul); }
 uint64_t div64(Env e, uint64_t a, uint64_t b) { return binary<double>(e, a, b, [](double x, double y) { return x / y; }); }
 uint64_t sqrt64(Env e, uint64_t a) { return square_root<double>(e, a); }
 
