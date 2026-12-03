@@ -230,6 +230,10 @@ class Machine final : public common::BusHost {
     uint8_t* host(uint32_t pa);
     // Copies `bytes` into RAM/ROM at physical `pa` (a loader's write: no device sees it). False if it is not all there.
     bool load_image(uint32_t pa, const uint8_t* bytes, size_t size);
+    // A physical access as bus master `requester` (no MMU; devices see it, with their side effects): a loader or a
+    // boot ROM's register writes. False if nothing is there.
+    bool bus_read(uint32_t pa, unsigned size, uint32_t* value, unsigned requester = 0);
+    bool bus_write(uint32_t pa, unsigned size, uint32_t value, unsigned requester = 0);
     // Memory changed behind the cores (a DMA, a flash controller): drop decoded code there.
     void memory_changed(uint32_t pa, uint32_t size);
 
@@ -248,6 +252,9 @@ class Machine final : public common::BusHost {
         return cfg.core_hz;
     }
     void reschedule(uint64_t event) override;
+    unsigned requester() const override {
+        return requester_;
+    }
     // The time every core has reached (the end of the last whole slice).
     uint64_t time() const {
         return time_;
@@ -399,6 +406,7 @@ class Machine final : public common::BusHost {
     uint64_t slice_end_ = 0;  // the slice in progress runs the cores to here
     unsigned next_core_ = 0;  // the next core to run in the slice in progress
     uint64_t bus_now_ = 0;
+    unsigned requester_ = 0;
     unsigned stopped_core_ = 0;
     bool exit_requested_ = false;
     bool break_requested_ = false;

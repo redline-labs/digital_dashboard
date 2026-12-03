@@ -61,6 +61,7 @@ Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, b
                 return {};
             }
             if (p && p->device && access == Access::Read) {
+                m_.requester_ = index;
                 *v = m_.device_read(*p, t.pa, size, at);
                 return {};
             }
@@ -76,6 +77,7 @@ Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, b
             }
             if (p && p->device) {
                 m_.stored(t.pa);
+                m_.requester_ = index;
                 m_.device_write(*p, t.pa, size, *v, at);
                 return {};
             }
@@ -703,6 +705,7 @@ bool Machine::peek(unsigned c, uint32_t va, unsigned size, uint32_t* value) {
         if (p && p->read) {
             b = p->read[pa & 0xFFF];
         } else if (p && p->device) {
+            requester_ = c;
             b = p->device->peek(p->device_offset + (pa & 0xFFF), 1);
         } else {
             return false;
@@ -727,6 +730,42 @@ bool Machine::poke(unsigned c, uint32_t va, unsigned size, uint32_t value) {
         code_written(pa);
     }
     return true;
+}
+
+bool Machine::bus_read(uint32_t pa, unsigned size, uint32_t* value, unsigned requester) {
+    Page* p = page(pa);
+    if (!p || ((pa & 0xFFF) + size) > 0x1000) {
+        return false;
+    }
+    if (p->read) {
+        *value = Core::load_le(p->read + (pa & 0xFFF), size);
+        return true;
+    }
+    if (p->device) {
+        requester_ = requester;
+        *value = device_read(*p, pa, size, bus_now_);
+        return true;
+    }
+    return false;
+}
+
+bool Machine::bus_write(uint32_t pa, unsigned size, uint32_t value, unsigned requester) {
+    Page* p = page(pa);
+    if (!p || ((pa & 0xFFF) + size) > 0x1000) {
+        return false;
+    }
+    if (p->write) {
+        stored(pa);
+        Core::store_le(p->write + (pa & 0xFFF), size, value);
+        return true;
+    }
+    if (p->device) {
+        requester_ = requester;
+        stored(pa);
+        device_write(*p, pa, size, value, bus_now_);
+        return true;
+    }
+    return false;
 }
 
 Machine::Snapshot Machine::snapshot() const {

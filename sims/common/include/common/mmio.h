@@ -23,6 +23,11 @@ class BusHost {
     virtual uint64_t hz() const = 0;
     // The device's next event moved earlier: the running quantum ends there.
     virtual void reschedule(uint64_t event) = 0;
+    // Which bus master is making the access now: the core's index on a multi-core machine, for the registers an
+    // MPCore banks per core. 0 outside an access.
+    virtual unsigned requester() const {
+        return 0;
+    }
 
    protected:
     ~BusHost() = default;

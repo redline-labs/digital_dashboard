@@ -4,7 +4,6 @@
 add_library(mpc55xx STATIC
     src/flexcan.cpp
     src/intc.cpp
-    src/registers.cpp
     src/soc.cpp
 )
 target_include_directories(mpc55xx PUBLIC include)
