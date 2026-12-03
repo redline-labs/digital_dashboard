@@ -32,7 +32,7 @@ uint32_t id_word(const common::CanFrame& f) {
 }  // namespace
 
 FlexCan::FlexCan(std::string name, uint64_t clock_hz, uint64_t oscillator_hz)
-    : BusDevice(std::move(name), common::Timing::Timed), clock_hz_(clock_hz), oscillator_hz_(oscillator_hz),
+    : MmioDevice(std::move(name), common::Timing::Timed), clock_hz_(clock_hz), oscillator_hz_(oscillator_hz),
       regs_(0x80 + 16 * kBuffers) {
     reset();
 }
@@ -81,20 +81,20 @@ uint32_t FlexCan::bit_rate() const {
 
 uint64_t FlexCan::frame_ticks(const common::CanFrame& frame) const {
     const uint32_t rate = bit_rate();
-    if (rate == 0 || !m) {
+    if (rate == 0 || !host) {
         return 1;
     }
     // the frame without stuff bits: SOF, arbitration, control, data, CRC, ACK, EOF and the intermission
     const uint64_t bits = (frame.isExtended ? 67u : 47u) + 8u * common::classic_payload_bytes(frame);
-    return std::max<uint64_t>(1, bits * m->cfg.core_hz / rate);
+    return std::max<uint64_t>(1, bits * host->hz() / rate);
 }
 
 uint16_t FlexCan::timer_at(uint64_t now) const {
     const uint32_t rate = bit_rate();
-    if (rate == 0 || !m) {
+    if (rate == 0 || !host) {
         return 0;
     }
-    return uint16_t(now * rate / m->cfg.core_hz);
+    return uint16_t(now * rate / host->hz());
 }
 
 void FlexCan::set_flag(int n) {
@@ -142,8 +142,8 @@ void FlexCan::start_next_transmission(uint64_t now) {
     frame.len = uint8_t(std::min<uint32_t>((cs >> 16) & 0xF, 8));
     tx_buffer_ = best;
     tx_done_ = now + frame_ticks(frame);
-    if (m) {
-        m->reschedule(tx_done_);
+    if (host) {
+        host->reschedule(tx_done_);
     }
 }
 
@@ -239,7 +239,7 @@ uint32_t FlexCan::peek(uint32_t offset, unsigned size) {
     }
     if ((offset & ~3u) == kTimer) {
         RegisterFile word(4);
-        word.set32(0, m ? timer_at(m->now()) : 0);
+        word.set32(0, host ? timer_at(host->now()) : 0);
         return word.get(offset & 3, size);
     }
     if ((offset & ~3u) == kEsr) {
@@ -275,7 +275,7 @@ void FlexCan::write_mcr(uint32_t value) {
 }
 
 void FlexCan::write(uint32_t offset, unsigned size, uint32_t value) {
-    const uint64_t now = m ? m->now() : 0;
+    const uint64_t now = host ? host->now() : 0;
     const uint32_t reg = offset & ~3u;
     if (reg == kMcr) {
         RegisterFile word(4);

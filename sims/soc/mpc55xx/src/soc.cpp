@@ -9,6 +9,7 @@ Mpc5554::Mpc5554(e200::Machine& machine, SocConfig config) : m(machine), cfg(con
     sram = m.map_ram(map::kSram, map::kSramSize);
 
     intc = std::make_shared<Intc>();
+    intc->connect([core = &m](bool on) { core->set_external_input(on); });
     m.add(intc);
     m.map(map::kIntc, 0x4000, *intc);
 

@@ -14,14 +14,14 @@
 #include <array>
 #include <cstdint>
 
-#include "e200/machine.h"
+#include "common/mmio.h"
 #include "common/can_bus.h"
 #include "common/irq_line.h"
 #include "mpc55xx/registers.h"
 
 namespace sim::mpc55xx {
 
-class FlexCan final : public e200::BusDevice, public common::CanNode {
+class FlexCan final : public common::MmioDevice, public common::CanNode {
    public:
     static constexpr int kBuffers = 64;
 
@@ -51,7 +51,7 @@ class FlexCan final : public e200::BusDevice, public common::CanNode {
     // CanNode
     bool receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) override;
 
-    // BusDevice
+    // MmioDevice
     uint32_t read(uint32_t offset, unsigned size) override;
     uint32_t peek(uint32_t offset, unsigned size) override;
     void write(uint32_t offset, unsigned size, uint32_t value) override;

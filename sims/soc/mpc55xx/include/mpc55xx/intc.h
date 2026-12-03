@@ -11,18 +11,19 @@
 #include <array>
 #include <bitset>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
-#include "e200/machine.h"
+#include "common/mmio.h"
 #include "common/irq_line.h"
 
 namespace sim::mpc55xx {
 
-class Intc final : public e200::BusDevice, public common::IrqSink {
+class Intc final : public common::MmioDevice, public common::IrqSink {
    public:
     static constexpr int kSources = 308;  // MPC5554
 
-    Intc() : BusDevice("intc") {
+    Intc() : MmioDevice("intc") {
         reset();
     }
 
@@ -32,6 +33,11 @@ class Intc final : public e200::BusDevice, public common::IrqSink {
     }
 
     void set_line(int src, bool on) override;
+
+    // Where the INTC's request goes: the core's external interrupt input.
+    void connect(std::function<void(bool)> external_input) {
+        external_input_ = std::move(external_input);
+    }
 
     uint32_t read(uint32_t offset, unsigned size) override;
     uint32_t peek(uint32_t offset, unsigned size) override;
@@ -48,6 +54,7 @@ class Intc final : public e200::BusDevice, public common::IrqSink {
     }
 
    private:
+    std::function<void(bool)> external_input_;
     bool software(int src) const {
         return src < 8 && (sscir_[size_t(src)] & 1);
     }

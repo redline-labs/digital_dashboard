@@ -17,10 +17,11 @@ constexpr uint32_t kDev = 0xC3F00000;
 
 // A timer device: counts core cycles; at `period` it raises the machine's external input until its ACK register is
 // written. Register 0: the count of expiries; register 4: write to acknowledge; register 8: the period.
-class TickDevice final : public BusDevice {
+class TickDevice final : public sim::common::MmioDevice {
    public:
-    TickDevice() : BusDevice("tick", Timing::Timed) {
+    TickDevice() : MmioDevice("tick", Timing::Timed) {
     }
+    Machine* machine = nullptr;  // whose external input it raises
     uint64_t period = 0;
     uint64_t next = sim::kNever;
     uint32_t expiries = 0;
@@ -32,7 +33,7 @@ class TickDevice final : public BusDevice {
     void sync(uint64_t now) override {
         while (next != sim::kNever && now >= next) {
             expiries++;
-            m->set_external_input(true);
+            machine->set_external_input(true);
             next += period;
         }
     }
@@ -42,10 +43,10 @@ class TickDevice final : public BusDevice {
     void write(uint32_t offset, unsigned, uint32_t value) override {
         last_write = value;
         if (offset == 4) {
-            m->set_external_input(false);
+            machine->set_external_input(false);
         } else if (offset == 8) {
             period = value;
-            next = m->now() + period;
+            next = host->now() + period;
         }
     }
 };
@@ -117,6 +118,7 @@ TEST(e200_machine_device_interrupts_wake_the_core_from_wait) {
     for (Engine engine : kEngines) {
         auto m = flat_machine(engine);
         auto tick = std::make_shared<TickDevice>();
+        tick->machine = m.get();
         m->add(tick);
         m->map(kDev, 0x1000, *tick);
 
@@ -152,6 +154,7 @@ TEST(e200_machine_device_interrupts_wake_the_core_from_wait) {
 TEST(e200_machine_device_access_mid_quantum_sees_the_cycle) {
     auto m = flat_machine(Engine::Block);
     auto tick = std::make_shared<TickDevice>();
+    tick->machine = m.get();
     m->add(tick);
     m->map(kDev, 0x1000, *tick);
     Asm a(kRom);

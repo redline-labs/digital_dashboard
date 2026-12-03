@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/mmio.h"
 #include "common/timed.h"
 #include "e200/cpu.h"
 #include "e200/cpu_state.h"
@@ -53,25 +54,6 @@ struct SoftTlb {
 };
 static_assert(sizeof(SoftTlbEntry) == 16);
 
-// A device with a register window on the physical bus. Accesses are of 1, 2 or 4 bytes at their offset in the
-// window, big-endian values.
-class BusDevice : public common::Timed {
-   public:
-    explicit BusDevice(std::string name, common::Timing timing = common::Timing::Passive)
-        : Timed(std::move(name), timing) {
-    }
-
-    virtual uint32_t read(uint32_t offset, unsigned size) = 0;
-    virtual void write(uint32_t offset, unsigned size, uint32_t value) = 0;
-    // The value without side effects: the debugger's view. Defaults to read().
-    virtual uint32_t peek(uint32_t offset, unsigned size) {
-        return read(offset, size);
-    }
-
-    // Set when the device is mapped.
-    Machine* m = nullptr;
-};
-
 enum class Engine : uint8_t { Interpreter, Block, Jit };
 
 struct MachineConfig {
@@ -86,7 +68,9 @@ struct EngineStatistics {
     uint64_t interrupts = 0;
 };
 
-class Machine {
+// Devices on the bus are common::MmioDevice: a register is a value at an offset, and the bus (big-endian here) does
+// the byte order.
+class Machine final : public common::BusHost {
    public:
     explicit Machine(MachineConfig config = {});
     ~Machine();
@@ -100,9 +84,9 @@ class Machine {
     // RAM, zeroed; returns its storage.
     uint8_t* map_ram(uint32_t base, uint32_t size);
     // ROM (flash): read directly; writes go to `controller` (at the offset from `base`), or fault if none.
-    uint8_t* map_rom(uint32_t base, uint32_t size, BusDevice* controller = nullptr);
+    uint8_t* map_rom(uint32_t base, uint32_t size, common::MmioDevice* controller = nullptr);
     // A device's register window: offset 0 of the window is `offset` in the device.
-    void map(uint32_t base, uint32_t size, BusDevice& device, uint32_t offset = 0);
+    void map(uint32_t base, uint32_t size, common::MmioDevice& device, uint32_t offset = 0);
     // The host address of physical `pa` in RAM or ROM (null for a device page or a hole).
     uint8_t* host(uint32_t pa);
     // Copies `bytes` into RAM/ROM at physical `pa` (a loader's write: no device sees it). False if it is not all there.
@@ -118,14 +102,17 @@ class Machine {
     }
 
     // ---- time
-    uint64_t now() const {
+    uint64_t now() const override {
         return state.cycles;
+    }
+    uint64_t hz() const override {
+        return cfg.core_hz;
     }
     uint64_t ticks_per_us() const {
         return cfg.core_hz / 1'000'000;
     }
     // A device's next event moved earlier: the running quantum ends there.
-    void reschedule(uint64_t event) {
+    void reschedule(uint64_t event) override {
         if (event < limit_cycles_) {
             limit_cycles_ = event < state.cycles ? state.cycles : event;
         }
@@ -258,7 +245,7 @@ class Machine {
     struct Page {
         uint8_t* read = nullptr;   // RAM or ROM
         uint8_t* write = nullptr;  // RAM only
-        BusDevice* device = nullptr;
+        common::MmioDevice* device = nullptr;
         uint32_t device_offset = 0;  // the page's first byte's offset in the device
     };
     struct PageBlock {
@@ -296,7 +283,7 @@ class Machine {
     Fault translate(uint32_t ea, Access access, uint32_t* pa, SoftTlbEntry* fill);
     uint32_t device_read(Page& p, uint32_t pa, unsigned size);
     void device_write(Page& p, uint32_t pa, unsigned size, uint32_t value);
-    void after_device_access(BusDevice& device);
+    void after_device_access(common::MmioDevice& device);
     void select_soft_tlb();
     void flush_soft_tlbs();
     void code_written(uint32_t pa);

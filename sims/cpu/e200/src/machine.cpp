@@ -47,7 +47,7 @@ uint8_t* Machine::map_ram(uint32_t base, uint32_t size) {
     return mem;
 }
 
-uint8_t* Machine::map_rom(uint32_t base, uint32_t size, BusDevice* controller) {
+uint8_t* Machine::map_rom(uint32_t base, uint32_t size, common::MmioDevice* controller) {
     storage_.push_back(std::make_unique<uint8_t[]>(size));
     storage_sizes_.push_back(size);
     uint8_t* mem = storage_.back().get();
@@ -57,18 +57,18 @@ uint8_t* Machine::map_rom(uint32_t base, uint32_t size, BusDevice* controller) {
         p = Page{mem + off, nullptr, controller, off};
     }
     if (controller) {
-        controller->m = this;
+        controller->host = this;
     }
     flush_soft_tlbs();
     return mem;
 }
 
-void Machine::map(uint32_t base, uint32_t size, BusDevice& device, uint32_t offset) {
+void Machine::map(uint32_t base, uint32_t size, common::MmioDevice& device, uint32_t offset) {
     for (uint32_t off = 0; off < size; off += kPage) {
         Page& p = page_for_map(base + off);
         p = Page{nullptr, nullptr, &device, offset + off};
     }
-    device.m = this;
+    device.host = this;
     flush_soft_tlbs();
 }
 
@@ -103,8 +103,8 @@ void Machine::memory_changed(uint32_t pa, uint32_t size) {
 // ------------------------------------------------------------------------------------------- devices
 
 void Machine::add(std::shared_ptr<common::Timed> device) {
-    if (auto* bus = dynamic_cast<BusDevice*>(device.get())) {
-        bus->m = this;
+    if (auto* bus = dynamic_cast<common::MmioDevice*>(device.get())) {
+        bus->host = this;
     }
     schedule_.add(*device);
     devices_.push_back(std::move(device));
@@ -120,7 +120,7 @@ common::Timed* Machine::find(std::string_view name) const {
 }
 
 uint32_t Machine::device_read(Page& p, uint32_t pa, unsigned size) {
-    BusDevice& d = *p.device;
+    common::MmioDevice& d = *p.device;
     d.sync(state.cycles);
     const uint32_t v = d.read(p.device_offset + (pa & 0xFFF), size);
     after_device_access(d);
@@ -128,13 +128,13 @@ uint32_t Machine::device_read(Page& p, uint32_t pa, unsigned size) {
 }
 
 void Machine::device_write(Page& p, uint32_t pa, unsigned size, uint32_t value) {
-    BusDevice& d = *p.device;
+    common::MmioDevice& d = *p.device;
     d.sync(state.cycles);
     d.write(p.device_offset + (pa & 0xFFF), size, value);
     after_device_access(d);
 }
 
-void Machine::after_device_access(BusDevice& device) {
+void Machine::after_device_access(common::MmioDevice& device) {
     reschedule(device.next_event());
 }
 

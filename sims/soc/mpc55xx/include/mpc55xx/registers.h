@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "e200/machine.h"
+#include "common/mmio.h"
 
 namespace sim::mpc55xx {
 
@@ -61,7 +61,7 @@ class RegisterFile {
 
 // A module the simulator does not model: storage, with fixed values for registers whose reads must say something
 // (a PLL's lock bit), and a model gap logged the first time each register is written.
-class StubModule final : public e200::BusDevice {
+class StubModule final : public common::MmioDevice {
    public:
     struct Fixed {
         uint32_t offset;
@@ -69,7 +69,7 @@ class StubModule final : public e200::BusDevice {
     };
 
     StubModule(std::string name, uint32_t size, std::vector<Fixed> fixed = {})
-        : BusDevice(std::move(name)), regs_(size), written_(size / 4, false), fixed_(std::move(fixed)) {
+        : MmioDevice(std::move(name)), regs_(size), written_(size / 4, false), fixed_(std::move(fixed)) {
     }
 
     uint32_t read(uint32_t offset, unsigned size) override;

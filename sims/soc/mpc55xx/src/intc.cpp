@@ -17,8 +17,8 @@ void Intc::reset() {
     cpr_ = 15;
     iackr_ = 0;
     lifo_.clear();
-    if (m) {
-        m->set_external_input(false);
+    if (external_input_) {
+        external_input_(false);
     }
 }
 
@@ -77,8 +77,8 @@ int Intc::best() const {
 }
 
 void Intc::update() {
-    if (m) {
-        m->set_external_input(best() >= 0);
+    if (external_input_) {
+        external_input_(best() >= 0);
     }
 }
 

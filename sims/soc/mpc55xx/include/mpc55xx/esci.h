@@ -9,14 +9,14 @@
 #include <functional>
 #include <string>
 
-#include "e200/machine.h"
+#include "common/mmio.h"
 #include "mpc55xx/registers.h"
 
 namespace sim::mpc55xx {
 
-class Esci final : public e200::BusDevice {
+class Esci final : public common::MmioDevice {
    public:
-    explicit Esci(std::string name) : BusDevice(std::move(name)), regs_(0x20) {
+    explicit Esci(std::string name) : MmioDevice(std::move(name)), regs_(0x20) {
     }
 
     std::function<void(uint8_t)> on_byte;
