@@ -74,6 +74,10 @@ path]) on an emulated Zynq-7010: two Cortex-A9 cores, so sim_registers and
 sim_step follow one selected core (the one that stopped; sim_set name "core" to
 change it). CAN1 is on vehicle/can0. sim_console has what the serial ports
 printed; app_call methods serial / serial.send read and feed a port as hex.
+A blank unit keeps its CAN pins on a serial function: once the application runs
+(about 6 s simulated), app_call serial.send {port: "pl.uart0", data:
+"02004803" "00FE01" "4A03"} (the receiver's DCOL mux-select, answered 06) moves
+them to CAN, and it claims J1939 address 0xDA at 250 kbit/s.
 
 Launch a node when what you are looking at depends on it. A map widget with no
 map_server behind it draws its background and says "No reply from map_server",

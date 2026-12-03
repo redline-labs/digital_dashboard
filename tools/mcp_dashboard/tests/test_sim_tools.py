@@ -197,3 +197,21 @@ def test_bd992_the_same_debugger_tools(bd992_stepped):
     j(sim.sim_clear())
     assert j(sim.sim_step(count=2))["reason"] == "step"
     assert sim.sim_write("r3", 1).startswith("BAD_PARAMS")  # registers need --allow-write
+
+
+@needs_bd992
+def test_bd992_can_through_the_agent_tools(bd992_stepped):
+    # a blank unit's CAN pins are a serial port's; the receiver's own DCOL mux-select command moves them to CAN
+    j(sim.sim_run(until=6.0))
+    sent = j(sim.sim("serial.send", {"port": "pl.uart0", "data": "02004803" "00FE01" "4A03"}))
+    assert sent is not None
+    j(sim.sim_run(until=8.4))
+    assert j(sim.sim("serial", {"port": "pl.uart0"}))["data"].upper().startswith("06")  # ACK
+    claims = j(sim.sim_can_recv(id=0x18EEFFDA))["frames"]
+    assert len(claims) >= 2
+    # a J1939 request for the address claim is answered
+    since = j(sim.sim_can_recv())["next"]
+    j(sim.sim_can_send(id=0x18EAFFFE, data="00EE00"))
+    j(sim.sim_run(seconds=0.05))
+    after = j(sim.sim_can_recv(since=since))["frames"]
+    assert any(f["id"] == 0x18EEFFDA for f in after)

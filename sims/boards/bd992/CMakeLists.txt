@@ -27,6 +27,12 @@ add_executable(bd992_sim_test_boot tests/test_boot.cpp)
 target_link_libraries(bd992_sim_test_boot PRIVATE bd992_sim_board mctest)
 add_project_test(TARGET bd992_sim_test_boot LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
 
+# The firmware's CAN: moved onto the pins by its own serial command, then its J1939 address claim and an answer
+# to a request. Slow; skips without BD992_TIMG.
+add_executable(bd992_sim_test_can tests/test_can.cpp)
+target_link_libraries(bd992_sim_test_can PRIVATE bd992_sim_board mctest)
+add_project_test(TARGET bd992_sim_test_can LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+
 # The JIT held to the block engine on the vendor's firmware, register for register, into the application. Slow;
 # skips without BD992_TIMG.
 add_executable(bd992_sim_test_engines tests/test_engines.cpp)
