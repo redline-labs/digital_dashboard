@@ -28,7 +28,9 @@
 #include <array>
 #include <bitset>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -238,6 +240,17 @@ class Machine final : public common::BusHost {
     void memory_changed(uint32_t pa, uint32_t size);
 
     // ---- devices
+    // Every access a core or bus_read/bus_write makes to a device window, after it happened: for tracing what
+    // firmware touches (what it polls, in what order). Not called for debugger peeks. Costs one test per device
+    // access when unset.
+    struct DeviceAccess {
+        unsigned core;
+        uint32_t pa;
+        unsigned size;
+        bool write;
+        uint32_t value;
+    };
+    std::function<void(const DeviceAccess&)> on_device_access;
     void add(std::shared_ptr<common::Timed> device);
     common::Timed* find(std::string_view name) const;
     const std::vector<std::shared_ptr<common::Timed>>& devices() const {
@@ -353,6 +366,7 @@ class Machine final : public common::BusHost {
         uint32_t granule = 0;
     };
 
+    uint8_t* allocate(uint32_t size);
     Page* page(uint32_t pa);
     Page& page_for_map(uint32_t pa);
     void mapping_changed(uint32_t base, uint32_t size);
@@ -389,7 +403,13 @@ class Machine final : public common::BusHost {
 
     std::vector<std::unique_ptr<Core>> cores_;
     std::array<std::unique_ptr<PageBlock>, 4096> blocks_{};
-    std::vector<std::unique_ptr<uint8_t[]>> storage_;
+    // calloc'd, so a large memory (a gigabyte of DDR) costs only the pages that are touched
+    struct Free {
+        void operator()(uint8_t* p) const {
+            std::free(p);
+        }
+    };
+    std::vector<std::unique_ptr<uint8_t, Free>> storage_;
     std::vector<uint32_t> storage_sizes_;
     std::vector<std::shared_ptr<common::Timed>> devices_;
     common::Schedule schedule_;

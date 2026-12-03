@@ -1,5 +1,7 @@
 #include "armv7/machine.h"
 
+#include <new>
+
 #include <algorithm>
 
 namespace sim::armv7 {
@@ -314,19 +316,24 @@ void Machine::mapping_changed(uint32_t base, uint32_t size) {
     }
 }
 
-uint8_t* Machine::map_ram(uint32_t base, uint32_t size) {
-    storage_.push_back(std::make_unique<uint8_t[]>(size));
+uint8_t* Machine::allocate(uint32_t size) {
+    auto* mem = static_cast<uint8_t*>(std::calloc(size, 1));
+    if (!mem) {
+        throw std::bad_alloc();
+    }
+    storage_.emplace_back(mem);
     storage_sizes_.push_back(size);
-    uint8_t* mem = storage_.back().get();
-    std::memset(mem, 0, size);
+    return mem;
+}
+
+uint8_t* Machine::map_ram(uint32_t base, uint32_t size) {
+    uint8_t* mem = allocate(size);
     map_alias(base, size, mem, true);
     return mem;
 }
 
 uint8_t* Machine::map_rom(uint32_t base, uint32_t size, common::MmioDevice* controller) {
-    storage_.push_back(std::make_unique<uint8_t[]>(size));
-    storage_sizes_.push_back(size);
-    uint8_t* mem = storage_.back().get();
+    uint8_t* mem = allocate(size);
     std::memset(mem, 0xFF, size);  // erased flash
     for (uint32_t off = 0; off < size; off += kPage) {
         page_for_map(base + off) = Page{mem + off, nullptr, controller, off};
@@ -430,6 +437,9 @@ uint32_t Machine::device_read(Page& p, uint32_t pa, unsigned size, uint64_t at) 
     d.sync(bus_now_);
     const uint32_t v = d.read(p.device_offset + (pa & 0xFFF), size);
     reschedule(d.next_event());
+    if (on_device_access) {
+        on_device_access(DeviceAccess{requester_, pa, size, false, v});
+    }
     return v;
 }
 
@@ -439,6 +449,9 @@ void Machine::device_write(Page& p, uint32_t pa, unsigned size, uint32_t value, 
     d.sync(bus_now_);
     d.write(p.device_offset + (pa & 0xFFF), size, value);
     reschedule(d.next_event());
+    if (on_device_access) {
+        on_device_access(DeviceAccess{requester_, pa, size, true, value});
+    }
 }
 
 void Machine::reschedule(uint64_t event) {

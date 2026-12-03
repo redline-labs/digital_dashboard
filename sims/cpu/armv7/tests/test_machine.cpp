@@ -138,6 +138,33 @@ TEST(device_window_sees_little_endian_values) {
     }
 }
 
+TEST(device_access_hook_sees_every_access_with_its_core) {
+    // what a run-time trace hangs on: each device access, after it happened, with the core that made it
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        auto dev = std::make_shared<Recorder>();
+        m->add(dev);
+        m->map(kDevice, 0x1000, *dev);
+        std::vector<Machine::DeviceAccess> seen;
+        m->on_device_access = [&](const Machine::DeviceAccess& a) { seen.push_back(a); };
+        put(*m, kCode0, mp::device_access);
+        CpuState& s = m->core(0).state;
+        s.r[0] = kDevice;
+        s.r[1] = 0x11223344;
+        s.r[2] = 0x55;
+        s.r[3] = 0x6677;
+        m->run_until(200);
+        CHECK_EQ(seen.size(), dev->log.size());
+        CHECK(seen.size() >= 2 && seen[0].write && seen[0].pa == kDevice && seen[0].size == 4 &&
+              seen[0].value == 0x11223344 && seen[0].core == 0);
+        CHECK(seen.size() >= 4 && !seen[3].write && seen[3].pa == kDevice + 16 && seen[3].value == 0x0A0B0C0Du + 16);
+        // and a debugger's physical access is seen too
+        uint32_t v = 0;
+        CHECK(m->bus_read(kDevice + 8, 4, &v));
+        CHECK(!seen.back().write && seen.back().pa == kDevice + 8);
+    }
+}
+
 TEST(unaligned_normal_access_crosses_pages) {
     auto m = make(Engine::Block, 1);
     // MMU on, a flat Normal section over the RAM
