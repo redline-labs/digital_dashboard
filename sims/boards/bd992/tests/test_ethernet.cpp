@@ -3,10 +3,13 @@
 // Each of the EEPROM, the PHY and the I2C controller's read once kept it off the wire. Slow; skipped without
 // BD992_TIMG.
 #include <cstdlib>
+#include <memory>
 #include <vector>
 
 #include "bd992/board/bd992.h"
 #include "mctest/test.h"
+#include "net/gateway.h"
+#include "net/link.h"
 
 using namespace sim;
 
@@ -53,4 +56,50 @@ TEST(bd992_ethernet_takes_its_mac_from_the_eeprom_and_asks_for_an_address) {
         discover = discover || is_dhcp_discover(f);
     }
     CHECK(discover);
+}
+
+// Behind a gateway: the firmware takes the address DHCP offers, and a connection to its stream port (5017,
+// bd992_bridge's) is accepted -- the round trip a node on the host makes through `serve --forward`. A connection
+// made before the port listens is refused with a reset, so it is tried again.
+TEST(bd992_ethernet_leases_an_address_and_accepts_on_its_stream_port) {
+    const char* path = std::getenv("BD992_TIMG");
+    if (!path || !*path) {
+        mctest::skip("BD992_TIMG not set");
+        return;
+    }
+    bd992::Board b;
+    b.install_file(path);
+    CHECK(b.power_on().error == zynq7000::boot::Error::None);
+    sim::host::net::Gateway gw;
+    auto link = std::make_shared<sim::host::net::Link>(
+        gw, b.soc.machine, [&b](std::span<const uint8_t> f) { return b.soc.gem[0]->receive(f); });
+    b.soc.machine.add(link);
+    b.soc.gem[0]->on_transmit = [&link](std::span<const uint8_t> f) { link->from_mac(f); };
+
+    double t = 0;
+    auto run_for = [&](double seconds) {
+        for (const double until = t + seconds; t < until;) {
+            t += 0.1;
+            b.soc.machine.run_until(uint64_t(t * bd992::kCoreHz));
+        }
+    };
+    while (t < 30 && !gw.leased()) {
+        run_for(0.5);
+    }
+    CHECK(gw.leased());
+    CHECK(gw.device_mac() == bd992::kMacs[0]);
+
+    bool connected = false, refused = false;
+    while (t < 60 && !connected) {
+        refused = false;
+        sim::host::net::Gateway::Handlers h;
+        h.connected = [&connected] { connected = true; };
+        h.closed = [&refused] { refused = true; };
+        gw.connect(5017, h, link->seconds());
+        for (int k = 0; k < 30 && !connected && !refused; ++k) {
+            run_for(0.1);
+        }
+    }
+    CHECK(connected);
+    CHECK_EQ(gw.connections(), size_t{1});
 }

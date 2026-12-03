@@ -32,7 +32,7 @@ const char* engine_name(armv7::Engine e) {
 
 const common::ServeSchema& bd992_serve_schema() {
     static const common::ServeSchema schema{
-        "bd992_sim", "bd992", {{"CAN1", "can0"}, {"CAN2", ""}}, {"timg", "symbols", "engine"}};
+        "bd992_sim", "bd992", {{"CAN1", "can0"}, {"CAN2", ""}}, {"timg", "symbols", "engine", "forward"}};
     return schema;
 }
 
@@ -72,6 +72,13 @@ Bd992Served::Bd992Served(Bd992Options options) : options_(std::move(options)) {
     for (size_t k = 0; k < kPlUarts; ++k) {
         board_->pl_uart[k]->on_transmit = [this, k](uint8_t b) { serial_byte(2 + k, b); };
     }
+    // Ethernet: the MAC's cable goes to a gateway that leases it an address, and host ports reach it through that
+    auto link = std::make_shared<host::net::Link>(gateway_, board_->soc.machine,
+                                                  [this](std::span<const uint8_t> f) { return board_->soc.gem[0]->receive(f); });
+    link_ = link.get();
+    board_->soc.machine.add(link);
+    board_->soc.gem[0]->on_transmit = [this](std::span<const uint8_t> f) { link_->from_mac(f); };
+    forwarder_ = std::make_unique<host::net::Forwarder>(gateway_, options_.forwards);
     for (size_t k = 0; k < kCanPorts; ++k) {
         ports_[k].owner = this;
         ports_[k].index = k;
@@ -139,6 +146,7 @@ double Bd992Served::seconds() const {
 
 common::RunOutcome Bd992Served::run_until(double t_seconds) {
     const common::RunResult r = session_->run_until(t_seconds);
+    forwarder_->poll(seconds());
     return common::RunOutcome{r.reason, r.t, r.where};
 }
 
@@ -193,7 +201,28 @@ nlohmann::json Bd992Served::status() {
                           {"pl_configured", board_->soc.devcfg->pl_configured()},
                           {"allow_write", options_.allow_write},
                           {"serial_bytes", serial},
-                          {"can", can}};
+                          {"can", can},
+                          {"ethernet", ethernet_status()}};
+}
+
+nlohmann::json Bd992Served::ethernet_status() const {
+    nlohmann::json forwards = nlohmann::json::array();
+    const std::vector<uint16_t> bound = forwarder_->bound_ports();
+    for (size_t k = 0; k < bound.size(); ++k) {
+        forwards.push_back({{"host_port", bound[k]}, {"device_port", options_.forwards[k].device_port}});
+    }
+    const auto& gem = *board_->soc.gem[0];
+    const auto& c = gateway_.counts();
+    return nlohmann::json{{"sent", gem.frames_sent()},
+                          {"received", gem.frames_received()},
+                          {"dropped", gem.frames_dropped()},
+                          {"leased", gateway_.leased()},
+                          {"address", "10.0.2.15"},
+                          {"forwards", forwards},
+                          {"connections", forwarder_->open_connections()},
+                          {"established", gateway_.established()},
+                          {"gateway", {{"offers", c.offers}, {"acks", c.acks}, {"malformed", c.malformed},
+                                       {"ignored", c.ignored}, {"resets", c.resets}}}};
 }
 
 void Bd992Served::register_methods(agent_control::Dispatcher& dispatcher, const common::ServerHooks& hooks) {

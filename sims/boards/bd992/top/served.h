@@ -1,6 +1,7 @@
 // The simulated BD992 as host/server.h serves it: the board, its debug target and session (host/debug), and what
 // `bd992_sim serve`'s config may say: two CAN ports, CAN1 (the PS's CAN 0) on can0 by default and CAN2 (CAN 1) off
-// until named; the .timg, symbol files and the engine.
+// until named; the .timg, symbol files and the engine; and `forward`, host ports to the receiver's Ethernet
+// ("5017:5017"), which reaches the host through a gateway that leases it 10.0.2.15.
 //
 // The serial ports are agent methods (serial, serial.send, console), not topics: what a real receiver's serial
 // ports look like on the bus is not settled.
@@ -17,6 +18,9 @@
 #include "bd992/top/target.h"
 #include "host/debug/session.h"
 #include "host/serve_config.h"
+#include "net/forwarder.h"
+#include "net/gateway.h"
+#include "net/link.h"
 #include "host/served_board.h"
 
 namespace sim::bd992 {
@@ -31,6 +35,7 @@ struct Bd992Options {
     std::vector<std::string> symbols;  // JSON tables or ELF files
     armv7::Engine engine = armv7::Engine::Jit;
     bool allow_write = false;          // agents may write memory and registers
+    std::vector<host::net::Forward> forwards;  // host ports to the Ethernet's
 };
 
 class Bd992Served final : public common::ServedBoard {
@@ -94,11 +99,15 @@ class Bd992Served final : public common::ServedBoard {
 
     void log(size_t port, const common::CanFrame& frame, uint64_t now, bool from_receiver);
     void serial_byte(size_t port, uint8_t b);
+    nlohmann::json ethernet_status() const;
 
     Bd992Options options_;
+    host::net::Gateway gateway_;  // before the board: the link in the board's schedule refers to it
     std::unique_ptr<Board> board_;
     std::unique_ptr<Bd992Target> target_;
     std::unique_ptr<common::DebugSession> session_;
+    host::net::Link* link_ = nullptr;  // owned by the machine
+    std::unique_ptr<host::net::Forwarder> forwarder_;
     std::array<Port, kCanPorts> ports_;
     std::array<Serial, kSerialPorts> serial_;
     std::deque<std::string> console_;

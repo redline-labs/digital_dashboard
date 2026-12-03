@@ -57,3 +57,9 @@ its agent methods and the MCP `sim_*` tools:
 A simulator provides a `DebugTarget` (its CPU's registers, memory, decoder,
 stack and snapshots); the debugger, the session and the methods are written
 once over it.
+
+A device with Ethernet is cabled to a gateway (`sims/host/net`), a small router
+on 10.0.2.0/24 with ARP, a DHCP server, ping and TCP. Host ports are forwarded
+through it to the device's ports, so a browser or a node on the host connects
+to the simulated device as it would to a real one. Only connections from the
+host to the device exist; the gateway has nothing behind it.

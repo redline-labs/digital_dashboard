@@ -62,7 +62,9 @@ void addServeOptions(cxxopts::Options& options) {
         "symbols", "Symbol files for the debugger (JSON tables or ELF files), comma-separated",
         cxxopts::value<std::string>())("engine", "CPU engine: interp, block or jit (default jit)",
                                        cxxopts::value<std::string>())(
-        "allow-write", "Let agents write memory and registers");
+        "allow-write", "Let agents write memory and registers")(
+        "forward", "Host ports to the receiver's Ethernet ports, host:device comma-separated (e.g. 5017:5017)",
+        cxxopts::value<std::string>());
     agent_control::addMcpOption(options, "bd992_sim");
 }
 
@@ -78,7 +80,7 @@ int runServe(::cli::Context& context) {
         }
         options.config = std::move(*config);
     }
-    for (const char* key : {"timg", "symbols", "engine"}) {
+    for (const char* key : {"timg", "symbols", "engine", "forward"}) {
         if (context.has(key)) {
             options.config.device[key] = context.stringOr(key, "");
         }
@@ -120,6 +122,12 @@ int runServe(::cli::Context& context) {
         }
         device.engine = *engine;
         device.allow_write = context.flag("allow-write");
+        const auto forwards = host::net::parse_forwards(options.config.device_value("forward"));
+        if (!forwards) {
+            SPDLOG_ERROR("forward: not host:device port pairs, comma-separated");
+            return ::cli::kUsage;
+        }
+        device.forwards = *forwards;
         server = std::make_unique<common::BoardServer>(options, std::make_unique<bd992::Bd992Served>(device));
     } catch (const std::exception& e) {
         SPDLOG_ERROR("{}", e.what());
