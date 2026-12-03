@@ -142,3 +142,36 @@ TEST(bd992_refuses_what_is_not_a_timg_and_keeps_the_flash) {
     }
     CHECK(threw);
 }
+
+TEST(bd992_baseband_epoch_ticks_every_millisecond_until_acknowledged) {
+    Board b;
+    b.power_on();
+    constexpr uint32_t kReg = bd992::kBaseband[0] + bd992::BasebandEpochPage::kPage + bd992::BasebandEpochPage::kEpoch;
+    auto gic_pending = [&b] {
+        constexpr unsigned id = zynq7000::irq::kPl0 + bd992::kEpochIrq;
+        return (rd(b, zynq7000::map::kMpCore + 0x1200 + 4 * (id / 32)) >> (id % 32) & 1) != 0;
+    };
+    // the bits around the status are the firmware's: kept as written
+    wr(b, kReg, 0xE80F, 2);
+    CHECK_EQ(rd(b, kReg, 2), 0xE80Fu & ~0x600u);
+    CHECK(!gic_pending());
+    b.soc.machine.run_until(bd992::kCoreHz / 1000 + 1);
+    CHECK_EQ(rd(b, kReg, 2) & 0x600u, 0x600u);
+    CHECK_EQ(rd(b, kReg + 2, 2), 0u);  // never an overrun
+    CHECK(gic_pending());
+    wr(b, kReg + 2, 0x200, 2);  // acknowledge one: the line stays up for the other
+    CHECK_EQ(rd(b, kReg, 2) & 0x600u, 0x400u);
+    CHECK(gic_pending());
+    wr(b, kReg + 2, 0x400, 2);
+    CHECK_EQ(rd(b, kReg, 2), 0xE80Fu & ~0x600u);
+    CHECK(!gic_pending());
+    b.soc.machine.run_until(2 * bd992::kCoreHz / 1000 + 1);
+    CHECK(gic_pending());
+    CHECK_EQ(b.epoch->epochs(), uint64_t{2});
+    CHECK_EQ(b.epoch->late(), uint64_t{0});
+    // the rest of the page is storage, as the window around it
+    wr(b, bd992::kBaseband[0] + 0xD800, 0x12345678);
+    CHECK_EQ(rd(b, bd992::kBaseband[0] + 0xD800), 0x12345678u);
+    wr(b, bd992::kBaseband[0] + 0xC000, 7);
+    CHECK_EQ(rd(b, bd992::kBaseband[0] + 0xC000), 7u);
+}

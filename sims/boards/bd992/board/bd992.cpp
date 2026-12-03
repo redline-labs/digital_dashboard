@@ -40,6 +40,10 @@ Board::Board(BoardConfig config)
     window("pl.gp1", kGp1, kPlUart - kGp1, {{kBaseband[1] - kGp1, kBasebandId}});
     const uint32_t uarts_end = kPlUart + kPlUarts * kPlUartStride;
     window("pl.gp1_high", uarts_end, kGp1 + kGpSize - uarts_end, {});
+    epoch = std::make_shared<BasebandEpochPage>("pl.baseband0.epoch");
+    epoch->irq = soc.mpcore->line(zynq7000::irq::kPl0 + kEpochIrq);
+    soc.machine.add(epoch);
+    soc.machine.map(kBaseband[0] + BasebandEpochPage::kPage, 0x1000, *epoch);  // over the window's page
     for (unsigned k = 0; k < kPlUarts; ++k) {
         auto u = std::make_shared<peripherals::Ns16550>("pl.uart" + std::to_string(k), kPlUartRefHz);
         u->irq = soc.mpcore->line(zynq7000::irq::kPl0 + kPlUartIrq + k);

@@ -1,7 +1,10 @@
 // The vendor's firmware from a .timg boots through the whole chain: the BootROM's work, the FSBL, the boot monitor
 // configuring the PL and inflating the application into DDR, and the jump to its entry. At the jump the inflated
 // application must equal what the container's own stream inflates to, byte for byte: the monitor's inflate ran on
-// this CPU model, so any wrong instruction in it shows here. Skipped without BD992_TIMG.
+// this CPU model, so any wrong instruction in it shows here. Then the application must reach its steady state and
+// stay there: every baseband epoch taken in time once its handler is installed (the OS ticks from it), the FFT
+// sample DMA moving data, and neither core's watchdog expiring -- each of the three stopped the run before the board
+// modelled what it waits for. Skipped without BD992_TIMG.
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -42,4 +45,29 @@ TEST(bd992_boots_to_the_application) {
         differ += b.soc.ddr[bd992::kAppBase + k] != app[k];
     }
     CHECK_EQ(differ, size_t(0));
+}
+
+TEST(bd992_application_reaches_its_steady_state) {
+    const char* path = std::getenv("BD992_TIMG");
+    if (!path || !*path) {
+        mctest::skip("BD992_TIMG not set");
+        return;
+    }
+    bd992::Board b;
+    b.install_file(path);
+    CHECK(b.power_on().error == zynq7000::boot::Error::None);
+    auto watchdog_fired = [&b](unsigned core) {
+        uint32_t v = 0;
+        CHECK(b.soc.machine.bus_read(zynq7000::map::kMpCore + 0x630, 4, &v, core));  // WDRSR, banked per core
+        return v != 0;
+    };
+    // the epoch handler is installed a little after 4.6 s; epochs before it wait, as they would on a unit
+    b.soc.machine.run_until(uint64_t(6 * bd992::kCoreHz));
+    const uint64_t late = b.epoch->late();
+    b.soc.machine.run_until(uint64_t(12 * bd992::kCoreHz));
+    CHECK_EQ(b.epoch->late(), late);
+    CHECK_EQ(b.epoch->epochs(), uint64_t{12000});
+    CHECK(b.soc.dmac->bytes_moved() > 0);
+    CHECK(!watchdog_fired(0));
+    CHECK(!watchdog_fired(1));
 }

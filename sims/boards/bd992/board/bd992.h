@@ -12,7 +12,8 @@
 //                kBaseband[1] (each one's identification register at +0 reads kBasebandId; the receiver is
 //                dual-antenna, and with the second absent the firmware still lays its channels out for two antennas,
 //                so the second antenna's land on the first baseband's narrower channels), three 16550 UARTs at 0x83C00000 + 0x10000 * n on PL interrupts 2-4, and
-//                register storage for the rest of both general-purpose AXI ports.
+//                register storage for the rest of both general-purpose AXI ports. The first baseband's epoch, every
+//                millisecond on PL interrupt 0, is what ticks the firmware's OS once the receiver runs.
 #pragma once
 
 #include <array>
@@ -22,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "bd992/board/baseband.h"
 #include "bd992/board/pl.h"
 #include "i2c_regs/i2c_regs.h"
 #include "ns16550/ns16550.h"
@@ -42,6 +44,7 @@ inline constexpr std::array<uint32_t, 2> kBaseband{0x60000000, 0x80000000};
 inline constexpr uint32_t kBasebandId = 0x0002;
 inline constexpr uint32_t kPlUart = 0x83C00000, kPlUartStride = 0x10000;
 inline constexpr unsigned kPlUarts = 3, kPlUartIrq = 2;  // PL interrupt of the first
+inline constexpr unsigned kEpochIrq = 0;                  // PL interrupt of the first baseband's epoch
 inline constexpr uint64_t kPlUartRefHz = 100'000'000;     // assumed: the AXI clock
 inline constexpr std::array<uint8_t, 5> kRfAddresses = {0x31, 0x32, 0x33, 0x35, 0x36};
 
@@ -60,6 +63,7 @@ class Board {
     devices::SpiNor flash;
     std::array<std::shared_ptr<peripherals::Ns16550>, kPlUarts> pl_uart;
     std::vector<std::shared_ptr<PlWindow>> pl;
+    std::shared_ptr<BasebandEpochPage> epoch;  // the OS tick, once the receiver runs
     std::vector<std::unique_ptr<devices::I2cRegisters>> rf;
 
     // Installs a .timg as a unit holds it (the rest of the flash erased). Throws std::runtime_error naming what is
