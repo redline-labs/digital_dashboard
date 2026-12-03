@@ -143,7 +143,9 @@ def sim_read(
                 "t; a register by its assembler name (pc, sp; PDM a x hx ccr; M150 r0..r31 lr ctr cr msr); "
                 "a firmware symbol SYMBOL, SYMBOL[k], SYMBOL.w/.l/.f (16/32-bit, float); $addr; and the device's "
                 "own: PDM out[N].pin/v/i/tj/load/status, in[N].v/raw, can:SIGNAL, dev.REG; "
-                "M150 can1.bit_rate/sent/received, interrupts, waiting."
+                "M150 can1.bit_rate/sent/received, interrupts, waiting; "
+                "BD992 (little-endian) core (selected, settable), can0/can1.bit_rate/sent/received, pl_configured, "
+                "waiting."
             )
         ),
     ],

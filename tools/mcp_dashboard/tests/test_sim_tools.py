@@ -152,3 +152,48 @@ def test_m150_the_same_debugger_tools(m150_stepped):
     assert j(sim.sim_finish())["where"].startswith("fw_main+")
     assert any("M150 MVP kernel" in line for line in j(sim.sim_console())["lines"])
     assert sim.sim_write("r3", 1).startswith("BAD_PARAMS")  # registers need --allow-write
+
+
+# ---------------------------------------------------------------------------- bd992_sim
+
+BD992_TIMG = os.environ.get("BD992_TIMG", "")
+
+
+def _bd992_built() -> bool:
+    try:
+        binary_for("bd992_sim")
+    except LaunchError:
+        return False
+    return True
+
+
+needs_bd992 = pytest.mark.skipif(
+    not _bd992_built() or not BD992_TIMG or not Path(BD992_TIMG).exists(),
+    reason="bd992_sim not built, or no BD992_TIMG",
+)
+
+
+@pytest.fixture
+def bd992_stepped():
+    srv.supervisor.launch(
+        "bd992_sim",
+        extra_args=["--stepped", "--timg", BD992_TIMG, "-c", str(Path(__file__).with_name("bd992_test.yaml"))],
+    )
+    yield
+    srv.supervisor.quit("bd992_sim")
+
+
+@needs_bd992
+def test_bd992_the_same_debugger_tools(bd992_stepped):
+    status = j(sim.sim_status())
+    assert status["engine"] == "block" and len(status["cores"]) == 2
+    # the monitor programs PL UART 1's divisor: a write watch stops there, on the core that did it
+    w = j(sim.sim_watch(name="0x83C1000C", on="write"))["id"]
+    stop = j(sim.sim_run(seconds=1.0))
+    assert stop["reason"] == "watch" and stop["id"] == w
+    regs = j(sim.sim_registers())
+    assert regs["core"] == 0 and "cpsr" in regs
+    assert j(sim.sim_read(names=["0x83C1000C", "pl_configured"]))["values"]["0x83C1000C"] == 128
+    j(sim.sim_clear())
+    assert j(sim.sim_step(count=2))["reason"] == "step"
+    assert sim.sim_write("r3", 1).startswith("BAD_PARAMS")  # registers need --allow-write
