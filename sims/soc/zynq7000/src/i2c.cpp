@@ -113,8 +113,12 @@ void I2c::begin() {
         return;
     }
     if (reading_) {
+        // A read clocks bytes while the transfer size is not zero, and the hardware is slow enough that a driver may
+        // write the size just after the address: a read addressed with none waits for it rather than completing empty.
         remaining_ = trans_size_ & 0xFF;
-        receive();
+        if (remaining_ > 0) {
+            receive();
+        }
     } else {
         send();
     }
@@ -212,6 +216,10 @@ void I2c::write(uint32_t offset, unsigned size, uint32_t value) {
             break;
         case kTransSize:
             trans_size_ = value & 0xFF;
+            if (active_ && reading_ && remaining_ == 0 && trans_size_ > 0) {
+                remaining_ = trans_size_;  // the read addressed before its size: it starts now
+                receive();
+            }
             break;
         case kPause:
             pause_ = value & 0xF;

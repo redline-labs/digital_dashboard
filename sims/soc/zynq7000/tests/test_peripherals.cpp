@@ -166,6 +166,24 @@ TEST(zynq7000_i2c_write_then_read_with_hold) {
     CHECK(part.log == want);
 }
 
+// A driver may address a read before writing its size; the read waits for the size rather than completing empty.
+TEST(zynq7000_i2c_read_addressed_before_its_size) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    Recorder part;
+    soc.i2c[1]->bus.attach(0x31, part);
+    soc.reset();
+    wr(soc, kI2c + 0x00, 0x0F | 0x40);  // master, normal address, ACK, read, clear FIFO
+    wr(soc, kI2c + 0x08, 0x31);
+    CHECK_EQ(rd(soc, kI2c + 0x10) & 1u, 0u);  // no COMP yet: nothing to read
+    wr(soc, kI2c + 0x14, 2);
+    CHECK((rd(soc, kI2c + 0x10) & 1u) != 0);
+    CHECK_EQ(rd(soc, kI2c + 0x0C), 0x10u);
+    CHECK_EQ(rd(soc, kI2c + 0x0C), 0x11u);
+    const std::vector<std::string> want = {"R", "more", "last", "P"};
+    CHECK(part.log == want);
+}
+
 TEST(zynq7000_i2c_nack_for_an_absent_part_and_a_refused_byte) {
     SocConfig cfg;
     Zynq7010 soc(cfg);
