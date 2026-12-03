@@ -8,8 +8,10 @@
 //                application.
 //   I2C 1        the RF front ends at 0x31-0x33 and 0x35-0x36, as registers that hold what is written (status reads
 //                ready). The EEPROMs at 0x50-0x52 and the parts at 0x41 and 0x48 are not fitted yet: they NACK.
-//   PL           what the bitstream devcfg loads puts there: the baseband at 0x60000000 (its identification register
-//                at +0 reads kBasebandId), three 16550 UARTs at 0x83C00000 + 0x10000 * n on PL interrupts 2-4, and
+//   PL           what the bitstream devcfg loads puts there: a baseband per antenna, at kBaseband[0] and
+//                kBaseband[1] (each one's identification register at +0 reads kBasebandId; the receiver is
+//                dual-antenna, and with the second absent the firmware still lays its channels out for two antennas,
+//                so the second antenna's land on the first baseband's narrower channels), three 16550 UARTs at 0x83C00000 + 0x10000 * n on PL interrupts 2-4, and
 //                register storage for the rest of both general-purpose AXI ports.
 #pragma once
 
@@ -36,7 +38,7 @@ inline constexpr uint32_t kAppBase = 0x00100000;  // where the boot monitor infl
 inline constexpr unsigned kBootStrapPin = 9;
 
 inline constexpr uint32_t kGp0 = 0x40000000, kGp1 = 0x80000000, kGpSize = 0x40000000;
-inline constexpr uint32_t kBaseband = 0x60000000;
+inline constexpr std::array<uint32_t, 2> kBaseband{0x60000000, 0x80000000};
 inline constexpr uint32_t kBasebandId = 0x0002;
 inline constexpr uint32_t kPlUart = 0x83C00000, kPlUartStride = 0x10000;
 inline constexpr unsigned kPlUarts = 3, kPlUartIrq = 2;  // PL interrupt of the first

@@ -81,15 +81,18 @@ TEST(bd992_rf_parts_answer_and_the_eeproms_are_absent) {
     CHECK(!i2c_write(b, 0x34));
 }
 
-TEST(bd992_pl_identifies_the_baseband_and_stores_the_rest) {
+TEST(bd992_pl_identifies_both_basebands_and_stores_the_rest) {
     Board b;
     b.power_on();
-    CHECK_EQ(rd(b, bd992::kBaseband, 2) & 0xFu, bd992::kBasebandId);
-    wr(b, bd992::kBaseband, 0xFFFF, 2);  // the identification register is not storage
-    CHECK_EQ(rd(b, bd992::kBaseband, 2), bd992::kBasebandId);
-    wr(b, bd992::kBaseband + 0x3290, 0x1234, 2);
-    wr(b, bd992::kBaseband + 0x3292, 0xABCD, 2);
-    CHECK_EQ(rd(b, bd992::kBaseband + 0x3290), 0xABCD1234u);
+    // one per antenna: without the second the firmware lays its second antenna's channels on the first's
+    for (uint32_t base : bd992::kBaseband) {
+        CHECK_EQ(rd(b, base, 2) & 0xFu, bd992::kBasebandId);
+        wr(b, base, 0xFFFF, 2);  // the identification register is not storage
+        CHECK_EQ(rd(b, base, 2), bd992::kBasebandId);
+    }
+    wr(b, bd992::kBaseband[0] + 0x3290, 0x1234, 2);
+    wr(b, bd992::kBaseband[0] + 0x3292, 0xABCD, 2);
+    CHECK_EQ(rd(b, bd992::kBaseband[0] + 0x3290), 0xABCD1234u);
     wr(b, 0x80000A00, 7);
     wr(b, 0x90000000, 9);
     CHECK_EQ(rd(b, 0x80000A00), 7u);
@@ -97,13 +100,13 @@ TEST(bd992_pl_identifies_the_baseband_and_stores_the_rest) {
     // a snapshot of a window brings back what was written and nothing else
     std::vector<uint8_t> saved;
     b.pl[0]->save(saved);
-    wr(b, bd992::kBaseband + 0x3290, 0);
-    wr(b, bd992::kBaseband + 0x5000, 1);
+    wr(b, bd992::kBaseband[0] + 0x3290, 0);
+    wr(b, bd992::kBaseband[0] + 0x5000, 1);
     const uint8_t* in = saved.data();
     b.pl[0]->load(in);
     CHECK(in == saved.data() + saved.size());
-    CHECK_EQ(rd(b, bd992::kBaseband + 0x3290), 0xABCD1234u);
-    CHECK_EQ(rd(b, bd992::kBaseband + 0x5000), 0u);
+    CHECK_EQ(rd(b, bd992::kBaseband[0] + 0x3290), 0xABCD1234u);
+    CHECK_EQ(rd(b, bd992::kBaseband[0] + 0x5000), 0u);
 }
 
 TEST(bd992_pl_uarts_are_where_the_firmware_looks) {

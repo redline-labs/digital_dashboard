@@ -36,8 +36,8 @@ Board::Board(BoardConfig config)
         soc.machine.map(base, size, *w);
         pl.push_back(w);
     };
-    window("pl.gp0", kGp0, kGpSize, {{kBaseband - kGp0, kBasebandId}});
-    window("pl.gp1", kGp1, kPlUart - kGp1, {});
+    window("pl.gp0", kGp0, kGpSize, {{kBaseband[0] - kGp0, kBasebandId}});
+    window("pl.gp1", kGp1, kPlUart - kGp1, {{kBaseband[1] - kGp1, kBasebandId}});
     const uint32_t uarts_end = kPlUart + kPlUarts * kPlUartStride;
     window("pl.gp1_high", uarts_end, kGp1 + kGpSize - uarts_end, {});
     for (unsigned k = 0; k < kPlUarts; ++k) {
