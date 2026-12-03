@@ -16,7 +16,7 @@
 
 #include "host/debug/target.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 class DebugError : public std::runtime_error {
    public:
@@ -111,4 +111,4 @@ class Debugger {
     std::optional<int> last_breakpoint_;
 };
 
-}  // namespace sim::sys
+}  // namespace sim::common

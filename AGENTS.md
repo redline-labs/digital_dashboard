@@ -126,18 +126,30 @@ discovery seeing only live traffic, and what `accepted: false` and
   scratch state out of a deployment manifest. `sims/` is workstation-only too.
 - **A simulator is the device, not a sim protocol.** `sims/` runs the device's
   own firmware and puts it on the topics, in the schema, that the real device's
-  bridge would: every `serve` is `sims/host`'s `DeviceServer`, which publishes
+  bridge would: every `serve` is `sims/host`'s `BoardServer`, which publishes
   each CAN port through can_zenoh's `BridgedChannel`, the same code `can_bridge`
   uses, so nothing downstream can tell. Do not give a simulator a socket or
-  topic format of its own. A device plugs into the host as a `ServedDevice`;
-  its CPU (`libs/hc08`, `libs/e200`) schedules devices through `libs/emu`'s `Timed` and
-  `Schedule`, so the host and the board layers stay CPU-neutral.
+  topic format of its own. A board plugs into the host as a `ServedBoard`;
+  its CPU (`sims/cpu/hc08`, `sims/cpu/e200`) schedules devices through
+  `sims/common`'s `Timed` and `Schedule`, so the host and the board layers stay
+  CPU-neutral.
+- **`sims/` is sorted by what a thing is, not by who needed it first.** `cpu/`
+  is a core; `soc/` is fixed silicon (cores plus on-die peripherals at their
+  addresses, plus the boot ROM's work); `boards/` is the whole product -- its
+  SoC, the parts on the PCB, and what is wired to them. A SoC or a board is
+  never configured at run time: a variant or a respin is a new type, and its
+  composition is described in constexpr tables checked by `static_assert`
+  (memory map, interrupt wiring, the board's buses). On-die IP used by more than
+  one SoC goes in `peripherals/`, a part on the PCB in `devices/`, an
+  outside-world model (a load, a sensor) in `plant/`, and a firmware container
+  format in `firmware/` -- each when its first user arrives, generalised only as
+  far as the boards that exist need.
 - **No target code in the tree.** The firmware a simulator runs is the
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
   `pdm_flash_dump` reads off a unit (`*.hex`, `*.s19`, `dumps/` are ignored).
   Tests that need an image skip without it (`PDM_FIRMWARE_HEX`). A hardware
-  description is structure, not code: `sims/m150/board/topology/m150.cpp`
+  description is structure, not code: `sims/boards/m150/board/topology/m150.cpp`
   holds the M150's, as tables we maintain (the vendor's description file is
   not in the tree and nothing regenerates from it). See docs/sims/.
 - **Where samples come from is one interface.** `scope::DataSource` has two
@@ -481,10 +493,7 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
                     can + can_pcan/can_socketcan/can_motec/can_trc/can_backends
                   (CAN channels) -- docs/libs/can_motec.md for the MoTeC one,
                     can_zenoh (a channel onto zenoh topics, and zenoh: back),
-                    emu + hc08 + e200 + gz60 + mpc55xx (what emulators are
-                    built from: wiring and the JIT's host side, the CPU08 and
-                    e200 cores and their JITs, the GZ60's and the MPC5554's
-                    modules), mctest,
+                    mctest (the TEST()/CHECK() harness, sims/ mostly),
                     byte_stream (the stream, TCP, replay and backoff every
                     device transport shares),
                     gsof (Trimble GSOF, constexpr) + bd992 (its TCP transport),
@@ -503,16 +512,24 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
                     estimation problem, no bus) + calibration_store (what
                     it learned, kept in SQLite) -- docs/design/state-estimation.md
 sims/               emulators standing in for hardware, WORKSTATION ONLY:
+  common/           what every simulator is wired from: time (Timed,
+                    Schedule), IRQ lines, the CAN bus between controllers,
+                    snapshot I/O, model_gap, and the JIT's host side
+  cpu/              the cores, each an ISA with an interpreter, a block
+                    engine and a JIT: hc08 (CPU08), e200 (Book E + SPE),
+                    armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU)
+  soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554)
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
-                    plumbing; a device plugs in as a ServedDevice. debug/ is
+                    plumbing; a board plugs in as a ServedBoard. debug/ is
                     the debugger every simulator shares, over a DebugTarget
-  tools/            check_layers.py (each simulator's include direction)
-  pdm32/            a MoTeC PDM32 (its firmware on libs/gz60), pdm32_sim
+  boards/           a whole product, its firmware run on its SoC:
+    pdm32/          a MoTeC PDM32 (on soc/gz60), pdm32_sim
                     serve|run|images|disasm -- docs/sims/pdm32.md
-  m150/             a MoTeC M150 (an MPC5554 on libs/e200 and libs/mpc55xx,
-                    an image built outside the tree), m150_sim serve|run --
+    m150/           a MoTeC M150 (an MPC5554 on cpu/e200 and soc/mpc55xx, an
+                    image built outside the tree), m150_sim serve|run --
                     docs/sims/m150.md
+  tools/            check_layers.py (each board's include direction)
 nodes/              single-purpose executables that bridge hardware to zenoh,
                     plus map_server (a file rather than hardware) and the two
                     tools: inspect (look at the bus) and bag (record and replay

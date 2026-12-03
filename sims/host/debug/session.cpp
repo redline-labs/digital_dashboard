@@ -1,6 +1,6 @@
 #include "host/debug/session.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 nlohmann::json RunResult::to_json() const {
     nlohmann::json j{{"reason", reason}, {"t", t}, {"pc", pc}, {"where", where}};
@@ -144,4 +144,4 @@ nlohmann::json DebugSession::snapshot_names() const {
     return out;
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

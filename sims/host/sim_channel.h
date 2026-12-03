@@ -20,7 +20,7 @@
 
 #include "can/channel.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 class SimCanChannel final : public can::Channel {
    public:
@@ -71,4 +71,4 @@ class SimCanChannel final : public can::Channel {
     can::Statistics statistics_{};
 };
 
-}  // namespace sim::sys
+}  // namespace sim::common

@@ -40,7 +40,7 @@ def stepped():
         extra_args=[
             "--stepped",
             "--firmware", FIRMWARE,
-            "--scenario", "sims/pdm32/scenarios/short_output.json",
+            "--scenario", "sims/boards/pdm32/scenarios/short_output.json",
             # Its own topics, so a test run never lands on a bench's vehicle/can0.
             "-c", str(Path(__file__).with_name("pdm32_test.yaml")),
         ],

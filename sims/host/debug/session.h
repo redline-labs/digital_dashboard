@@ -13,7 +13,7 @@
 #include "host/debug/debugger.h"
 #include "host/debug/target.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 struct RunResult {
     std::string reason;  // "time" (reached), "break", "watch", "step", "finish", "exit", "fault"
@@ -61,4 +61,4 @@ class DebugSession {
     std::map<std::string, std::any> snapshots_;
 };
 
-}  // namespace sim::sys
+}  // namespace sim::common

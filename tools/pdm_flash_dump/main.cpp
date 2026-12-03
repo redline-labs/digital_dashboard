@@ -4,7 +4,7 @@
 //   pdm_flash_dump dump --channel socketcan:can0 --out dumps/unit/    the same through Linux SocketCAN
 //   pdm_flash_dump dump --channel zenoh:vehicle/can0 --out dumps/x/   a bus bridged onto zenoh: can_bridge on a
 //                                                                     vehicle, or pdm32_sim serve
-//   pdm_flash_dump cal-header dumps/unit/current_cal.bin > sims/pdm32/config/current_cal_dumped.h
+//   pdm_flash_dump cal-header dumps/unit/current_cal.bin > sims/boards/pdm32/config/current_cal_dumped.h
 //
 // The PDM runs at 1 Mbit/s unless its hardware-revision byte says otherwise; --bitrate sets an adapter that is not
 // already there. What a dump reads from a unit stays out of the tree (dumps/ is ignored).
@@ -168,7 +168,7 @@ int runCalHeader(::cli::Context& context) {
 
 constexpr std::array<::cli::Verb, 2> kVerbs{{
     {"dump", "Read a PDM32's flash and RAM, read-only", addDumpOptions, runDump},
-    {"cal-header", "Turn a dumped current calibration into sims/pdm32's C++ header", addCalHeaderOptions,
+    {"cal-header", "Turn a dumped current calibration into sims/boards/pdm32's C++ header", addCalHeaderOptions,
      runCalHeader},
 }};
 

@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace sim::sys {
+namespace sim::common {
 
 struct Symbol {
     std::string name;
@@ -49,4 +49,4 @@ class Symbols {
     std::vector<Symbol> symbols_;  // sorted by address
 };
 
-}  // namespace sim::sys
+}  // namespace sim::common

@@ -10,7 +10,7 @@
 #include "host/serve_config.h"
 #include "host/sim_channel.h"
 
-using namespace sim::sys;
+using namespace sim::common;
 
 namespace {
 

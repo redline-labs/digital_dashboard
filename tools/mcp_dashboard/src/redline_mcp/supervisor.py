@@ -132,7 +132,7 @@ APPS: dict[str, AppSpec] = {
         default_args=("--simulate",),
     ),
     "pdm32_sim": AppSpec(
-        binaries=("sims/pdm32/pdm32_sim",),
+        binaries=("sims/boards/pdm32/pdm32_sim",),
         # It answers JSON-RPC on --mcp, but with simulator methods (sim_* tools,
         # app_call), not ui_/input_ ones; it has no widgets.
         controllable=True,
@@ -140,12 +140,12 @@ APPS: dict[str, AppSpec] = {
         ready_marker="AGENT_READY",
         # Needs the firmware: PDM_FIRMWARE_HEX in the server's environment, or
         # extra_args=["--firmware", path]. A scenario sets up loads and inputs:
-        # extra_args=["--scenario", "sims/pdm32/scenarios/short_output.json"].
+        # extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"].
         # Add "--stepped" for time that moves only on sim_run / sim_step.
         default_args=("serve",),
     ),
     "m150_sim": AppSpec(
-        binaries=("sims/m150/m150_sim",),
+        binaries=("sims/boards/m150/m150_sim",),
         # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
         controllable=True,
         pickable=False,

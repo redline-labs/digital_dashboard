@@ -9,7 +9,7 @@
 
 #include "node_config/reader.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -165,4 +165,4 @@ std::optional<ServeConfig> load_serve_config(const ServeSchema& schema, const st
     return parse_serve_config(schema, text.str());
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

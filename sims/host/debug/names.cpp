@@ -6,7 +6,7 @@
 
 #include "host/control.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -125,4 +125,4 @@ std::string set_name(DebugTarget& target, const std::string& name, const nlohman
     return name + ": unknown name";
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

@@ -1,5 +1,5 @@
-// A current-calibration block read off a unit (current_cal.bin), as the C++ header sims/pdm32 compiles in
-// (sims/pdm32/config/current_cal_dumped.h). Throws when the block is not a format-1 calibration with a good CRC.
+// A current-calibration block read off a unit (current_cal.bin), as the C++ header sims/boards/pdm32 compiles in
+// (sims/boards/pdm32/config/current_cal_dumped.h). Throws when the block is not a format-1 calibration with a good CRC.
 #pragma once
 
 #include <cstdint>

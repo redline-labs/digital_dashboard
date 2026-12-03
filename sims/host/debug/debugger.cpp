@@ -9,7 +9,7 @@
 #include "host/control.h"
 #include "host/debug/names.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -292,4 +292,4 @@ nlohmann::json Debugger::backtrace() {
     return frames;
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

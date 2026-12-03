@@ -1,4 +1,4 @@
-// cal-header against the header sims/pdm32 compiles in: the compiled-in calibration, encoded back into a block,
+// cal-header against the header sims/boards/pdm32 compiles in: the compiled-in calibration, encoded back into a block,
 // must generate that very file. So the generator, the encoder and the committed table agree byte for byte, and a
 // fresh dump turned into a header is a one-line diff in review. Plus blocks it must refuse.
 #include <fstream>

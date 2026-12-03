@@ -26,5 +26,5 @@ add_subdirectory(estimator_sim)
 add_subdirectory(estimator_offline)
 
 # Reads a MoTeC PDM32 over any can:: channel, read-only; also what turns a
-# dumped calibration into sims/pdm32's header.
+# dumped calibration into sims/boards/pdm32's header.
 add_subdirectory(pdm_flash_dump)

@@ -10,7 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -228,4 +228,4 @@ std::vector<const Symbol*> Symbols::search(std::string_view filter, size_t limit
     return found;
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

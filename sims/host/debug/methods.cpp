@@ -9,7 +9,7 @@
 #include "host/control.h"
 #include "host/debug/names.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -260,4 +260,4 @@ void register_debug_methods(agent_control::Dispatcher& dispatcher, DebugSession&
     d.add("snapshots", "the saved snapshots' names", [&s](const json&) { return s.snapshot_names(); });
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

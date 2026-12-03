@@ -32,7 +32,7 @@ void check(bool condition, const std::string& what) {
     }
 }
 
-nlohmann::json call(sim::sys::DeviceServer& server, const std::string& method) {
+nlohmann::json call(sim::common::BoardServer& server, const std::string& method) {
     return nlohmann::json::parse(server.dispatcher().handleLine(
         nlohmann::json{{"jsonrpc", "2.0"}, {"id", 1}, {"method", method}}.dump()))["result"];
 }
@@ -41,7 +41,7 @@ nlohmann::json call(sim::sys::DeviceServer& server, const std::string& method) {
 
 int main() {
     spdlog::set_level(spdlog::level::warn);
-    if (!std::filesystem::exists(sim::sys::default_firmware_path())) {
+    if (!std::filesystem::exists(sim::common::default_firmware_path())) {
         std::fprintf(stderr, "SKIP: no firmware image\n");
         return PROJECT_TEST_SKIP_CODE;
     }
@@ -52,14 +52,14 @@ int main() {
 
     const std::string prefix = "test/pdm_flash_dump/p" + std::to_string(::getpid());
     const std::string scenario_path = std::string(PDM32_SCENARIO_DIR) + "/short_output.json";
-    using namespace sim::sys;
+    using namespace sim::common;
     ServeOptions options;
     options.schema = pdm32_serve_schema();
     options.config = default_serve_config(options.schema);
     options.config.can[0].bridge.rxKey = prefix + "/rx";
     options.config.can[0].bridge.txKey = prefix + "/tx";
     options.config.device["scenario"] = scenario_path;
-    DeviceServer server(options, std::make_unique<Pdm32Served>(pdm32_session_options(options.config, false)));
+    BoardServer server(options, std::make_unique<Pdm32Served>(pdm32_session_options(options.config, false)));
     std::atomic<bool> ready{false};
     std::thread loop([&] { server.run([&] { ready = true; }); });
     while (!ready) {
@@ -85,7 +85,7 @@ int main() {
             const auto manifest = pdm_flash_dump::write_dump(session, image, plan, 0, out);
             session.close_session();
 
-            const auto loaded = sim::sys::instance_config_for(sim::sys::load_scenario(scenario_path), "").images;
+            const auto loaded = sim::common::instance_config_for(sim::common::load_scenario(scenario_path), "").images;
             for (const char* name : {"config", "current_cal", "factory"}) {
                 const auto* block = loaded.find(name);
                 std::vector<uint8_t> dumped;

@@ -1,6 +1,17 @@
 # Emulators that stand in for real hardware: the device's own firmware on an
 # emulated MCU, its board and what is wired to it, on the same topics the real
 # device's bridge uses. Workstation-only, like tools/, and never installed.
+#
+#   common/  what every simulator is wired from: time, IRQ lines, the CAN bus, snapshots, JIT plumbing
+#   cpu/     the cores: ISA, interpreter, block engine, JIT
+#   soc/     fixed silicon: cores and on-die peripherals at their addresses, and the boot ROM's work
+#   host/    the serve loop, the zenoh bridge and the debugger every board shares
+#   boards/  a whole product: its SoC, the parts on the PCB, and what is wired to them
+add_subdirectory(common)
+add_subdirectory(cpu/hc08)
+add_subdirectory(cpu/e200)
+add_subdirectory(soc/mpc55xx)
+add_subdirectory(soc/gz60)
 add_subdirectory(host)
-add_subdirectory(pdm32)
-add_subdirectory(m150)
+add_subdirectory(boards/pdm32)
+add_subdirectory(boards/m150)

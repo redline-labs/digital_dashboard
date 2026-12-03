@@ -25,10 +25,10 @@
 #include "agent_control/dispatcher.h"
 #include "can_zenoh/bridged_channel.h"
 #include "host/serve_config.h"
-#include "host/served_device.h"
+#include "host/served_board.h"
 #include "host/sim_channel.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 struct ServeOptions {
     ServeSchema schema;
@@ -37,13 +37,13 @@ struct ServeOptions {
     std::string control_socket;
 };
 
-class DeviceServer {
+class BoardServer {
    public:
     // Puts `device` on its topics. Throws std::runtime_error when it cannot (a socket it cannot listen on).
-    DeviceServer(ServeOptions options, std::unique_ptr<ServedDevice> device);
-    ~DeviceServer();
-    DeviceServer(const DeviceServer&) = delete;
-    DeviceServer& operator=(const DeviceServer&) = delete;
+    BoardServer(ServeOptions options, std::unique_ptr<ServedBoard> device);
+    ~BoardServer();
+    BoardServer(const BoardServer&) = delete;
+    BoardServer& operator=(const BoardServer&) = delete;
 
     // The simulation loop, on the calling thread, until stop() or SIGINT/SIGTERM. `ready` runs once everything is up;
     // `tick` on every pass of the loop (a health kick).
@@ -80,7 +80,7 @@ class DeviceServer {
     void advance_real_time();
 
     ServeOptions options_;
-    std::unique_ptr<ServedDevice> device_;
+    std::unique_ptr<ServedBoard> device_;
     std::vector<Port> ports_;
     agent_control::Dispatcher dispatcher_;
     std::unique_ptr<agent_control::ControlSocket> socket_;
@@ -98,4 +98,4 @@ class DeviceServer {
     double sim_anchor_ = 0;
 };
 
-}  // namespace sim::sys
+}  // namespace sim::common

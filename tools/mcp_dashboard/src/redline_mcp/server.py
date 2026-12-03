@@ -56,7 +56,7 @@ tell the difference. It needs the firmware image (PDM_FIRMWARE_HEX, or
 extra_args ["--firmware", path]); a scenario wires its loads and inputs:
 
     app_launch(app="pdm32_sim",
-               extra_args=["--scenario", "sims/pdm32/scenarios/short_output.json"])
+               extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"])
 
 Drive it with the sim_* tools: sim_set_input / sim_set_load / sim_set_battery
 change what is wired to the connector, sim_read / sim_outputs / sim_signals

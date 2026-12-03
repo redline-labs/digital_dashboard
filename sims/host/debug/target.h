@@ -18,7 +18,7 @@
 
 #include "host/debug/symbols.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 // Why a run returned.
 enum class TargetStopKind : uint8_t {
@@ -111,4 +111,4 @@ class DebugTarget {
     }
 };
 
-}  // namespace sim::sys
+}  // namespace sim::common

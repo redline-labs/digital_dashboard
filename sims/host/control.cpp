@@ -2,7 +2,7 @@
 
 #include <exception>
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -133,4 +133,4 @@ std::optional<std::string> optional_string(const json& params, const std::string
     return params[name].get<std::string>();
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

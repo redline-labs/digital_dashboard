@@ -15,7 +15,7 @@
 
 #include "agent_control/dispatcher.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 using json = nlohmann::json;
 
@@ -58,4 +58,4 @@ std::optional<double> optional_real(const json& params, const std::string& name)
 std::string param_string(const json& params, const std::string& name);
 std::optional<std::string> optional_string(const json& params, const std::string& name);
 
-}  // namespace sim::sys
+}  // namespace sim::common

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Include direction between a simulator's layers.
 
-    sims/tools/check_layers.py sims/pdm32
+    sims/tools/check_layers.py sims/boards/pdm32
 
 Each file under a layer may include only headers of the layers it sits on (LAYERS, per simulator). Every quoted
-include is resolved the way the compiler does (the including file's own directory, then the include root sims/) and
+include is resolved the way the compiler does (the including file's own directory, then the include root sims/boards/) and
 the layer of the file it reaches is checked, however the path is spelled. Includes that reach nothing under the
-simulator's directory (sims/host, the libraries, the standard library) are not layered: libs/emu, libs/hc08,
-libs/gz60 and sims/host are separate targets, so an upward include between them does not compile at all.
+simulator's directory (sims/host, the libraries, the standard library) are not layered: sims/common, sims/cpu/hc08,
+sims/soc/gz60 and sims/host are separate targets, so an upward include between them does not compile at all.
 """
 from __future__ import annotations
 

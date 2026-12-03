@@ -15,9 +15,9 @@
 
 #include "agent_control/dispatcher.h"
 #include "host/debug/session.h"
-#include "host/served_device.h"
+#include "host/served_board.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 struct DebugMethodsOptions {
     std::string app;                         // "pdm32_sim"
@@ -30,4 +30,4 @@ struct DebugMethodsOptions {
 void register_debug_methods(agent_control::Dispatcher& dispatcher, DebugSession& session, const ServerHooks& hooks,
                             DebugMethodsOptions options);
 
-}  // namespace sim::sys
+}  // namespace sim::common

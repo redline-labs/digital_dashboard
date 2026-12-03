@@ -3,7 +3,7 @@
 //
 //   image.s19        every byte read (gaps not read are absent)
 //   manifest.json    the unit's serial, the ranges read, the request types sent, the blocks' checks
-//   config.bin       the configuration block (length from its header), as sims/pdm32 scenarios load it
+//   config.bin       the configuration block (length from its header), as sims/boards/pdm32 scenarios load it
 //   current_cal.bin  the current calibration
 //   factory.bin      the factory block
 //   bootloader.bin   the bootloader

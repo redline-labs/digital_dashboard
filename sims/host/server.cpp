@@ -11,7 +11,7 @@
 #include "agent_control/log_ring.h"
 #include "cli/interrupt.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -22,7 +22,7 @@ constexpr std::chrono::milliseconds kTick{1};
 
 }  // namespace
 
-DeviceServer::DeviceServer(ServeOptions options, std::unique_ptr<ServedDevice> device)
+BoardServer::BoardServer(ServeOptions options, std::unique_ptr<ServedBoard> device)
     : options_(std::move(options)),
       device_(std::move(device)),
       dispatcher_(options_.schema.app, [this](const std::string&, const agent_control::Dispatcher::Entry& entry,
@@ -100,7 +100,7 @@ DeviceServer::DeviceServer(ServeOptions options, std::unique_ptr<ServedDevice> d
     }
 }
 
-DeviceServer::~DeviceServer() {
+BoardServer::~BoardServer() {
     // Callers first, then the bridges' threads, then the device they reach into.
     socket_.reset();
     for (Port& port : ports_) {
@@ -112,7 +112,7 @@ DeviceServer::~DeviceServer() {
     }
 }
 
-std::string DeviceServer::describe_ports() const {
+std::string BoardServer::describe_ports() const {
     std::string out;
     for (const Port& port : ports_) {
         const can_zenoh::BridgeConfig& bridge = options_.config.can[port.index].bridge;
@@ -122,12 +122,12 @@ std::string DeviceServer::describe_ports() const {
     return out.empty() ? "no CAN port on the bus" : out;
 }
 
-void DeviceServer::stop() {
+void BoardServer::stop() {
     stop_ = true;
     tasks_changed_.notify_all();
 }
 
-bool DeviceServer::on_sim_thread(std::function<void()> task, std::chrono::milliseconds timeout) {
+bool BoardServer::on_sim_thread(std::function<void()> task, std::chrono::milliseconds timeout) {
     auto done = std::make_shared<std::promise<void>>();
     std::future<void> finished = done->get_future();
     auto entry = std::make_shared<Task>();
@@ -143,7 +143,7 @@ bool DeviceServer::on_sim_thread(std::function<void()> task, std::chrono::millis
     return finished.wait_for(timeout) == std::future_status::ready;
 }
 
-agent_control::MethodResult DeviceServer::invoke(const agent_control::Dispatcher::Entry& entry,
+agent_control::MethodResult BoardServer::invoke(const agent_control::Dispatcher::Entry& entry,
                                                  const nlohmann::json& params, int timeout_ms) {
     // Held by shared_ptr: after a timeout the task may still run, and must not write into this frame.
     auto result = std::make_shared<agent_control::MethodResult>(std::unexpected(agent_control::internalError("")));
@@ -160,7 +160,7 @@ agent_control::MethodResult DeviceServer::invoke(const agent_control::Dispatcher
     return *result;
 }
 
-void DeviceServer::service_tasks() {
+void BoardServer::service_tasks() {
     std::deque<std::shared_ptr<Task>> ready;
     {
         const std::lock_guard<std::mutex> lock(tasks_mutex_);
@@ -171,7 +171,7 @@ void DeviceServer::service_tasks() {
     }
 }
 
-void DeviceServer::advance_real_time() {
+void BoardServer::advance_real_time() {
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_anchor_).count();
     const double target = sim_anchor_ + wall;
     const double now = device_->seconds();
@@ -193,7 +193,7 @@ void DeviceServer::advance_real_time() {
     }
 }
 
-void DeviceServer::run(const std::function<void()>& ready, const std::function<void()>& tick) {
+void BoardServer::run(const std::function<void()>& ready, const std::function<void()>& tick) {
     wall_anchor_ = std::chrono::steady_clock::now();
     sim_anchor_ = device_->seconds();
     if (ready) {
@@ -224,4 +224,4 @@ void DeviceServer::run(const std::function<void()>& ready, const std::function<v
     service_tasks();
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

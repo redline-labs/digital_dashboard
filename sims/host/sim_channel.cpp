@@ -2,7 +2,7 @@
 
 #include <spdlog/fmt/fmt.h>
 
-namespace sim::sys {
+namespace sim::common {
 
 namespace {
 
@@ -148,4 +148,4 @@ can::Statistics SimCanChannel::statistics() const {
     return statistics_;
 }
 
-}  // namespace sim::sys
+}  // namespace sim::common

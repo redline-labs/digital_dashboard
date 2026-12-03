@@ -29,7 +29,7 @@
 
 #include "can_zenoh/bridge_config.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 // A device's CAN port and where it goes when the config says nothing.
 struct CanPortSpec {
@@ -67,4 +67,4 @@ ServeConfig default_serve_config(const ServeSchema& schema);
 std::optional<ServeConfig> parse_serve_config(const ServeSchema& schema, const std::string& yaml);
 std::optional<ServeConfig> load_serve_config(const ServeSchema& schema, const std::string& path);
 
-}  // namespace sim::sys
+}  // namespace sim::common

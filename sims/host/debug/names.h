@@ -17,7 +17,7 @@
 
 #include "host/debug/target.h"
 
-namespace sim::sys {
+namespace sim::common {
 
 // A memory name resolved: where, and how wide (1, 2, 4; `real`: a float).
 struct MemoryName {
@@ -34,4 +34,4 @@ std::optional<double> read_name(DebugTarget& target, const std::string& name, st
 // Sets a name: the device's always; registers and memory only with `allow_write`. Returns "" or the error.
 std::string set_name(DebugTarget& target, const std::string& name, const nlohmann::json& value, bool allow_write);
 
-}  // namespace sim::sys
+}  // namespace sim::common
