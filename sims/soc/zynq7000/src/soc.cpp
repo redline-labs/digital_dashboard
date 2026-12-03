@@ -147,6 +147,18 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
         machine.map(sd_base[k], 0x1000, *sd[k]);
     }
 
+    // Ethernet: the board wires each MAC's management bus to its PHY and its frames to the outside
+    const unsigned gem_irq[2] = {irq::kGem0, irq::kGem1};
+    const uint32_t gem_base[2] = {map::kGem0, map::kGem1};
+    for (size_t k = 0; k < 2; ++k) {
+        gem[k] = std::make_shared<Gem>("gem" + std::to_string(k));
+        gem[k]->irq = mpcore->line(gem_irq[k]);
+        gem[k]->bus_read = [this](uint32_t pa, unsigned size, uint32_t* v) { return machine.bus_read(pa, size, v); };
+        gem[k]->bus_write = [this](uint32_t pa, unsigned size, uint32_t v) { return machine.bus_write(pa, size, v); };
+        machine.add(gem[k]);
+        machine.map(gem_base[k], 0x1000, *gem[k]);
+    }
+
     // One controller behind both its secure and non-secure windows: security is not modelled
     dmac = std::make_shared<Pl330>();
     for (unsigned k = 0; k < Pl330::kIrqs; ++k) {
@@ -168,10 +180,6 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
     // USB: USBCMD's controller reset completes at once
     for (std::string_view usb : {"usb0", "usb1"}) {
         add_stub(window(usb)).self_clearing = {{0x140, 1u << 1}};
-    }
-    // Ethernet: the PHY management port is always idle (no PHY answers yet)
-    for (std::string_view gem : {"gem0", "gem1"}) {
-        add_stub(window(gem), {{0x008, 1u << 2}});
     }
     for (const Window& w : kWindows) {
         const std::string_view modelled[] = {"mpcore", "slcr", "uart0", "uart1", "l2c",  "ddrc", "devcfg", "i2c0",

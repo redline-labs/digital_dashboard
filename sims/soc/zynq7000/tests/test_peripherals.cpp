@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -652,4 +654,258 @@ TEST(zynq7000_dmac_adds_to_an_address_either_way) {
     dmago(soc, 0, 0x1000);
     CHECK_EQ(rd(soc, kDmac + 0x400), 0x110u);
     CHECK_EQ(rd(soc, kDmac + 0x404), 0x1F0u);
+}
+
+// ----------------------------------------------------------------------------------------------------- Ethernet
+
+namespace {
+
+constexpr uint32_t kGem = map::kGem0;
+constexpr uint32_t kTxRing = 0x100000, kRxRing = 0x110000;
+
+struct Wire {
+    std::vector<std::vector<uint8_t>> sent;
+};
+
+Zynq7010& with_wire(Zynq7010& soc, Wire& wire) {
+    soc.gem[0]->on_transmit = [&wire](std::span<const uint8_t> f) { wire.sent.emplace_back(f.begin(), f.end()); };
+    return soc;
+}
+
+uint32_t get32(Zynq7010& soc, uint32_t pa) {
+    uint32_t v = 0;
+    CHECK(soc.machine.bus_read(pa, 4, &v));
+    return v;
+}
+
+uint8_t get8(Zynq7010& soc, uint32_t pa) {
+    uint32_t v = 0;
+    CHECK(soc.machine.bus_read(pa, 1, &v));
+    return static_cast<uint8_t>(v);
+}
+
+std::vector<uint8_t> frame_to(std::initializer_list<uint8_t> da, size_t length) {
+    std::vector<uint8_t> f(da);
+    for (int b : {0x02, 0x00, 0x00, 0x00, 0x00, 0x99, 0x08, 0x00}) {  // source, then IPv4
+        f.push_back(static_cast<uint8_t>(b));
+    }
+    while (f.size() < length) {
+        f.push_back(static_cast<uint8_t>(f.size()));
+    }
+    return f;
+}
+
+// A receive ring of `n` free 64-byte buffers at 0x120000 + 0x100 * k, the last one wrapping.
+void rx_ring(Zynq7010& soc, unsigned n) {
+    for (unsigned k = 0; k < n; ++k) {
+        put32(soc, kRxRing + 8 * k, (0x120000 + 0x100 * k) | (k + 1 == n ? gem::kRxWrap : 0));
+        put32(soc, kRxRing + 8 * k + 4, 0);
+    }
+    wr(soc, kGem + gem::kDmaCfg, (1u << 16) | 0x784);  // 64-byte receive buffers
+    wr(soc, kGem + gem::kRxQbar, kRxRing);
+}
+
+}  // namespace
+
+TEST(zynq7000_gem_transmits_a_frame_from_its_descriptors_and_signals) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    Wire wire;
+    with_wire(soc, wire);
+    // two buffers make one 30-byte frame; the third descriptor is the software's (used) and wraps
+    for (uint32_t k = 0; k < 30; ++k) {
+        put_bytes(soc, (k < 20 ? 0x101000 + k : 0x102000 + k - 20), {uint8_t(0xA0 + k)});
+    }
+    put32(soc, kTxRing + 0, 0x101000);
+    put32(soc, kTxRing + 4, 20);
+    put32(soc, kTxRing + 8, 0x102000);
+    put32(soc, kTxRing + 12, gem::kTxLast | 10);
+    put32(soc, kTxRing + 16, 0);
+    put32(soc, kTxRing + 20, gem::kTxUsed | gem::kTxWrap);
+    wr(soc, kGem + gem::kTxQbar, kTxRing);
+    wr(soc, kGem + gem::kIntrEn, gem::kIntTxComplete);
+    wr(soc, kGem + gem::kNetCtrl, gem::kTxEn);
+    CHECK(wire.sent.empty());  // nothing goes until start_tx
+    wr(soc, kGem + gem::kNetCtrl, gem::kTxEn | gem::kStartTx);
+
+    CHECK_EQ(wire.sent.size(), size_t{1});
+    CHECK_EQ(wire.sent[0].size(), gem::kMinFrame);  // padded
+    CHECK_EQ(wire.sent[0][0], 0xA0u);
+    CHECK_EQ(wire.sent[0][29], 0xA0u + 29);
+    CHECK_EQ(wire.sent[0][30], 0u);
+    CHECK((get32(soc, kTxRing + 4) & gem::kTxUsed) != 0);   // the first buffer is marked used
+    CHECK((get32(soc, kTxRing + 12) & gem::kTxUsed) == 0);  // the others are not
+    CHECK_EQ(rd(soc, kGem + gem::kTxQbar), kTxRing + 16);   // stopped at the used descriptor
+    CHECK((rd(soc, kGem + gem::kTxStatus) & (gem::kTxComplete | gem::kTxUsedBitRead)) ==
+          (gem::kTxComplete | gem::kTxUsedBitRead));
+    CHECK((rd(soc, kGem + gem::kIntrStatus) & gem::kIntTxComplete) != 0);
+    CHECK(gic_pending(soc, irq::kGem0));
+    CHECK_EQ(rd(soc, kGem + gem::kFramesTx), 1u);
+    // write-one-to-clear, and with nothing left the line drops
+    wr(soc, kGem + gem::kIntrStatus, 0xFFFFFFFF);
+    wr(soc, kGem + gem::kTxStatus, 0xFFFFFFFF);
+    CHECK_EQ(rd(soc, kGem + gem::kIntrStatus), 0u);
+    // starting again with nothing to send reads the used bit and sends nothing
+    wr(soc, kGem + gem::kNetCtrl, gem::kTxEn | gem::kStartTx);
+    CHECK_EQ(wire.sent.size(), size_t{1});
+    CHECK((rd(soc, kGem + gem::kTxStatus) & gem::kTxUsedBitRead) != 0);
+    // disabling transmit returns the queue to its base
+    wr(soc, kGem + gem::kNetCtrl, 0);
+    CHECK_EQ(rd(soc, kGem + gem::kTxQbar), kTxRing);
+}
+
+TEST(zynq7000_gem_transmit_that_runs_out_of_buffers_mid_frame_is_corrupt) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    Wire wire;
+    with_wire(soc, wire);
+    put32(soc, kTxRing + 0, 0x101000);
+    put32(soc, kTxRing + 4, 20);  // not the last buffer
+    put32(soc, kTxRing + 8, 0);
+    put32(soc, kTxRing + 12, gem::kTxUsed | gem::kTxWrap);
+    wr(soc, kGem + gem::kTxQbar, kTxRing);
+    wr(soc, kGem + gem::kNetCtrl, gem::kTxEn | gem::kStartTx);
+    CHECK(wire.sent.empty());
+    CHECK((get32(soc, kTxRing + 4) & (gem::kTxUsed | gem::kTxDescCorrupt)) == (gem::kTxUsed | gem::kTxDescCorrupt));
+    CHECK((rd(soc, kGem + gem::kTxStatus) & gem::kTxCorrupt) != 0);
+    CHECK((rd(soc, kGem + gem::kIntrStatus) & gem::kIntTxCorrupt) != 0);
+    CHECK(!gic_pending(soc, irq::kGem0));  // every interrupt is masked out of reset
+}
+
+TEST(zynq7000_gem_receives_into_free_buffers_with_its_fcs) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    rx_ring(soc, 3);
+    wr(soc, kGem + gem::kSpecAddr1Bot, 0x00000002);  // 02:00:00:00:00:01
+    wr(soc, kGem + gem::kSpecAddr1Bot + 4, 0x0100);
+    wr(soc, kGem + gem::kIntrEn, gem::kIntRxComplete);
+    const std::vector<uint8_t> f = frame_to({0x02, 0, 0, 0, 0, 0x01}, 100);
+    CHECK(!soc.gem[0]->receive(f));  // receive is not enabled yet
+    wr(soc, kGem + gem::kNetCtrl, gem::kRxEn);
+    CHECK(soc.gem[0]->receive(f));
+
+    // 100 bytes and the FCS: one full 64-byte buffer, then 40 bytes
+    const uint32_t d0 = get32(soc, kRxRing + 4), d1 = get32(soc, kRxRing + 12);
+    CHECK((get32(soc, kRxRing) & gem::kRxOwned) != 0);
+    CHECK((get32(soc, kRxRing + 8) & gem::kRxOwned) != 0);
+    CHECK((get32(soc, kRxRing + 16) & gem::kRxOwned) == 0);
+    CHECK_EQ(d0, gem::kRxSof);
+    CHECK_EQ(d1 & 0x1FFFu, 104u);
+    CHECK((d1 & gem::kRxEof) != 0 && (d1 & gem::kRxSof) == 0);
+    CHECK((d1 & gem::kRxSpecificMatch) != 0);
+    CHECK_EQ((d1 >> 25) & 3u, 0u);  // specific address 1
+    CHECK_EQ(get8(soc, 0x120000), 0x02u);
+    CHECK_EQ(get8(soc, 0x120000 + 63), f[63]);
+    CHECK_EQ(get8(soc, 0x120100), f[64]);
+    const uint32_t fcs = gem::fcs(f);
+    CHECK_EQ(get8(soc, 0x120100 + 36), uint8_t(fcs));  // least significant byte first
+    CHECK_EQ(get8(soc, 0x120100 + 39), uint8_t(fcs >> 24));
+    CHECK_EQ(rd(soc, kGem + gem::kRxQbar), kRxRing + 16);
+    CHECK((rd(soc, kGem + gem::kRxStatus) & gem::kFrameReceived) != 0);
+    CHECK(gic_pending(soc, irq::kGem0));
+
+    // the same frame again needs two buffers and one is free: dropped whole, and the free one is left alone
+    CHECK(!soc.gem[0]->receive(f));
+    CHECK((get32(soc, kRxRing + 16) & gem::kRxOwned) == 0);
+    CHECK((rd(soc, kGem + gem::kRxStatus) & gem::kBufferNotAvailable) != 0);
+    CHECK((rd(soc, kGem + gem::kIntrStatus) & gem::kIntRxUsedRead) != 0);
+    CHECK_EQ(soc.gem[0]->frames_received(), uint64_t{1});
+}
+
+TEST(zynq7000_gem_filters_by_address_and_refuses_bad_lengths) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    rx_ring(soc, 8);
+    wr(soc, kGem + gem::kNetCfg, 0x00080000 | gem::kFcsRemove);
+    wr(soc, kGem + gem::kSpecAddr1Bot, 0x00000002);
+    wr(soc, kGem + gem::kSpecAddr1Bot + 4, 0x0100);
+    wr(soc, kGem + gem::kNetCtrl, gem::kRxEn);
+    Gem& g = *soc.gem[0];
+    CHECK(!g.receive(frame_to({0x02, 0, 0, 0, 0, 0x02}, 60)));  // someone else's
+    CHECK(g.receive(frame_to({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, 60)));  // broadcast
+    CHECK((get32(soc, kRxRing + 4) & gem::kRxBroadcast) != 0);
+    CHECK_EQ(get32(soc, kRxRing + 4) & 0x1FFFu, 60u);  // the FCS removed
+    // a bottom half written alone disables the address until its top half
+    wr(soc, kGem + gem::kSpecAddr1Bot, 0x00000002);
+    CHECK(!g.receive(frame_to({0x02, 0, 0, 0, 0, 0x01}, 60)));
+    wr(soc, kGem + gem::kSpecAddr1Bot + 4, 0x0100);
+    CHECK(g.receive(frame_to({0x02, 0, 0, 0, 0, 0x01}, 60)));
+    // multicast only through the hash
+    const std::vector<uint8_t> mc = frame_to({0x01, 0x00, 0x5E, 0x00, 0x00, 0xFB}, 60);
+    CHECK(!g.receive(mc));
+    const unsigned index = gem::hash_index(std::span<const uint8_t, 6>(mc.data(), 6));
+    wr(soc, kGem + (index < 32 ? gem::kHashBot : gem::kHashTop), 1u << (index % 32));
+    wr(soc, kGem + gem::kNetCfg, 0x00080000 | gem::kFcsRemove | gem::kMultiHash);
+    CHECK(g.receive(mc));
+    // no broadcast; copy-all takes anything
+    wr(soc, kGem + gem::kNetCfg, 0x00080000 | gem::kNoBroadcast);
+    CHECK(!g.receive(frame_to({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, 60)));
+    wr(soc, kGem + gem::kNetCfg, 0x00080000 | gem::kCopyAll);
+    CHECK(g.receive(frame_to({0x02, 0, 0, 0, 0, 0x02}, 60)));
+    // too short to have a header, too long for the configured maximum
+    const uint64_t dropped = g.frames_dropped();
+    CHECK(!g.receive(std::vector<uint8_t>(13, 0xFF)));
+    CHECK(!g.receive(frame_to({0x02, 0, 0, 0, 0, 0x01}, gem::kMaxFrame + 1)));
+    CHECK_EQ(g.frames_dropped(), dropped + 2);
+}
+
+TEST(zynq7000_gem_management_port_reaches_the_phy) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    std::vector<std::pair<unsigned, uint16_t>> writes;
+    soc.gem[0]->mdio_read = [](unsigned phy, unsigned reg) -> std::optional<uint16_t> {
+        if (phy != 7) return std::nullopt;
+        return static_cast<uint16_t>(0x1000 + reg);
+    };
+    soc.gem[0]->mdio_write = [&writes](unsigned phy, unsigned reg, uint16_t v) {
+        writes.emplace_back(phy * 32 + reg, v);
+    };
+    auto frame = [](unsigned op, unsigned phy, unsigned reg, uint16_t data) {
+        return (1u << 30) | (op << 28) | (phy << 23) | (reg << 18) | (2u << 16) | data;
+    };
+    wr(soc, kGem + gem::kPhyMaint, frame(2, 7, 3, 0));
+    CHECK_EQ(rd(soc, kGem + gem::kIntrStatus) & gem::kIntMgmtSent, 0u);  // the port is not enabled
+    wr(soc, kGem + gem::kNetCtrl, gem::kMgmtPortEn);
+    wr(soc, kGem + gem::kPhyMaint, frame(2, 7, 3, 0));
+    CHECK_EQ(rd(soc, kGem + gem::kPhyMaint) & 0xFFFFu, 0x1003u);
+    CHECK((rd(soc, kGem + gem::kNetStatus) & gem::kPhyMgmtIdle) != 0);
+    CHECK((rd(soc, kGem + gem::kIntrStatus) & gem::kIntMgmtSent) != 0);
+    wr(soc, kGem + gem::kPhyMaint, frame(2, 3, 3, 0));
+    CHECK_EQ(rd(soc, kGem + gem::kPhyMaint) & 0xFFFFu, 0xFFFFu);  // nothing at address 3
+    wr(soc, kGem + gem::kPhyMaint, frame(1, 7, 4, 0x01E1));
+    CHECK_EQ(writes.size(), size_t{1});
+    CHECK_EQ(writes[0].first, 7u * 32 + 4);
+    CHECK_EQ(writes[0].second, 0x01E1u);
+    CHECK_EQ(rd(soc, kGem + gem::kModuleId), gem::kModuleIdValue);
+}
+
+TEST(zynq7000_gem_local_loopback_and_snapshot) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    Wire wire;
+    with_wire(soc, wire);
+    rx_ring(soc, 4);
+    wr(soc, kGem + gem::kNetCfg, 0x00080000 | gem::kCopyAll | gem::kFcsRemove);
+    put32(soc, kTxRing + 0, 0x101000);
+    put32(soc, kTxRing + 4, gem::kTxLast | gem::kTxWrap | 60);
+    wr(soc, kGem + gem::kTxQbar, kTxRing);
+    wr(soc, kGem + gem::kNetCtrl, gem::kLoopback | gem::kRxEn | gem::kTxEn | gem::kStartTx);
+    CHECK(wire.sent.empty());  // looped back, not on the wire
+    CHECK_EQ(soc.gem[0]->frames_received(), uint64_t{1});
+    CHECK_EQ(get32(soc, kRxRing + 4) & 0x1FFFu, 60u);
+
+    std::vector<uint8_t> snap;
+    soc.gem[0]->save(snap);
+    Gem copy("gem0");
+    const uint8_t* in = snap.data();
+    copy.load(in);
+    CHECK_EQ(copy.read(gem::kRxQbar, 4), kRxRing + 8);
+    CHECK_EQ(copy.frames_received(), uint64_t{1});
+    CHECK(in == snap.data() + snap.size());
 }

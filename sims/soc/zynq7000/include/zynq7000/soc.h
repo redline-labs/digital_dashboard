@@ -30,6 +30,7 @@
 #include "zynq7000/boot_header.h"
 #include "zynq7000/can.h"
 #include "zynq7000/devcfg.h"
+#include "zynq7000/gem.h"
 #include "zynq7000/gpio.h"
 #include "zynq7000/pl330.h"
 #include "zynq7000/sdhci.h"
@@ -87,6 +88,7 @@ class Zynq7010 {
     std::array<std::shared_ptr<I2c>, 2> i2c;  // the board attaches its parts to each one's bus
     std::shared_ptr<Gpio> gpio;  // the board drives its inputs
     std::array<std::shared_ptr<Sdhci>, 2> sd;  // both slots empty
+    std::array<std::shared_ptr<Gem>, 2> gem;
     std::shared_ptr<Pl330> dmac;
     std::shared_ptr<Qspi> qspi;  // I/O mode; the board puts its flash on it
     std::shared_ptr<Devcfg> devcfg;

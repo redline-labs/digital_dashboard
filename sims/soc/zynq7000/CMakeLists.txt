@@ -1,10 +1,11 @@
 # The Zynq-7000 processing system around two armv7 cores: the 7z010's memory map, the BootROM's work for a
 # Quad-SPI boot, the MPCore region (SCU, GIC, global and private timers), the SLCR, both UARTs, the L2 cache
-# controller, devcfg, I2C, Quad-SPI, GPIO, CAN, the DMA controller, the SD controllers, and storage stubs (model
+# controller, devcfg, I2C, Quad-SPI, GPIO, CAN, the Ethernet MACs, the DMA controller, the SD controllers, and storage stubs (model
 # gaps) for the rest.
 add_library(zynq7000 STATIC
     src/can.cpp
     src/devcfg.cpp
+    src/gem.cpp
     src/gpio.cpp
     src/i2c.cpp
     src/mpcore.cpp
