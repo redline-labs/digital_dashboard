@@ -15,6 +15,7 @@
 #include "bd992/board/bd992.h"
 #include "bd992/top/served.h"
 #include "cli/interrupt.h"
+#include "cli/output.h"
 #include "host/server.h"
 #include "node_health/reporter.h"
 #include "pub_sub/node_identity.h"
@@ -138,10 +139,47 @@ int runServe(::cli::Context& context) {
     return ::cli::kOk;
 }
 
+// Core 0 alone, one instruction at a time through the interpreter, from the BootROM's hand-over: before each
+// instruction one line of pc, cpsr and r0-r14 in hex. The other core stays parked where the ROM left it, which is
+// where it is until the boot monitor releases it. For holding the boot to another emulator's trace.
+int write_trace(bd992::Board& board, const std::string& path, uint64_t count) {
+    std::FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) {
+        std::fprintf(stderr, "bd992_sim: cannot write %s\n", path.c_str());
+        return ::cli::kFailure;
+    }
+    armv7::Machine& m = board.soc.machine;
+    const armv7::CpuState& s = m.core(0).state;
+    uint64_t written = 0;
+    while (written < count) {
+        std::fprintf(f, "%08x %08x", s.pc, s.cpsr);
+        for (size_t k = 0; k < 15; ++k) {
+            std::fprintf(f, " %08x", s.r[k]);
+        }
+        std::fputc('\n', f);
+        ++written;
+        bool executed = false;
+        m.step_instruction(0, bd992::kCoreHz, &executed);
+        if (!executed) {  // asleep for a whole simulated second
+            std::fprintf(stderr, "bd992_sim: core 0 stopped after %llu instructions\n",
+                         static_cast<unsigned long long>(written));
+            break;
+        }
+    }
+    std::fclose(f);
+    std::fprintf(stderr, "bd992_sim: %llu instructions traced to %s\n", static_cast<unsigned long long>(written),
+                 path.c_str());
+    return ::cli::kOk;
+}
+
 void addRunOptions(cxxopts::Options& options) {
     options.add_options()("timg", "The firmware (.timg); default $BD992_TIMG", cxxopts::value<std::string>())(
         "seconds", "Simulated seconds to run (default 5)", cxxopts::value<double>())(
-        "engine", "CPU engine: interp, block or jit (default jit)", cxxopts::value<std::string>());
+        "engine", "CPU engine: interp, block or jit (default jit)", cxxopts::value<std::string>())(
+        "bench", "Print the real-time factor and the guest instruction rate")(
+        "trace", "Write core 0's state before each instruction to FILE, from power-on, and stop",
+        cxxopts::value<std::string>())("trace-count", "Instructions to trace (default 100000)",
+                                       cxxopts::value<uint64_t>());
     options.parse_positional({"timg"});
     options.positional_help("TIMG");
 }
@@ -184,6 +222,10 @@ int runRun(::cli::Context& context) {
         return ::cli::kFailure;
     }
 
+    if (const std::string trace = context.stringOr("trace", ""); !trace.empty()) {
+        return write_trace(board, trace, context.uintOr("trace-count", 100'000));
+    }
+
     const double seconds = context.doubleOr("seconds", 5.0);
     const auto t0 = std::chrono::steady_clock::now();
     const armv7::Stop stop = board.soc.machine.run_until(uint64_t(seconds * double(bd992::kCoreHz)));
@@ -200,6 +242,16 @@ int runRun(::cli::Context& context) {
         std::fprintf(stderr, " %s %llu", p.name.c_str(), static_cast<unsigned long long>(p.bytes));
     }
     std::fprintf(stderr, "\n");
+    if (context.flag("bench")) {
+        uint64_t instructions = 0;
+        for (unsigned c = 0; c < zynq7000::kCores; ++c) {
+            instructions += board.soc.machine.core(c).state.instructions;
+        }
+        const double simulated = double(board.soc.machine.time()) / double(bd992::kCoreHz);
+        ::cli::out("engine {}: {:.3f} s simulated in {:.2f} s, real-time factor {:.3f}, {:.1f} M guest instructions/s\n",
+                   context.stringOr("engine", "jit"), simulated, wall, simulated / wall,
+                   double(instructions) / wall / 1e6);
+    }
     return stop.kind == armv7::StopKind::Limit ? ::cli::kOk : ::cli::kFailure;
 }
 
