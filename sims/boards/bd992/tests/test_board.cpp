@@ -1,6 +1,7 @@
 // The board without its firmware: what the firmware finds where, through the SoC's bus as the firmware reaches it --
 // the flash part's ID through Quad-SPI, a program reaching the linear window, the boot strap, the parts on I2C 1, the
 // PL's identification register, storage and UARTs -- and a .timg that is not one refused before anything is erased.
+#include <cstdio>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -158,6 +159,40 @@ TEST(bd992_refuses_what_is_not_a_timg_and_keeps_the_flash) {
         threw = true;
     }
     CHECK(threw);
+}
+
+// The firmware's time of day comes from the epoch page: milliseconds at +6 and, at +4, a 25 MHz count down through
+// each half millisecond whose bit 0 says which half. Decoded the way the firmware decodes it, the clock must follow
+// simulated time; held still, a task timing it spins until a watchdog halts the receiver.
+TEST(bd992_baseband_clock_follows_simulated_time) {
+    Board b;
+    b.power_on();
+    constexpr uint32_t kClock = bd992::kBaseband[0] + bd992::BasebandEpochPage::kPage + bd992::BasebandEpochPage::kEpoch + 4;
+    auto decode_ns = [](uint32_t word) -> int64_t {
+        const uint32_t count = (word & 0xFFFFu) >> 1;
+        uint32_t half = word & 1u;
+        if (count == 0) half ^= 1u;
+        const int64_t within = half == 0 ? (12499 - int64_t{count}) * 40 : (24998 - int64_t{count}) * 40;
+        return int64_t{word >> 16} * 1'000'000 + within;
+    };
+    int64_t last = -1;
+    for (uint64_t ns : {1'000ull, 250'000ull, 499'950ull, 500'010ull, 999'990ull, 1'000'030ull, 7'654'321ull,
+                        65'535'500'000ull}) {
+        const uint64_t at = static_cast<uint64_t>(static_cast<unsigned __int128>(ns) * bd992::kCoreHz / 1'000'000'000);
+        b.soc.machine.run_until(at);
+        const uint32_t word = rd(b, kClock);
+        const int64_t got = decode_ns(word);
+        const int64_t want = int64_t(ns % 65'536'000'000ull);  // the milliseconds are 16 bits
+        CHECK((word & 0xFFFFu) >> 1 <= 12499u);
+        CHECK(got >= want - 120 && got <= want + 120);
+        if (got < want - 120 || got > want + 120) {
+            std::fprintf(stderr, "at %llu ns the clock reads %08x = %lld ns\n", static_cast<unsigned long long>(ns), word, static_cast<long long>(got));
+        }
+        CHECK(ns > 65'000'000'000ull || got > last);
+        last = got;
+    }
+    wr(b, kClock, 0);  // read-only
+    CHECK(rd(b, kClock) != 0u);
 }
 
 TEST(bd992_baseband_epoch_ticks_every_millisecond_until_acknowledged) {

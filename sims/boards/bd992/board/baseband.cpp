@@ -1,5 +1,7 @@
 #include "bd992/board/baseband.h"
 
+#include <algorithm>
+
 #include "common/model_gap.h"
 #include "common/registers.h"
 #include "common/snapshot_io.h"
@@ -26,7 +28,25 @@ uint64_t BasebandEpochPage::epoch_at(uint64_t n) const {
     return n * host->hz() / kEpochHz;
 }
 
+uint32_t BasebandEpochPage::clock() const {
+    if (!host) {
+        return 0;
+    }
+    const uint64_t now = host->now();
+    const uint64_t ms = now * kEpochHz / host->hz();
+    // the epoch_at() rounding can put `now` a cycle before the millisecond it computed
+    const uint64_t start = std::min(epoch_at(ms), now);
+    const uint64_t ticks = std::min<uint64_t>((now - start) * kClockHz / host->hz(), 2 * kHalfCount - 1);
+    const bool second_half = ticks >= kHalfCount;
+    const uint32_t count = kHalfCount - 1 - static_cast<uint32_t>(second_half ? ticks - kHalfCount : ticks);
+    const uint32_t half = (count == 0) != second_half ? 1u : 0u;  // the bit turns over as the count reaches 0
+    return static_cast<uint32_t>(ms & 0xFFFFu) << 16 | count << 1 | half;
+}
+
 uint32_t BasebandEpochPage::word(uint32_t at) const {
+    if (at == kClock) {
+        return clock();
+    }
     if (at == kEpoch) {
         // status in the low half, over the bits the firmware stored; the overrun half reads 0
         return (regs_[at / 4] & 0xFFFFu & ~uint32_t{kEpochBit | kOtherBit}) | pending_;
@@ -44,6 +64,9 @@ uint32_t BasebandEpochPage::peek(uint32_t offset, unsigned size) {
 
 void BasebandEpochPage::write(uint32_t offset, unsigned size, uint32_t value) {
     const uint32_t at = offset & 0xFFCu;
+    if (at == kClock) {
+        return;
+    }
     if (at != kEpoch) {
         regs_[at / 4] = Word::merge(regs_[at / 4], offset, size, value);
         return;

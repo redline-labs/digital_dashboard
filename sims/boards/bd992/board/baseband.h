@@ -7,6 +7,11 @@
 //   +kEpoch + 2 (16 bits)  writing bit 9 (10) acknowledges it. Reading a bit says an epoch came before the last was
 //                          acknowledged, which the firmware treats as fatal; here one never is (a late acknowledgement
 //                          is logged once instead), so it reads 0.
+//   +kEpoch + 4 (16 bits)  the time within the millisecond, counting down at 25 MHz through each half: bits 15..1
+//                          go from 12499 to 0 and bit 0 says which half, changing as the count reaches 0.
+//   +kEpoch + 6 (16 bits)  milliseconds, one per epoch. The two are the firmware's sub-millisecond clock (its
+//                          time of day and NTP read them); held still, the clock stops, and a task measuring
+//                          its precision spins until a watchdog halts the receiver. Writes to them are ignored.
 //
 // The correlators themselves are not modelled: an epoch reports no channel with data.
 #pragma once
@@ -27,6 +32,9 @@ class BasebandEpochPage final : public common::MmioDevice {
     static constexpr uint32_t kEpoch = 0x980;   // the epoch register's offset in the page
     static constexpr uint32_t kEpochHz = 1000;
     static constexpr uint16_t kEpochBit = 1u << 9, kOtherBit = 1u << 10;
+    static constexpr uint32_t kClock = kEpoch + 4;  // the sub-millisecond count, then the milliseconds
+    static constexpr uint32_t kClockHz = 25'000'000;
+    static constexpr uint32_t kHalfCount = kClockHz / kEpochHz / 2;  // 12500
 
     explicit BasebandEpochPage(std::string name);
 
@@ -50,6 +58,7 @@ class BasebandEpochPage final : public common::MmioDevice {
 
    private:
     uint32_t word(uint32_t at) const;
+    uint32_t clock() const;
     uint64_t epoch_at(uint64_t n) const;
     void update();
 

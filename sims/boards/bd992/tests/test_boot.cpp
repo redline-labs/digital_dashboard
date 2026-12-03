@@ -75,3 +75,28 @@ TEST(bd992_application_reaches_its_steady_state) {
     CHECK(!watchdog_fired(0));
     CHECK(!watchdog_fired(1));
 }
+
+// Past the first minute: the receiver's time of day comes from the PL's millisecond clock, and a task measuring
+// that clock's precision spins until it sees it move. With the clock held still, that task starved a core, a
+// software watchdog halted the receiver at about 71 s, and the CPU watchdog expired after it.
+TEST(bd992_application_runs_past_its_first_minute) {
+    const char* path = std::getenv("BD992_TIMG");
+    if (!path || !*path) {
+        mctest::skip("BD992_TIMG not set");
+        return;
+    }
+    bd992::Board b;
+    b.install_file(path);
+    CHECK(b.power_on().error == zynq7000::boot::Error::None);
+    auto watchdog_fired = [&b](unsigned core) {
+        uint32_t v = 0;
+        CHECK(b.soc.machine.bus_read(zynq7000::map::kMpCore + 0x630, 4, &v, core));  // WDRSR, banked per core
+        return v != 0;
+    };
+    b.soc.machine.run_until(uint64_t(12 * bd992::kCoreHz));
+    const uint64_t late = b.epoch->late();  // the epochs before the handler is installed
+    b.soc.machine.run_until(uint64_t(85 * bd992::kCoreHz));
+    CHECK(!watchdog_fired(0));
+    CHECK(!watchdog_fired(1));
+    CHECK_EQ(b.epoch->late(), late);  // and both cores still take the epoch
+}
