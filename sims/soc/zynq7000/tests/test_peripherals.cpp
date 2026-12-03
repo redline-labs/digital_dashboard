@@ -68,6 +68,31 @@ constexpr uint32_t kDevcfg = map::kDevcfg, kI2c = map::kI2c1, kQspi = map::kQspi
 
 }  // namespace
 
+// The FSBL's register table writes the SLCR by read-modify-write, so the bits it leaves alone keep their reset value:
+// UG585's, not zero.
+TEST(zynq7000_slcr_resets_to_the_documented_values) {
+    SocConfig cfg;
+    Zynq7010 soc(cfg);
+    soc.reset();
+    const uint32_t slcr = map::kSlcr;
+    CHECK_EQ(rd(soc, slcr + 0x100), 0x0001A008u);  // ARM_PLL_CTRL
+    CHECK_EQ(rd(soc, slcr + 0x154), 0x00003F03u);  // UART_CLK_CTRL
+    CHECK_EQ(rd(soc, slcr + 0x80C), 0xFFFFFFFFu);  // MIO_MST_TRI0
+    CHECK_EQ(rd(soc, slcr + 0xB40), 0x00000800u);  // DDRIOB_ADDR0: the pull-up only
+    CHECK_EQ(rd(soc, slcr + 0x700), 0x00001601u);  // MIO_PIN_00
+    CHECK_EQ(rd(soc, slcr + 0x708), 0x00000601u);  // MIO_PIN_02: no pull-up on pins 2-8
+    CHECK_EQ(rd(soc, slcr + 0x720), 0x00000601u);  // MIO_PIN_08
+    CHECK_EQ(rd(soc, slcr + 0x724), 0x00001601u);  // MIO_PIN_09
+    CHECK_EQ(rd(soc, slcr + 0x7D4), 0x00001601u);  // MIO_PIN_53
+    CHECK_EQ(rd(soc, slcr + 0x200), 0u);           // PSS_RST_CTRL: zero
+    // a reset after writes puts them back
+    wr(soc, slcr + 0x008, 0xDF0D);  // unlock
+    wr(soc, slcr + 0xB40, 0);
+    CHECK_EQ(rd(soc, slcr + 0xB40), 0u);
+    soc.reset();
+    CHECK_EQ(rd(soc, slcr + 0xB40), 0x00000800u);
+}
+
 TEST(zynq7000_devcfg_pl_clear_and_pcap_configuration) {
     SocConfig cfg;
     Zynq7010 soc(cfg);
