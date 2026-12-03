@@ -44,7 +44,7 @@ inline constexpr uint64_t kPlUartRefHz = 100'000'000;     // assumed: the AXI cl
 inline constexpr std::array<uint8_t, 5> kRfAddresses = {0x31, 0x32, 0x33, 0x35, 0x36};
 
 struct BoardConfig {
-    armv7::Engine engine = armv7::Engine::Block;
+    armv7::Engine engine = armv7::Engine::Jit;
 };
 
 class Board {

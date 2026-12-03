@@ -1,6 +1,6 @@
 // armv7_engine_diff: random two-core programs on the interpreter and on another engine, compared at random times.
 //
-//   armv7_engine_diff --engine block|broken [--cases N] [--seed S]
+//   armv7_engine_diff --engine block|jit|broken [--cases N] [--seed S]
 //
 // Each case fills two code pages with random words (ARM or Thumb, per core) that decode to something other than WFI
 // or a CP15/CPSR write -- integer, VFP, Advanced SIMD, loads and stores, exclusives, branches, SVC, WFE/SEV -- and
@@ -163,22 +163,23 @@ int main(int argc, char** argv) {
         else if (arg == "--cases" && i + 1 < argc) cases = unsigned(std::strtoul(argv[++i], nullptr, 0));
         else if (arg == "--seed" && i + 1 < argc) seed = std::strtoull(argv[++i], nullptr, 0);
         else {
-            std::fprintf(stderr, "usage: armv7_engine_diff --engine block|broken [--cases N] [--seed S]\n");
+            std::fprintf(stderr, "usage: armv7_engine_diff --engine block|jit|broken [--cases N] [--seed S]\n");
             return 2;
         }
     }
     const bool broken = engine_name == "broken";
-    if (!broken && engine_name != "block") {
+    if (!broken && engine_name != "block" && engine_name != "jit") {
         std::fprintf(stderr, "unknown engine %s\n", engine_name.c_str());
         return 2;
     }
+    const Engine engine = engine_name == "jit" ? Engine::Jit : Engine::Block;
     std::mt19937_64 rng(seed);
     unsigned failures = 0;
-    uint64_t instructions = 0, invalidated = 0;
+    uint64_t instructions = 0, invalidated = 0, blocks = 0, native = 0, helpers = 0;
     for (unsigned n = 0; n < cases && failures == 0; ++n) {
         const Case c = make_case(rng);
         auto a = make_machine(Engine::Interpreter, c);
-        auto b = make_machine(Engine::Block, c);
+        auto b = make_machine(engine, c);
         uint64_t t = 0;
         const int points = 40;
         const int flip_at = broken ? int(rng() % points) : -1;
@@ -199,9 +200,19 @@ int main(int argc, char** argv) {
             }
         }
         instructions += a->core(0).state.instructions + a->core(1).state.instructions;
+        if (const auto* js = b->jit_stats()) {
+            blocks += js->blocks_run;
+            native += js->native;
+            helpers += js->helpers;
+        }
         invalidated += b->stats().invalidated;
     }
     std::printf("%u cases, %llu instructions, %llu code pages dropped, %u failures\n", cases,
                 static_cast<unsigned long long>(instructions), static_cast<unsigned long long>(invalidated), failures);
+    if (engine == Engine::Jit) {
+        std::printf("jit: %llu blocks run, %llu instructions translated natively, %llu through the helper\n",
+                    static_cast<unsigned long long>(blocks), static_cast<unsigned long long>(native),
+                    static_cast<unsigned long long>(helpers));
+    }
     return failures == 0 ? 0 : 1;
 }

@@ -17,7 +17,7 @@ using sim::armv7::Engine;
 
 namespace {
 
-constexpr Engine kEngines[] = {Engine::Interpreter, Engine::Block};
+constexpr Engine kEngines[] = {Engine::Interpreter, Engine::Block, Engine::Jit};
 constexpr uint32_t kData = 0x20000;
 
 void put(std::vector<uint8_t>& f, size_t at, uint32_t v) {
@@ -70,7 +70,12 @@ uint32_t word(Zynq7010& soc, uint32_t pa) {
 }
 
 const char* name(Engine e) {
-    return e == Engine::Interpreter ? "interpreter" : "block";
+    switch (e) {
+        case Engine::Interpreter: return "interpreter";
+        case Engine::Block: return "block";
+        case Engine::Jit: return "jit";
+    }
+    return "?";
 }
 
 }  // namespace

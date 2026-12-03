@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include <spdlog/spdlog.h>
+
 namespace sim::armv7 {
 
 namespace {
@@ -518,6 +520,10 @@ void Machine::code_written(uint32_t pa) {
 }
 
 void Machine::drop_code_page(uint32_t pg) {
+    if (jit_) {
+        jit_->drop_page(pg);
+        jit_dropped_ = true;
+    }
     code_pages_.reset(pg);
     code_.erase(pg);
     if (last_code_page_ == pg) {
@@ -528,6 +534,10 @@ void Machine::drop_code_page(uint32_t pg) {
 }
 
 void Machine::drop_decoded_code() {
+    if (jit_) {
+        jit_->clear();
+        jit_dropped_ = true;
+    }
     code_.clear();
     code_pages_.reset();
     last_code_page_ = ~0u;
@@ -565,11 +575,146 @@ Stop Machine::run_engine(Core& c) {
     switch (cfg.engine) {
         case Engine::Interpreter:
             return interpret(c.state, c);
+        case Engine::Jit:
+            if (jit::host_supported()) {
+                return run_jit(c);
+            }
+            if (!jit_fallback_warned_) {
+                SPDLOG_WARN("armv7: no JIT for this host; running the block engine");
+                jit_fallback_warned_ = true;
+            }
+            [[fallthrough]];
         case Engine::Block:
             return run_core(c.state, c,
                             [&c](uint32_t pc, Insn* in, uint32_t* fault_va) { return c.next_insn(pc, in, fault_va); });
     }
     return interpret(c.state, c);
+}
+
+// ------------------------------------------------------------------------------------------------- the JIT
+
+uint32_t Machine::jit_step(jit::Context* ctx, const Insn* insn, uint32_t pc, uint32_t k) {
+    Core& c = *static_cast<Core*>(ctx->env);
+    Machine& m = c.m_;
+    CpuState& s = c.state;
+    s.pc = pc;
+    s.cycles = ctx->start_cycles + k;
+    s.instructions = ctx->start_instructions + k;
+    const Stop stop = execute_insn(s, c, *insn);
+    if (stop.kind != StopKind::None) {
+        m.jit_stop_ = stop;
+        return 1;
+    }
+    ctx->budget = c.limit_;
+    // leave when the instruction went elsewhere (a branch, an exception), dropped code, moved the limit inside what is
+    // left of the block, or let an interrupt in
+    if (s.pc != pc + insn->length || m.jit_dropped_ || ctx->budget < ctx->block_end ||
+        (c.fiq && (s.cpsr & kCpsrF) == 0) || (c.irq && (s.cpsr & kCpsrI) == 0) || s.itstate() != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+jit::Block* Machine::jit_block(Core& c) {
+    CpuState& s = c.state;
+    const bool thumb = s.thumb();
+    const uint32_t key = s.pc | (thumb ? 1u : 0u);
+    // the page the pc translates to, through the exec soft TLB (a fetch fills it)
+    const SoftTlbEntry* e = &c.soft_->exec[(s.pc >> 12) & Core::kSoftMask];
+    if (e->tag != (s.pc & ~0xFFFu)) {
+        uint32_t w = 0;
+        if (c.fetch_slow(s.pc & ~1u, 2, &w) || e->tag != (s.pc & ~0xFFFu)) {
+            return nullptr;  // the interpreted step raises the fault, or it is not memory
+        }
+    }
+    const uint32_t pa = e->phys | (s.pc & 0xFFF);
+    if (jit::Block* b = jit_->find(key, pa)) {
+        return b;
+    }
+    std::vector<Insn> insns;
+    uint32_t at = s.pc;
+    while (insns.size() < size_t(jit::kMaxBlockInstructions)) {
+        if (thumb && (at & 0xFFF) == 0xFFE) {
+            break;  // a 32-bit instruction could straddle the page
+        }
+        Insn in;
+        uint32_t fault_va = 0;
+        if (c.next_insn(at, &in, &fault_va)) {
+            break;
+        }
+        insns.push_back(in);
+        at += in.length;
+        if (ends_block(in) || (at & 0xFFF) == 0) {
+            break;
+        }
+    }
+    if (insns.empty()) {
+        return nullptr;
+    }
+    return jit_->insert(key, pa, std::move(insns));
+}
+
+Stop Machine::run_jit(Core& c) {
+    CpuState& s = c.state;
+    if (!jit_) {
+        jit_ = std::make_unique<jit::JitCache>();
+    }
+    jit::Context& ctx = c.jit_ctx_;
+    ctx.state = &s;
+    ctx.soft = &c.soft_;
+    ctx.step = &Machine::jit_step;
+    ctx.env = &c;
+    ctx.table = jit_->table();
+    ctx.monitors = &monitors_set_;
+    jit::JitStatistics& js = jit_->stats;
+    for (;;) {
+        if (s.cycles >= c.limit_) {
+            return Stop{StopKind::Limit, s.pc, 0};
+        }
+        Stop stop;
+        if (take_pending_interrupt(s, c, &stop)) {
+            if (stop.kind != StopKind::None) {
+                return stop;
+            }
+            continue;
+        }
+        const bool watch = watching();
+        if (watch && int64_t(s.pc) != s.skip_watch_pc && pc_watched(s.pc)) {
+            return Stop{StopKind::Watch, s.pc, 0};
+        }
+        s.skip_watch_pc = -1;
+
+        jit_->collect();
+        jit::Block* b = (watch || s.itstate() != 0) ? nullptr : jit_block(c);
+        if (b && s.cycles + b->count() <= c.limit_) {
+            ctx.start_cycles = s.cycles;
+            ctx.start_instructions = s.instructions;
+            ctx.block_end = s.cycles + b->count();
+            ctx.budget = c.limit_;
+            jit_dropped_ = false;
+            jit_stop_ = Stop{};
+            b->entry(&ctx);
+            js.blocks_run++;
+            if (jit_stop_.kind != StopKind::None) {
+                return jit_stop_;
+            }
+            continue;
+        }
+
+        // one instruction, interpreted (the limit is near, a watch is set, an IT block, or a fetch faults)
+        js.interpreted++;
+        Insn in;
+        uint32_t fault_va = 0;
+        if (const Fault fault = c.next_insn(s.pc, &in, &fault_va); fault) {
+            s.cycles += 1;
+            stop = prefetch_abort(s, c, fault, fault_va, s.pc, s.cpsr);
+        } else {
+            stop = execute_insn(s, c, in);
+        }
+        if (stop.kind != StopKind::None) {
+            return stop;
+        }
+    }
 }
 
 // Runs core `c` to the slice's end (or a stop the caller must see).

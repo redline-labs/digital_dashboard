@@ -1,7 +1,6 @@
 # The ARM Cortex-A9 core as the Zynq-7000 carries it (ARMv7-A: ARM and Thumb-2, the short-descriptor MMU, VFPv3-D32
 # and Advanced SIMD): the instruction set, the exceptions and the MMU, a disassembler, the interpreter, and the machine
-# that runs one to four cores on a 32-bit little-endian bus with the block engine. The JIT follows the e200's shape
-# and is still to come.
+# that runs one to four cores on a 32-bit little-endian bus with the block engine and, on AArch64 hosts, a JIT.
 add_library(armv7 STATIC
     src/decode_arm.cpp
     src/decode_thumb.cpp
@@ -12,6 +11,7 @@ add_library(armv7 STATIC
     src/neon.cpp
     src/cpu_check.cpp
     src/machine.cpp
+    src/jit/translator.cpp
 )
 target_include_directories(armv7 PUBLIC include)
 target_link_libraries(armv7
@@ -33,10 +33,12 @@ add_executable(armv7_test_machine tests/test_machine.cpp)
 target_link_libraries(armv7_test_machine PRIVATE armv7 mctest)
 add_project_test(TARGET armv7_test_machine LABELS armv7 unit)
 
-# The block engine held to the interpreter on random two-core programs; `broken` proves the comparison can fail.
+# The block engine and the JIT held to the interpreter on random two-core programs; `broken` proves the comparison can fail.
 add_executable(armv7_engine_diff tools/engine_diff.cpp)
 target_link_libraries(armv7_engine_diff PRIVATE armv7)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_block LABELS armv7 slow
     ARGS --engine block --cases 300)
+add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_jit LABELS armv7 slow
+    ARGS --engine jit --cases 300)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_catches_broken LABELS armv7 slow
     ARGS --engine broken --cases 20 WILL_FAIL)

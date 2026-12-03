@@ -27,6 +27,12 @@ add_executable(bd992_sim_test_boot tests/test_boot.cpp)
 target_link_libraries(bd992_sim_test_boot PRIVATE bd992_sim_board mctest)
 add_project_test(TARGET bd992_sim_test_boot LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
 
+# The JIT held to the block engine on the vendor's firmware, register for register, into the application. Slow;
+# skips without BD992_TIMG.
+add_executable(bd992_sim_test_engines tests/test_engines.cpp)
+target_link_libraries(bd992_sim_test_engines PRIVATE bd992_sim_board mctest)
+add_project_test(TARGET bd992_sim_test_engines LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+
 # The shared debugger on the BD992 through its agent methods: a breakpoint at the application's entry, registers
 # and disassembly on the core that stopped, a step, a data watch on a PL UART register, a snapshot that replays the
 # same. Slow; skips without BD992_TIMG.

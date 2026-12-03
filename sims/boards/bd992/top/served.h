@@ -23,13 +23,13 @@ namespace sim::bd992 {
 
 const common::ServeSchema& bd992_serve_schema();
 
-// "interp"/"interpreter" or "block"; nullopt otherwise.
+// "interp"/"interpreter", "block" or "jit"; nullopt otherwise.
 std::optional<armv7::Engine> parse_engine(const std::string& name);
 
 struct Bd992Options {
     std::string timg;
     std::vector<std::string> symbols;  // JSON tables or ELF files
-    armv7::Engine engine = armv7::Engine::Block;
+    armv7::Engine engine = armv7::Engine::Jit;
     bool allow_write = false;          // agents may write memory and registers
 };
 

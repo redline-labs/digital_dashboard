@@ -25,16 +25,6 @@ using namespace ::sim;
 
 namespace {
 
-std::optional<armv7::Engine> parse_engine(const std::string& text) {
-    if (text == "interp") {
-        return armv7::Engine::Interpreter;
-    }
-    if (text == "block") {
-        return armv7::Engine::Block;
-    }
-    return std::nullopt;
-}
-
 // Bytes from one port, a line at a time, prefixed with the port's name.
 struct Port {
     std::string name;
@@ -69,7 +59,7 @@ void addServeOptions(cxxopts::Options& options) {
         "stepped", "Time moves only when an agent says (run, step), not with the wall clock")(
         "timg", "The firmware (.timg); default $BD992_TIMG", cxxopts::value<std::string>())(
         "symbols", "Symbol files for the debugger (JSON tables or ELF files), comma-separated",
-        cxxopts::value<std::string>())("engine", "CPU engine: interp or block (default block)",
+        cxxopts::value<std::string>())("engine", "CPU engine: interp, block or jit (default jit)",
                                        cxxopts::value<std::string>())(
         "allow-write", "Let agents write memory and registers");
     agent_control::addMcpOption(options, "bd992_sim");
@@ -104,10 +94,10 @@ int runServe(::cli::Context& context) {
         timg = env ? env : "";
     }
     const std::string engine_text = options.config.device_value("engine");
-    const auto engine = bd992::parse_engine(engine_text.empty() ? "block" : engine_text);
+    const auto engine = bd992::parse_engine(engine_text.empty() ? "jit" : engine_text);
     if (timg.empty() || !engine) {
         SPDLOG_ERROR(timg.empty() ? "no .timg: --timg, timg: in the config, or $BD992_TIMG"
-                                  : "engine: not interp or block");
+                                  : "engine: not interp, block or jit");
         return ::cli::kFailure;
     }
 
@@ -151,7 +141,7 @@ int runServe(::cli::Context& context) {
 void addRunOptions(cxxopts::Options& options) {
     options.add_options()("timg", "The firmware (.timg); default $BD992_TIMG", cxxopts::value<std::string>())(
         "seconds", "Simulated seconds to run (default 5)", cxxopts::value<double>())(
-        "engine", "CPU engine: interp or block (default block)", cxxopts::value<std::string>());
+        "engine", "CPU engine: interp, block or jit (default jit)", cxxopts::value<std::string>());
     options.parse_positional({"timg"});
     options.positional_help("TIMG");
 }
@@ -162,9 +152,9 @@ int runRun(::cli::Context& context) {
         const char* env = std::getenv("BD992_TIMG");
         timg = env ? env : "";
     }
-    const auto engine = parse_engine(context.stringOr("engine", "block"));
+    const auto engine = bd992::parse_engine(context.stringOr("engine", "jit"));
     if (timg.empty() || !engine) {
-        std::fprintf(stderr, "bd992_sim run: %s\n", timg.empty() ? "no .timg" : "engine: not interp or block");
+        std::fprintf(stderr, "bd992_sim run: %s\n", timg.empty() ? "no .timg" : "engine: not interp, block or jit");
         return ::cli::kUsage;
     }
     bd992::BoardConfig config;

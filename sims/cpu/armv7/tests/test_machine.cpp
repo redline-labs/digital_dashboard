@@ -25,12 +25,13 @@ constexpr uint32_t kVectors = 0x8000;
 constexpr uint32_t kData = 0x10000;
 constexpr uint32_t kDevice = 0xE0000000;
 
-constexpr Engine kEngines[] = {Engine::Interpreter, Engine::Block};
+constexpr Engine kEngines[] = {Engine::Interpreter, Engine::Block, Engine::Jit};
 
 const char* name(Engine e) {
     switch (e) {
         case Engine::Interpreter: return "interpreter";
         case Engine::Block: return "block";
+        case Engine::Jit: return "jit";
     }
     return "?";
 }

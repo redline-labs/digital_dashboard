@@ -186,7 +186,7 @@ def bd992_stepped():
 @needs_bd992
 def test_bd992_the_same_debugger_tools(bd992_stepped):
     status = j(sim.sim_status())
-    assert status["engine"] == "block" and len(status["cores"]) == 2
+    assert status["engine"] == "jit" and len(status["cores"]) == 2
     # the monitor programs PL UART 1's divisor: a write watch stops there, on the core that did it
     w = j(sim.sim_watch(name="0x83C1000C", on="write"))["id"]
     stop = j(sim.sim_run(seconds=1.0))

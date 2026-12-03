@@ -1,7 +1,7 @@
 // bd992_sim: a Trimble BD992, emulated, running the firmware from a .timg kept outside the tree.
 //
 //   bd992_sim serve [--timg TIMG] [-c CONFIG] [--stepped]       its CAN ports on zenoh, the debugger for agents
-//   bd992_sim run TIMG [--seconds S] [--engine interp|block]   every serial port's bytes on stdout
+//   bd992_sim run TIMG [--seconds S] [--engine interp|block|jit]   every serial port's bytes on stdout
 #include "verbs.h"
 
 #include <array>

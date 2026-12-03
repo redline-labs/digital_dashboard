@@ -22,6 +22,8 @@ const char* engine_name(armv7::Engine e) {
             return "interp";
         case armv7::Engine::Block:
             return "block";
+        case armv7::Engine::Jit:
+            return "jit";
     }
     return "?";
 }
@@ -40,6 +42,9 @@ std::optional<armv7::Engine> parse_engine(const std::string& name) {
     }
     if (name == "block") {
         return armv7::Engine::Block;
+    }
+    if (name == "jit") {
+        return armv7::Engine::Jit;
     }
     return std::nullopt;
 }

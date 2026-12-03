@@ -40,6 +40,7 @@
 #include "armv7/cpu.h"
 #include "armv7/cpu_state.h"
 #include "armv7/isa.h"
+#include "armv7/jit.h"
 #include "armv7/mmu.h"
 #include "common/mmio.h"
 #include "common/timed.h"
@@ -63,7 +64,9 @@ struct SoftTlb {
     std::array<SoftTlbEntry, kSoftEntries> exec{};
 };
 
-enum class Engine : uint8_t { Interpreter, Block };
+// Interpreter: decodes as it goes. Block: a decode cache by physical page. Jit: AArch64 code (armv7/jit.h), or the
+// block engine on another host.
+enum class Engine : uint8_t { Interpreter, Block, Jit };
 
 struct MachineConfig {
     unsigned cores = 1;
@@ -167,6 +170,7 @@ class Core {
 
    private:
     friend class Machine;
+    jit::Context jit_ctx_;
     static constexpr uint32_t kSoftMask = kSoftEntries - 1;
 
     static uint32_t load_le(const uint8_t* p, unsigned size) {
@@ -333,6 +337,10 @@ class Machine final : public common::BusHost {
     const EngineStatistics& stats() const {
         return stats_;
     }
+    // The JIT's counts (null until the JIT has run).
+    const jit::JitStatistics* jit_stats() const {
+        return jit_ ? &jit_->stats : nullptr;
+    }
 
     // ---- snapshots: the cores, every memory, every device (in the order they were added)
     struct CoreSnapshot {
@@ -413,6 +421,9 @@ class Machine final : public common::BusHost {
     bool wakes(const Core& c) const;
     Stop run_core_to(Core& c);
     Stop run_engine(Core& c);
+    Stop run_jit(Core& c);
+    jit::Block* jit_block(Core& c);
+    static uint32_t jit_step(jit::Context* ctx, const Insn* insn, uint32_t pc, uint32_t k);
 
     std::vector<std::unique_ptr<Core>> cores_;
     std::array<std::unique_ptr<PageBlock>, 4096> blocks_{};
@@ -451,6 +462,10 @@ class Machine final : public common::BusHost {
     uint32_t caught_vectors_ = 0;
     bool caught_ = false;
     EngineStatistics stats_;
+    std::unique_ptr<jit::JitCache> jit_;
+    bool jit_dropped_ = false;  // code was dropped while a block ran
+    Stop jit_stop_;             // what a step helper's instruction returned, when it ended the run
+    bool jit_fallback_warned_ = false;
 };
 
 inline Fault Core::store(uint32_t va, unsigned size, uint32_t v, bool user) {
