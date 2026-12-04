@@ -53,18 +53,26 @@ class AgentClient:
         with self._lock:
             try:
                 return self._call_locked(method, params)
+            except TimeoutError:
+                # Never re-sent: the request may still be running (a long sim run), and sending it again would
+                # run it twice. The connection goes, so its late reply cannot be read as the next call's.
+                self._drop()
+                raise
             except (BrokenPipeError, ConnectionResetError, OSError):
                 # One transparent retry on a dropped link. A second failure is
                 # real and propagates -- usually it means the app died, which the
                 # supervisor reports with the process's stderr attached.
-                if self._sock is not None:
-                    try:
-                        self._sock.close()
-                    except OSError:
-                        pass
-                self._sock = None
-                self._buf = b""
+                self._drop()
                 return self._call_locked(method, params)
+
+    def _drop(self) -> None:
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+        self._sock = None
+        self._buf = b""
 
     def _call_locked(self, method: str, params: dict[str, Any] | None) -> Any:
         if self._sock is None:
@@ -78,16 +86,23 @@ class AgentClient:
             "method": method,
             "params": {k: v for k, v in (params or {}).items() if v is not None},
         }
+        # The app's own deadline for this call (_timeout_ms) is what the socket waits for, with a margin for the
+        # reply to arrive after it; without one, the client's default.
+        deadline = request["params"].get("_timeout_ms")
+        self._sock.settimeout(max(self.timeout, deadline / 1000 + 5) if deadline else self.timeout)
         self._sock.sendall((json.dumps(request) + "\n").encode())
 
-        while b"\n" not in self._buf:
-            chunk = self._sock.recv(1 << 20)
-            if not chunk:
-                raise ConnectionResetError("control socket closed while awaiting a reply")
-            self._buf += chunk
-
-        line, _, self._buf = self._buf.partition(b"\n")
-        response = json.loads(line)
+        while True:
+            while b"\n" not in self._buf:
+                chunk = self._sock.recv(1 << 20)
+                if not chunk:
+                    raise ConnectionResetError("control socket closed while awaiting a reply")
+                self._buf += chunk
+            line, _, self._buf = self._buf.partition(b"\n")
+            response = json.loads(line)
+            # a reply to anything else (an earlier request on this connection) is not this call's answer
+            if response.get("id") == request_id:
+                break
 
         if "error" in response:
             raise AgentError(response["error"])

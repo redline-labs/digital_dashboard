@@ -1984,10 +1984,16 @@ inline Fault fetch_decode(const CpuState& s, Env& env, uint32_t pc, Insn* in, ui
     return {};
 }
 
+struct NoAfterInsn {
+    void operator()(uint32_t, uint32_t, const Insn&) const {
+    }
+};
+
 // The loop every engine shares: the cycle limit, interrupts, pc watches, then one instruction from
-// `next_insn(pc, &insn, &fault_va)` (which returns a Fault for an instruction it could not fetch).
-template <class Env, class NextInsn>
-inline Stop run_core(CpuState& s, Env& env, NextInsn&& next_insn) {
+// `next_insn(pc, &insn, &fault_va)` (which returns a Fault for an instruction it could not fetch), and after it
+// `after(pc, cpsr_before, insn)` (a profile's hook; nothing by default).
+template <class Env, class NextInsn, class AfterInsn = NoAfterInsn>
+inline Stop run_core(CpuState& s, Env& env, NextInsn&& next_insn, AfterInsn&& after = AfterInsn{}) {
     for (;;) {
         if (s.cycles >= env.cycle_limit()) {
             return Stop{StopKind::Limit, s.pc, 0};
@@ -2010,7 +2016,10 @@ inline Stop run_core(CpuState& s, Env& env, NextInsn&& next_insn) {
             s.cycles += 1;
             stop = prefetch_abort(s, env, fault, fault_va, s.pc, s.cpsr);
         } else {
+            const uint32_t pc = s.pc;
+            const uint32_t cpsr = s.cpsr;
             stop = execute_insn(s, env, in);
+            after(pc, cpsr, in);
         }
         if (stop.kind != StopKind::None) {
             return stop;

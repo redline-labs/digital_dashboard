@@ -163,3 +163,37 @@ loop:
     orr r9, r9, #0x80
     msr spsr_cxsf, r9
     subs pc, lr, #4
+
+@@ indirect_branches arm
+    @ every kind of indirect branch a profile keeps or counts; r5 = the Thumb program's address | 1
+    adr r4, 3f
+    blx r4                         @ call; returns with bx lr
+    adr r4, 4f
+    blx r4                         @ call; returns with pop {pc}
+    mov r0, #1
+    add pc, pc, r0, lsl #2         @ jump table: entry 1
+    b 1f
+    b 1f                           @ entry 0
+    b 2f                           @ entry 1
+1:  wfi
+    b 1b
+2:  adr r1, 5f
+    adr r2, 6f
+    str r1, [r2]
+    ldr pc, [r2]                   @ jump through memory
+5:  bx r5                          @ jump to Thumb
+3:  add r7, r7, #1
+    bx lr
+4:  push {r4, lr}
+    add r7, r7, #1
+    pop {r4, pc}
+6:  .word 0
+
+@@ indirect_thumb thumb
+    movs r0, #2
+    tbb [pc, r0]                   @ jump table: entry 2
+1:  .byte (2f - 1b) / 2, (2f - 1b) / 2, (3f - 1b) / 2, 0
+2:  wfi
+    b 2b
+3:  adds r7, #1
+    b 2b

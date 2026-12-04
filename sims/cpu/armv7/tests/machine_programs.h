@@ -186,4 +186,39 @@ inline constexpr uint32_t irq_handler_masks_return[] = {
     0xe25ef004,  // +14 subs pc, lr, #4
 };
 
+// indirect_branches (A32)
+inline constexpr uint32_t indirect_branches[] = {
+    0xe28f4038,  // +00 add r4, pc, #56 @ 0x38
+    0xe12fff34,  // +04 blx r4
+    0xe28f4038,  // +08 add r4, pc, #56 @ 0x38
+    0xe12fff34,  // +0c blx r4
+    0xe3a00001,  // +10 mov r0, #1
+    0xe08ff100,  // +14 add pc, pc, r0, lsl #2
+    0xea000001,  // +18 b 24 <.text+0x24>
+    0xea000000,  // +1c b 24 <.text+0x24>
+    0xea000001,  // +20 b 2c <.text+0x2c>
+    0xe320f003,  // +24 wfi
+    0xeafffffd,  // +28 b 24 <.text+0x24>
+    0xe28f1008,  // +2c add r1, pc, #8
+    0xe28f201c,  // +30 add r2, pc, #28
+    0xe5821000,  // +34 str r1, [r2]
+    0xe592f000,  // +38 ldr pc, [r2]
+    0xe12fff15,  // +3c bx r5
+    0xe2877001,  // +40 add r7, r7, #1
+    0xe12fff1e,  // +44 bx lr
+    0xe92d4010,  // +48 push {r4, lr}
+    0xe2877001,  // +4c add r7, r7, #1
+    0xe8bd8010,  // +50 pop {r4, pc}
+    0x00000000,  // +54 .word 0x00000000
+};
+
+// indirect_thumb (T32)
+inline constexpr uint32_t indirect_thumb[] = {
+    0xe8df2002,  // +00 movs r0, #2 ; tbb [pc, r0]
+    0x0202f000,  // +04 .short 0x0202
+    0xbf300004,  // +08 .short 0x0004 ; wfi
+    0x3701e7fd,  // +0c b.n a <.text+0xa> ; adds r7, #1
+    0x0000e7fb,  // +10 b.n a <.text+0xa>
+};
+
 }  // namespace sim::armv7::machine_programs

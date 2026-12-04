@@ -68,8 +68,9 @@ def sim_run(
     """Advance time, in stepped mode only (launched with extra_args=["--stepped"]). Stops early at a breakpoint
     or a stopping watch and says why: reason (time/break/watch), t, pc, where. In real time the clock runs by
     itself; use sim_pause / sim_continue instead."""
-    # A long run is the simulator working, not hanging: give it the time it asked for, and then some.
-    budget = int(((seconds or until or 0) * 2 + 10) * 1000)
+    # A long run is the simulator working, not hanging: give it the time it asked for, and then some. Generous,
+    # because a run can be much slower than real time (the bd992 while profiling runs about 8 s per simulated s).
+    budget = int(((seconds or until or 0) * 30 + 10) * 1000)
     return sim("run", {"seconds": seconds, "until": until}, timeout_ms=budget)
 
 
@@ -272,6 +273,22 @@ def sim_restore(name: str) -> str:
     return sim("restore", {"name": name})
 
 
+def sim_profile(
+    action: Literal["start", "stop", "clear", "status", "save"],
+    path: Annotated[str | None, Field(description="save: the file to write (absolute path).")] = None,
+) -> str:
+    """Record what the firmware runs: every instruction executed and every indirect branch taken (BLX register,
+    jump tables, TBB/TBH, LDR/LDM to the pc) with its target. The code runs slower while recording. save writes
+    text: `R start end arm|thumb` per run of executed code, `E site target call|jump count arm|thumb` per edge.
+    Returns are counted, not kept. Only CPUs that support it (the armv7 boards)."""
+    params: dict[str, Any] = {}
+    if action == "save":
+        if not path:
+            return json.dumps({"error": "save needs a path"})
+        params["path"] = path
+    return sim(f"profile.{action}", params)
+
+
 TOOLS = (
     sim_status,
     sim_run,
@@ -301,6 +318,7 @@ TOOLS = (
     sim_memory,
     sim_snapshot,
     sim_restore,
+    sim_profile,
 )
 
 

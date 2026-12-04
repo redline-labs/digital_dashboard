@@ -42,6 +42,7 @@
 #include "armv7/isa.h"
 #include "armv7/jit.h"
 #include "armv7/mmu.h"
+#include "armv7/profile.h"
 #include "common/mmio.h"
 #include "common/timed.h"
 
@@ -337,6 +338,15 @@ class Machine final : public common::BusHost {
     const EngineStatistics& stats() const {
         return stats_;
     }
+    // Records what runs into `profile` (null: stop) on every core; see armv7/profile.h. While attached the cores
+    // run the block engine's loop, whatever the configured engine.
+    void set_profile(Profile* profile) {
+        profile_ = profile;
+    }
+    Profile* profile() const {
+        return profile_;
+    }
+
     // The JIT's counts (null until the JIT has run).
     const jit::JitStatistics* jit_stats() const {
         return jit_ ? &jit_->stats : nullptr;
@@ -422,6 +432,7 @@ class Machine final : public common::BusHost {
     Stop run_core_to(Core& c);
     Stop run_engine(Core& c);
     Stop run_jit(Core& c);
+    Stop run_profiled(Core& c);
     jit::Block* jit_block(Core& c);
     static uint32_t jit_step(jit::Context* ctx, const Insn* insn, uint32_t pc, uint32_t k);
 
@@ -466,6 +477,7 @@ class Machine final : public common::BusHost {
     bool jit_dropped_ = false;  // code was dropped while a block ran
     Stop jit_stop_;             // what a step helper's instruction returned, when it ended the run
     bool jit_fallback_warned_ = false;
+    Profile* profile_ = nullptr;
 };
 
 inline Fault Core::store(uint32_t va, unsigned size, uint32_t v, bool user) {

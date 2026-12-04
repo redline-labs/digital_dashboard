@@ -11,6 +11,9 @@
 //   pl_configured  waiting             whether devcfg has configured the PL; whether the selected core sleeps
 #pragma once
 
+#include <memory>
+
+#include "armv7/profile.h"
 #include "bd992/board/bd992.h"
 #include "host/debug/target.h"
 
@@ -68,6 +71,11 @@ class Bd992Target final : public common::DebugTarget {
     const common::Symbols& symbols() const override {
         return symbols_;
     }
+    bool set_profiling(bool on) override;
+    void clear_profile() override;
+    nlohmann::json profile_status() const override;
+    bool write_profile(const std::string& path, std::string& error) const override;
+
     std::optional<double> read_device_name(const std::string& name, std::string& error) override;
     std::optional<std::string> write_device_name(const std::string& name, const nlohmann::json& value) override;
 
@@ -81,6 +89,7 @@ class Bd992Target final : public common::DebugTarget {
     common::Symbols symbols_;
     unsigned core_ = 0;
     bool stepped_ = false;
+    std::unique_ptr<armv7::Profile> profile_;  // made at the first start; attached to the machine while recording
 };
 
 }  // namespace sim::bd992

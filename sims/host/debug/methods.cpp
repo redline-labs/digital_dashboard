@@ -246,6 +246,32 @@ void register_debug_methods(agent_control::Dispatcher& dispatcher, DebugSession&
         return json{{"address", addr}, {"hex", hex_bytes(bytes.data(), bytes.size())}};
     });
 
+    // ------------------------------------------------------------------ profiling
+    const auto profiling = [&t](bool on) {
+        if (!t.set_profiling(on)) {
+            throw ControlError(ControlErrorReason::Failed, "this target cannot profile");
+        }
+        return t.profile_status();
+    };
+    d.add("profile.start", "record every instruction run and every indirect branch taken (runs slower)",
+          [profiling](const json&) { return profiling(true); });
+    d.add("profile.stop", "stop recording (what was recorded stays)", [profiling](const json&) { return profiling(false); });
+    d.add("profile.clear", "forget what was recorded", [&t](const json&) {
+        t.clear_profile();
+        return t.profile_status();
+    });
+    d.add("profile.status", "{recording, bytes, edges, returns}", [&t](const json&) { return t.profile_status(); });
+    d.add("profile.save", "{path}: write the coverage runs and indirect-branch edges as text", [&t](const json& p) {
+        std::string error;
+        const std::string path = param_string(p, "path");
+        if (!t.write_profile(path, error)) {
+            throw ControlError(ControlErrorReason::Failed, error);
+        }
+        json out = t.profile_status();
+        out["path"] = path;
+        return out;
+    });
+
     // ------------------------------------------------------------------ snapshots
     d.add("snapshot", "{name}: save the whole state (CPU, memories, devices, the board's world)", [&s](const json& p) {
         s.snapshot(param_string(p, "name"));

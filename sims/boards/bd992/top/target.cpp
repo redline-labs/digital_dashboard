@@ -1,5 +1,6 @@
 #include "bd992/top/target.h"
 
+#include <fstream>
 #include <regex>
 
 #include "armv7/isa.h"
@@ -294,6 +295,45 @@ void Bd992Target::restore(const std::any& snapshot) {
     const uint8_t* parts = saved.parts.data();
     b_.load_parts(parts);
     core_ = saved.core;
+}
+
+bool Bd992Target::set_profiling(bool on) {
+    if (on && !profile_) {
+        profile_ = std::make_unique<armv7::Profile>();
+    }
+    b_.soc.machine.set_profile(on ? profile_.get() : nullptr);
+    return true;
+}
+
+void Bd992Target::clear_profile() {
+    if (profile_) {
+        profile_->clear();
+    }
+}
+
+nlohmann::json Bd992Target::profile_status() const {
+    const armv7::Profile* p = profile_.get();
+    return nlohmann::json{{"recording", b_.soc.machine.profile() != nullptr},
+                          {"bytes", p ? p->bytes() : 0},
+                          {"edges", p ? p->edge_count() : 0},
+                          {"returns", p ? p->returns() : 0}};
+}
+
+bool Bd992Target::write_profile(const std::string& path, std::string& error) const {
+    std::ofstream out(path);
+    if (!out) {
+        error = "cannot write " + path;
+        return false;
+    }
+    if (profile_) {
+        profile_->write(out);
+    }
+    out.close();
+    if (!out) {
+        error = "writing " + path + " failed";
+        return false;
+    }
+    return true;
 }
 
 std::optional<double> Bd992Target::read_device_name(const std::string& name, std::string& error) {

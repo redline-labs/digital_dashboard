@@ -11,6 +11,7 @@ add_library(armv7 STATIC
     src/neon.cpp
     src/cpu_check.cpp
     src/machine.cpp
+    src/profile.cpp
     src/jit/translator.cpp
 )
 target_include_directories(armv7 PUBLIC include)

@@ -580,7 +580,33 @@ bool Machine::wakes(const Core& c) const {
     return c.irq || c.fiq || (c.waiting_for_event && c.state.event);
 }
 
+Stop Machine::run_profiled(Core& c) {
+    Profile& p = *profile_;
+    CpuState& s = c.state;
+    return run_core(
+        s, c, [&c](uint32_t pc, Insn* in, uint32_t* fault_va) { return c.next_insn(pc, in, fault_va); },
+        [&p, &s](uint32_t pc, uint32_t cpsr, const Insn& in) {
+            const bool thumb = in.has(flag::kThumb);
+            p.executed(pc, thumb, in.length);
+            const BranchKind k = indirect_kind(in);
+            if (k == BranchKind::None) {
+                return;
+            }
+            // Taken when its condition (or its IT block's) passed -- not "the pc moved": a jump table's entry can be
+            // the next instruction. In the same mode: an instruction that took an exception did not branch.
+            CpuState before;
+            before.cpsr = cpsr;
+            const uint32_t cond = thumb && before.in_it_block() && in.op != Op::It ? before.itstate() >> 4 : in.cond;
+            if (condition_passed(cpsr, cond) && ((s.cpsr ^ cpsr) & 0x1F) == 0) {
+                p.branch(pc, thumb, s.pc | (s.thumb() ? 1u : 0u), k);
+            }
+        });
+}
+
 Stop Machine::run_engine(Core& c) {
+    if (profile_) {
+        return run_profiled(c);
+    }
     switch (cfg.engine) {
         case Engine::Interpreter:
             return interpret(c.state, c);

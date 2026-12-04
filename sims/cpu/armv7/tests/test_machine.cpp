@@ -6,9 +6,12 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "armv7/machine.h"
+#include "armv7/profile.h"
 #include "common/mmio.h"
 #include "machine_programs.h"
 #include "mctest/test.h"
@@ -528,6 +531,45 @@ TEST(msr_masks_and_modes_agree_on_every_engine) {
         CHECK_EQ(s.r[10], 0x600000D0u);
         CHECK_EQ(s.r[7], 2u);
         CHECK(s.pc >= kCode0 + 0x3C);  // in the WFI loop: the pending IRQ keeps waking it
+    }
+}
+
+TEST(profile_records_coverage_and_indirect_edges_on_every_engine) {
+    // The JIT chains blocks where no branch is seen, so a profiled run uses the block engine's loop on every engine:
+    // all three must record the same thing. Without the profile's hook the edges and runs below are empty.
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        put(*m, kCode0, mp::indirect_branches);
+        put(*m, kCode1, mp::indirect_thumb);
+        CpuState& s = m->core(0).state;
+        s.cpsr = uint32_t(Mode::Svc) | kCpsrI | kCpsrF;
+        s.r[5] = kCode1 | 1;
+        s.r[13] = kData + 0x1000;
+        Profile p;
+        m->set_profile(&p);
+        m->run_until(400);
+        m->set_profile(nullptr);
+        CHECK_EQ(s.r[7], 3u);
+        std::ostringstream out;
+        p.write(out);
+        CHECK_EQ(out.str(), std::string("R\t00001000\t00001018\tarm\n"
+                                        "R\t00001020\t00001024\tarm\n"
+                                        "R\t0000102c\t00001054\tarm\n"
+                                        "R\t00003000\t00003006\tthumb\n"
+                                        "R\t0000300a\t0000300c\tthumb\n"  // the WFI sleeps for good
+                                        "R\t0000300e\t00003012\tthumb\n"
+                                        "E\t00001004\t00001040\tcall\t1\tarm\n"
+                                        "E\t0000100c\t00001048\tcall\t1\tarm\n"
+                                        "E\t00001014\t00001020\tjump\t1\tarm\n"
+                                        "E\t00001038\t0000103c\tjump\t1\tarm\n"  // to the next instruction
+                                        "E\t0000103c\t00003001\tjump\t1\tarm\n"
+                                        "E\t00003002\t0000300f\tjump\t1\tthumb\n"));
+        CHECK_EQ(p.returns(), 2u);  // bx lr, pop {pc}
+        CHECK_EQ(p.edge_count(), 6u);
+        // the run after detaching records nothing
+        p.clear();
+        m->run_until(800);
+        CHECK_EQ(p.bytes(), 0u);
     }
 }
 

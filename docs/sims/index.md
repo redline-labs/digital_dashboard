@@ -52,7 +52,14 @@ its agent methods and the MCP `sim_*` tools:
 - running and stepping: `run`, `step` (and over a call), `finish`;
 - stopping: breakpoints by function or address, watches on memory (stopping or recording), with conditions;
 - reading: values by name (registers, symbols at 8, 16 or 32 bits or as a float, addresses, and the device's own names), registers, disassembly from the same tables the CPU executes, a backtrace, memory;
-- snapshots of the whole device.
+- snapshots of the whole device;
+- profiling, on the armv7 boards: `profile.start` / `stop` / `clear` / `status` / `save` (MCP `sim_profile`)
+  record every instruction that runs and every indirect branch taken (`blx` through a register, jump tables,
+  `tbb`/`tbh`, loads to the pc) with its target. These are what a disassembler cannot find by reading the code.
+  `save` writes text: `R start end arm|thumb` for each run of executed code, and
+  `E site target call|jump count arm|thumb` for each edge. Returns are counted, not kept. While recording, the
+  cores run the block engine's loop, because the JIT's chained blocks hide their branches: on the BD992 that is
+  about 8 s of wall time per simulated second.
 
 A simulator provides a `DebugTarget` (its CPU's registers, memory, decoder,
 stack and snapshots); the debugger, the session and the methods are written

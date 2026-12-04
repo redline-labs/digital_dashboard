@@ -200,6 +200,27 @@ def test_bd992_the_same_debugger_tools(bd992_stepped):
 
 
 @needs_bd992
+def test_bd992_profile_records_what_runs(bd992_stepped, tmp_path):
+    assert j(sim.sim_profile("start"))["recording"] is True
+    j(sim.sim_run(seconds=0.5))
+    status = j(sim.sim_profile("stop"))
+    assert status["recording"] is False and status["bytes"] > 10_000 and status["edges"] > 10
+    out = tmp_path / "profile.tsv"
+    saved = j(sim.sim_profile("save", path=str(out)))
+    assert saved["path"] == str(out)
+    lines = out.read_text().splitlines()
+    runs = [l.split("\t") for l in lines if l.startswith("R\t")]
+    edges = [l.split("\t") for l in lines if l.startswith("E\t")]
+    assert runs and edges and len(edges) == status["edges"]
+    assert all(int(r[2], 16) > int(r[1], 16) for r in runs)
+    assert {e[3] for e in edges} <= {"call", "jump"}
+    # stopped: running on records nothing more
+    j(sim.sim_run(seconds=0.1))
+    assert j(sim.sim_profile("status"))["bytes"] == status["bytes"]
+    assert j(sim.sim_profile("clear"))["bytes"] == 0
+
+
+@needs_bd992
 def test_bd992_can_through_the_agent_tools(bd992_stepped):
     # a blank unit's CAN pins are a serial port's; the receiver's own DCOL mux-select command moves them to CAN
     j(sim.sim_run(until=6.0))
