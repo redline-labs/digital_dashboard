@@ -63,6 +63,18 @@ if(CANOPEN_WITH_ZENOH)
     )
 endif()
 
+# The transport over a can:: channel: any adapter, zenoh: or virtual:. Its own
+# target so the EDS parser and the stub stay free of the CAN backends.
+add_library(canopen_can
+    src/channel_bus.cpp
+)
+
+target_link_libraries(canopen_can
+    PUBLIC
+        canopen
+        can
+)
+
 # Code generator
 add_executable(canopen_code_gen
     tools/canopen_code_gen.cpp
@@ -159,6 +171,13 @@ target_compile_definitions(canopen_test_runtime PRIVATE
 )
 
 add_project_test(TARGET canopen_test_runtime LABELS canopen unit)
+
+# ChannelBus against two channels on one virtual: bus.
+add_executable(canopen_test_channel_bus
+    tests/test_channel_bus.cpp
+)
+target_link_libraries(canopen_test_channel_bus PRIVATE canopen_can mctest)
+add_project_test(TARGET canopen_test_channel_bus LABELS canopen unit)
 add_project_test(TARGET canopen_test_eds_parse LABELS canopen unit)
 
 # SHIPPED. See cmake/ProjectInstall.cmake for what that means and what it excludes.
