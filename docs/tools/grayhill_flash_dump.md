@@ -73,5 +73,9 @@ next request.
 | `canopen_test_channel_bus` | The `can::` channel transport the tool runs on: an SDO exchange over `virtual:`, a poll that keeps to its budget, a dead channel that throws. |
 
 {: .note }
-As of 2026-12-20 this tool has been run against the fake keypad only, never a
-real unit.
+As of 2026-12-21 this tool has been run against a real 3K keypad (node 10, over
+a PCAN-USB Pro FD): the whole flash and EEPROM read back with no retries, in
+about 9 seconds, and the application checksum held. That unit answered only at
+1 Mbit/s, so pass `--bitrate 1000000`; at 500k, 250k and 125k it gave no SDO
+reply, which looks the same as a wrong node ID or a dead unit. Only that one
+unit has been tried.

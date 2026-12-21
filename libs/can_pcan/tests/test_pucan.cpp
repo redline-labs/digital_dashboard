@@ -9,11 +9,10 @@
 // the transfers themselves needing hardware.
 //
 // A note on what a green run here does and does not mean. It means the codec
-// does what this file says it should. It does not mean the opcodes match a real
-// device: those come from the mainline Linux peak_usb driver's description of
-// the protocol and have not been confirmed against hardware. If a dongle
-// arrives and says nothing, suspect the constants before suspecting the
-// framing.
+// does what this file says it should, not that the opcodes match a real device.
+// They came from the mainline Linux peak_usb driver and have since been checked
+// against a PCAN-USB Pro FD (firmware 3.4.4) -- see pucan.h. If a dongle says
+// nothing, suspect the constants before suspecting the framing.
 
 #include "can_pcan/pucan.h"
 
