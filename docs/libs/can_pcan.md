@@ -104,12 +104,19 @@ group of them goes in one transfer of at most 512 bytes (64 on a low-speed
 link), terminated by an end-of-collection marker when there is room, and not
 padded. The "driver loaded" vendor request is what takes the adapter out of
 its idle state; without it nothing answers on the bulk endpoints. Calibration
-messages are the device's own timestamp traffic and are switched off, or they
-arrive as a stream of records nothing wants: one a second, sent even while no
-channel is open, so a session that leaves them on hands the next one a backlog.
-Switching them off puts the `0x8000` bit in the USB mask, bytes 6 to 7 of the
-clear command, as Linux's `peak_usb` does. The disassembly of PEAK's Windows
-driver suggested bytes 4 to 5; a Pro FD ignores that.
+records are the device's own timestamp traffic and a start switches them **on**,
+as Linux's `peak_usb` does. With them off, a Pro FD on macOS stamped every
+record 0, and a recorder then falls back to host arrival time without saying
+so. The decoder skips them. The bit is `0x8000` in the USB mask, bytes 6 to 7
+of the option command. The disassembly of PEAK's Windows driver suggested
+bytes 4 to 5; a Pro FD ignores that.
+
+**Every frame transfer ends with a record of size 0.** The adapter reads
+transmit records until it meets one, running past the end of a short transfer
+into whatever a longer one left in its buffer. After an 8-byte frame ending
+`FF FF FF FF`, a frame of four bytes or fewer made it read a record of size
+`0xFFFF`, and it stopped answering, control requests included, until it was
+replugged. `finish_frame_buffer()` appends the four zero bytes.
 
 **A command group is never split across transfers.** Starting a channel is three
 groups: the error generator off, the managed options cleared and the error
@@ -212,9 +219,9 @@ throughout: build a command and inspect what came out, hand-assemble a record
 and see what comes back. It covers the product table, opcode-and-channel
 packing, command framing and padding, the slow and fast timing encodings and
 their field widths, the option and filter commands, the error-generator
-commands and the requests they refuse, the calibration-clear layout, the controller-option bits, firmware-info decoding in
+commands and the requests they refuse, the calibration-enable layout, the controller-option bits, firmware-info decoding in
 both record forms, receive decoding, several records in one transfer, a
 malformed record stopping the walk, status and error records, transmit
-encoding, the FD flags and lengths, and the frames `append_tx_frame` refuses.
+encoding and the end record after it, the FD flags and lengths, and the frames `append_tx_frame` refuses.
 A green run means the codec does what the file says; it does not exercise a
 transfer.

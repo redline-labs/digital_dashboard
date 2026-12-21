@@ -235,6 +235,7 @@ public:
         {
             return encoded;
         }
+        finish_frame_buffer(buffer);
 
         auto sent = device_->send_frames(localChannel_, buffer);
         if (!sent.has_value())

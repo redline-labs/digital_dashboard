@@ -261,19 +261,25 @@ void test_command_groups()
         check(groups[1].size() == can::pcan::kCommandBufferSize,
               "the pass-all filter fills a command buffer exactly");
 
-        // Calibration is cleared in the USB mask, bytes 6..7. Bytes 4..5, which
-        // PEAK's driver appeared to use, left a Pro FD sending them.
+        // Calibration is ENABLED in the USB mask, bytes 6..7: with it off a
+        // Pro FD stamps every record 0. And nothing later clears it again.
+        bool enablesCalibration = false;
         bool clearsCalibration = false;
         for (size_t at = 0; at + 8 <= groups[2].size(); at += 8)
         {
             const auto* c = &groups[2][at];
-            if (c[0] == 0x0C && c[4] == 0 && c[5] == 0 && c[6] == 0x00 && c[7] == 0x80)
+            const bool calibrationBit = (c[7] & 0x80) != 0;
+            if (c[0] == 0x0B && c[4] == 0 && c[5] == 0 && c[6] == 0x00 && c[7] == 0x80)
+            {
+                enablesCalibration = true;
+            }
+            if (c[0] == 0x0C && calibrationBit)
             {
                 clearsCalibration = true;
             }
         }
-        check(clearsCalibration,
-              fmt::format("calibration is cleared with 0x8000 in bytes 6..7: {}", hex(groups[2])));
+        check(enablesCalibration && !clearsCalibration,
+              fmt::format("calibration is enabled with 0x8000 in bytes 6..7: {}", hex(groups[2])));
 
         // The mode command is last, so the controller leaves reset only after
         // everything else has been taken.
@@ -783,6 +789,25 @@ void test_tx_encoding()
     check(encodedId == 0x1AB, "with the identifier little-endian at offset 16");
 }
 
+void test_tx_transfer_ends_with_an_empty_record()
+{
+    // The adapter reads records until one of size 0. Without it, a short frame
+    // after an 8-byte one ending FF FF FF FF had it read that tail as a record
+    // of size 0xFFFF and stop answering until replugged.
+    helpers::CanFrame frame {};
+    frame.id = 0x123;
+    frame.len = 2;
+    frame.data[0] = 0x03;
+    frame.data[1] = 0x04;
+
+    std::vector<uint8_t> buffer;
+    check(can::pcan::append_tx_frame(buffer, 0, frame, false).has_value(), "a short frame encodes");
+    check(buffer.size() == 24, fmt::format("its record is 24 bytes, got {}", buffer.size()));
+    can::pcan::finish_frame_buffer(buffer);
+    check(hex(std::span<const uint8_t>(buffer).subspan(24)) == "00 00 00 00",
+          fmt::format("the transfer ends with a record of size 0 and type 0: {}", hex(buffer)));
+}
+
 void test_tx_flags_and_lengths()
 {
     // Extended identifier.
@@ -881,6 +906,7 @@ int main()
     test_malformed_records_stop_the_walk();
     test_status_and_error_records();
     test_tx_encoding();
+    test_tx_transfer_ends_with_an_empty_record();
     test_tx_flags_and_lengths();
     test_tx_rejections();
 

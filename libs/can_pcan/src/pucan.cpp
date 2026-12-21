@@ -336,6 +336,13 @@ void finish_command_buffer(std::vector<uint8_t>& buffer, size_t bufferSize)
     // the device had to read as no-op commands.
 }
 
+void finish_frame_buffer(std::vector<uint8_t>& buffer)
+{
+    // Size 0 and type 0: the end, as the adapter ends its own transfers.
+    constexpr size_t kEndRecordSize = 4;
+    buffer.insert(buffer.end(), kEndRecordSize, 0);
+}
+
 Result<void> check_command_group(std::span<const uint8_t> group)
 {
     if (group.empty() || group.size() > kCommandBufferSize || group.size() % kCommandSize != 0)
@@ -379,9 +386,9 @@ std::vector<std::vector<uint8_t>> build_start_groups(uint8_t channel, bool liste
     // state above ErrorActive stay at their initial values however badly the
     // bus is behaving.
     append_options(groups[2], channel, true, kOptionError, 0);
-    // The adapter's timestamp-calibration traffic: a record a second that
-    // nothing reads.
-    append_options(groups[2], channel, false, 0, kOptionCalibrationMessages);
+    // Calibration records on, or a Pro FD stamps every record 0 (see
+    // kOptionCalibrationMessages).
+    append_options(groups[2], channel, true, 0, kOptionCalibrationMessages);
     const OptionMasks requested = option_masks(options);
     if (requested.ucan != 0 || requested.usb != 0)
     {

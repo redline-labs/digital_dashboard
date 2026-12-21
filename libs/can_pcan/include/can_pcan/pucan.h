@@ -244,6 +244,13 @@ void append_led(std::vector<uint8_t>& buffer, uint8_t channel, uint8_t mode);
 // Terminates a built-up command buffer, when there is room for the terminator.
 void finish_command_buffer(std::vector<uint8_t>& buffer, size_t bufferSize = kCommandBufferSize);
 
+// Ends a transfer of transmit records with a record of size 0. The adapter
+// reads records until it meets one, past the end of a short transfer into
+// what a longer one left in its buffer: after an 8-byte frame ending FF FF FF
+// FF, a frame of four bytes or fewer made it read a record of size 0xFFFF,
+// and it stopped answering -- control requests included -- until replugged.
+void finish_frame_buffer(std::vector<uint8_t>& buffer);
+
 // A command GROUP is what goes in one transfer to the command endpoint: whole
 // commands, at most one buffer. The adapter does not take a group cut across
 // transfers -- the 64-row acceptance filter split over two left a PCAN-USB Pro
@@ -257,7 +264,7 @@ Result<void> check_command_group(std::span<const uint8_t> group);
 // zeroed (they too outlive a session, so an unplugged channel could start
 // error-passive for good: see append_write_error_counters()), the pass-all filter
 // (whose 64 rows fill a buffer exactly), then error reporting on, calibration
-// traffic off, and the mode that leaves reset.
+// records on, and the mode that leaves reset.
 //
 // Controller options are reset to their defaults in the first group, beside
 // the generator, and any requested are set in the last, before the mode: the
@@ -276,13 +283,13 @@ inline constexpr uint8_t kClock24MHz = 4;
 inline constexpr uint8_t kClock20MHz = 5;
 
 // Option bits for SetEnableOption / ClearDisableOption. The calibration
-// messages are the device's own timestamp synchronisation traffic; leaving
-// them on means a stream of records nothing wants.
+// records are the device's own timestamp synchronisation traffic, and a start
+// turns them ON: with them off a Pro FD stamps every record 0 (seen on macOS,
+// 2026-11-14), and a recorder then falls back to host arrival time without a
+// word. Linux's peak_usb turns them on too. decode_records() skips them.
 //
-// Cleared in the USB mask (bytes 6..7), as Linux's peak_usb does. Reading
-// PEAK's driver suggested bytes 4..5; a Pro FD ignores that and keeps sending
-// one a second -- even while no channel is open, so they pile up in the
-// adapter until the next session drains them.
+// The bit is in the USB mask (bytes 6..7). Reading PEAK's driver suggested
+// bytes 4..5; a Pro FD ignores that.
 inline constexpr uint16_t kOptionCalibrationMessages = 0x8000;
 
 // WriteErrorCounters' enables, in bytes 2..3; the counters follow in bytes 4
