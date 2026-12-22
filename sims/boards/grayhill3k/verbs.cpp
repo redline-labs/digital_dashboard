@@ -1,8 +1,11 @@
 #include "verbs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 
@@ -29,6 +32,8 @@ void addDeviceOptions(cxxopts::Options& options) {
     options.add_options()("flash", "A raw image of the keypad's flash; default $GRAYHILL3K_FLASH",
                           cxxopts::value<std::string>())(
         "eeprom", "A raw image of its EEPROM; default $GRAYHILL3K_EEPROM, else erased", cxxopts::value<std::string>())(
+        "eeprom-out", "Write the EEPROM here at the end, with what the keypad stored in it",
+        cxxopts::value<std::string>())(
         "variant", "The board: 8, 8b, 12, 15 or 20 keys (default 15); the EEPROM must be of the same",
         cxxopts::value<std::string>())("engine", "CPU engine: interp, block or jit (default the fastest here)",
                                        cxxopts::value<std::string>());
@@ -59,6 +64,24 @@ bool device_options(Value value, KeypadOptions& out) {
         }
         out.engine = *engine;
     }
+    return true;
+}
+
+// --eeprom-out, if it was given. False, having said why, when the file could not be written.
+bool save_eeprom(::cli::Context& context, const ::sim::grayhill3k::Keypad& keypad) {
+    const std::string path = context.stringOr("eeprom-out", "");
+    if (path.empty()) {
+        return true;
+    }
+    const auto cells = keypad.soc.eeprom->contents();
+    std::ofstream out(path, std::ios::binary);
+    std::ranges::copy(cells, std::ostreambuf_iterator<char>(out));
+    out.close();
+    if (!out) {
+        SPDLOG_ERROR("cannot write {}", path);
+        return false;
+    }
+    SPDLOG_INFO("the EEPROM is in {}", path);
     return true;
 }
 
@@ -109,9 +132,11 @@ int runServe(::cli::Context& context) {
     ::cli::installInterruptHandler();
 
     std::unique_ptr<common::BoardServer> server;
+    const ::sim::grayhill3k::Keypad* keypad = nullptr;  // the server's
     try {
-        server = std::make_unique<common::BoardServer>(options,
-                                                       std::make_unique<::sim::grayhill3k::KeypadServed>(device));
+        auto board = std::make_unique<::sim::grayhill3k::KeypadServed>(device);
+        keypad = &board->keypad();
+        server = std::make_unique<common::BoardServer>(options, std::move(board));
     } catch (const std::exception& e) {
         SPDLOG_ERROR("{}", e.what());
         return ::cli::kFailure;
@@ -127,7 +152,7 @@ int runServe(::cli::Context& context) {
         },
         [&]() { health.kick(); });
     SPDLOG_INFO("[sim] stopping");
-    return ::cli::kOk;
+    return save_eeprom(context, *keypad) ? ::cli::kOk : ::cli::kFailure;
 }
 
 void addRunOptions(cxxopts::Options& options) {
@@ -170,7 +195,8 @@ int runRun(::cli::Context& context) {
         SPDLOG_INFO("{:.3f} s simulated in {:.3f} s, {} frames sent, pc 0x{:04X}{}", m.seconds(), wall,
                     keypad->soc.can->frames_sent(), 2 * m.cpu().pc,
                     stop.kind == avr::StopKind::Limit ? "" : ": stopped at an instruction the part does not have");
-        return stop.kind == avr::StopKind::Limit ? ::cli::kOk : ::cli::kFailure;
+        const bool saved = save_eeprom(context, *keypad);
+        return saved && stop.kind == avr::StopKind::Limit ? ::cli::kOk : ::cli::kFailure;
     } catch (const std::exception& e) {
         SPDLOG_ERROR("{}", e.what());
         return ::cli::kFailure;

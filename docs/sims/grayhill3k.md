@@ -32,12 +32,13 @@ build/sims/boards/grayhill3k/grayhill3k_sim serve
 | `serve` | Runs the keypad in real time with its CAN on the bus, and answers agent calls with `--mcp`. |
 | `run [FLASH]` | Runs it for `--seconds` (default 2) as fast as the emulator can. Frames go to stdout in candump format, the log to stderr. `--candump-in FILE` sends a log's frames to the keypad, the first at 0.3 s. |
 
-`serve`'s options (`run` takes the first four):
+`serve`'s options (`run` takes the first five):
 
 | Option | Meaning |
 |---|---|
 | `--flash FILE` | The flash image, raw. Default `$GRAYHILL3K_FLASH`. |
 | `--eeprom FILE` | The EEPROM image, raw. Default `$GRAYHILL3K_EEPROM`; without either the EEPROM is erased. |
+| `--eeprom-out FILE` | Writes the EEPROM to this file at exit, with what the keypad stored in it. |
 | `--variant NAME` | The board: `8`, `8b`, `12`, `15` or `20` keys. Default `15`. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit` on x86-64, `block` elsewhere. |
 | `-c FILE` | The serve configuration, below. Optional. |
@@ -50,8 +51,10 @@ The global `--connect` and `--mode` options choose the zenoh session, as for
 every tool built on `cli::Program`.
 
 {: .note }
-The EEPROM image is read and never written. What the keypad stores, a new node
-ID for one, survives a simulated reset and is gone when the simulator exits.
+The `--eeprom` image is read and never written. What the keypad stores, a new
+node ID for one, survives a simulated reset and is gone when the simulator exits,
+unless `--eeprom-out` saves it. Start the next run from that file to see the
+keypad after a power cycle.
 
 ## Configuration
 
@@ -122,6 +125,13 @@ measures it.
 `grayhill3k_test_serve` run the firmware, and skip unless the build was
 configured with `-DGRAYHILL3K_FLASH=...` and `-DGRAYHILL3K_EEPROM=...`, images
 of a 15-key keypad.
+
+`grayhill3k_test_reconfigure` needs the same images, of a keypad at node 10 and
+1 Mbit/s. It applies
+[`grayhill_keypad_reconfigure`](../nodes/grayhill_keypad.html)'s example to the
+firmware and powers a second keypad up from the EEPROM that leaves. Given
+`-DGRAYHILL3K_EEPROM_CONFIGURED=...` too, the EEPROM of a keypad already set up
+that way, it checks that the two differ in the serial number alone.
 
 ## Troubleshooting
 
