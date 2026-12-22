@@ -14,13 +14,12 @@
 // an accidental dry run is nothing, and the cost of an accidental apply is a
 // bench session with a CAN analyser.
 
+#include "reconfigure_apply.h"
 #include "reconfigure_config.h"
 #include "reconfigure_plan.h"
 
 #include "canopen/eds_parser.h"
 #include "canopen/lss.h"
-#include "canopen/nmt.h"
-#include "canopen/sdo.h"
 #include "canopen/stub_device.h"
 #include "canopen/virtual_bus.h"
 #include "canopen/zenoh_bus.h"
@@ -36,12 +35,7 @@
 namespace
 {
 
-// Exit codes, so a script can tell the failures apart.
-constexpr int kOk = 0;
-constexpr int kUsageError = 1;
-constexpr int kKeypadNotFound = 2;
-constexpr int kDeviceRefused = 3;
-constexpr int kVerificationMismatch = 4;
+using namespace grayhill::exit_code;
 
 std::optional<canopen::ObjectDictionary> load_eds(const std::string& path)
 {
@@ -79,9 +73,8 @@ std::optional<canopen::ObjectDictionary> load_eds(const std::string& path)
     return std::move(result.od);
 }
 
-// What the tool talks over. The stub is the default because it is the one with
-// tests behind it; the zenoh transport reaches a CAN bridge that does not exist
-// in this repository yet.
+// What the tool talks over. The stub is the default because it cannot write to
+// anything: reaching a keypad has to be asked for.
 struct Transport
 {
     std::unique_ptr<canopen::Bus> bus;
@@ -112,198 +105,6 @@ Transport make_stub_transport(const canopen::ObjectDictionary& od,
     transport.virtualBus = raw;
     transport.bus = std::move(bus);
     return transport;
-}
-
-// Runs the plan. Returns an exit code.
-int execute(const grayhill::Plan& plan, Transport& transport, bool singleNodeBus)
-{
-    canopen::NmtMaster nmt(*transport.bus);
-    canopen::SdoClient sdo(*transport.bus, plan.startNodeId);
-    canopen::LssMaster lss(*transport.bus, singleNodeBus);
-
-    auto trace = [](const std::string& line) { SPDLOG_INFO("    {}", line); };
-    sdo.on_exchange(trace);
-    lss.on_exchange(trace);
-
-    nmt.on_emergency([](const canopen::EmcyMessage& message)
-                     { SPDLOG_WARN("{}", canopen::to_string(message)); });
-
-    // Before anything is written, prove the keypad is there and answering.
-    // Doing this first means "wrong bit rate" and "wrong node ID" -- by far the
-    // most common failures -- are reported as themselves rather than as a
-    // failure of whatever write happened to come first.
-    SPDLOG_INFO("checking that node {} answers", plan.startNodeId);
-    auto identity = sdo.upload_u32(0x1018, 1);
-    if (!identity.has_value())
-    {
-        SPDLOG_ERROR("no keypad found at node {} on a {} kbit/s bus: {}", plan.startNodeId,
-                     plan.startBitrateKbps, canopen::to_string(identity.error()));
-        SPDLOG_ERROR("the usual causes are the wrong bit rate, the wrong node ID, or a bus with "
-                     "no CAN bridge terminating it");
-        return kKeypadNotFound;
-    }
-    SPDLOG_INFO("found a device with vendor ID 0x{:04X}", *identity);
-
-    size_t number = 0;
-    for (const auto& step : plan.steps)
-    {
-        SPDLOG_INFO("[{}/{}] {}", ++number, plan.steps.size(), step.description);
-
-        switch (step.kind)
-        {
-        case grayhill::Step::Kind::NmtCommand:
-            nmt.command(step.command, sdo.node_id());
-            // NMT is unconfirmed. Give the device a moment to act on it before
-            // the next SDO write arrives, or a keypad that is still leaving
-            // operational will refuse it.
-            transport.bus->poll(canopen::Duration { 20 });
-            break;
-
-        case grayhill::Step::Kind::SdoWrite:
-        case grayhill::Step::Kind::SdoStore:
-        {
-            std::vector<uint8_t> bytes(step.width);
-            for (uint8_t i = 0; i < step.width; ++i)
-            {
-                bytes[i] = step.frames.front().data[4 + i];
-            }
-            auto result = sdo.download(step.index, step.sub, std::move(bytes));
-            if (!result.has_value())
-            {
-                SPDLOG_ERROR("{}", canopen::to_string(result.error()));
-                return kDeviceRefused;
-            }
-            break;
-        }
-
-        case grayhill::Step::Kind::NmtResetAndWait:
-            if (!nmt.reset_and_wait(sdo.node_id()))
-            {
-                SPDLOG_ERROR("node {} did not send a boot-up frame after being reset; its state "
-                             "is now unknown",
-                             sdo.node_id());
-                return kDeviceRefused;
-            }
-            break;
-
-        case grayhill::Step::Kind::NmtWaitBootup:
-            if (!nmt.wait_for_bootup(sdo.node_id()))
-            {
-                SPDLOG_ERROR("node {} did not announce itself after the LSS reset", sdo.node_id());
-                SPDLOG_ERROR("the keypad has been written and reset, so it is most likely now at "
-                             "node {} on a {} kbit/s bus -- check the interface is running at "
-                             "that rate before assuming the worst",
-                             plan.endNodeId, plan.endBitrateKbps);
-                return kDeviceRefused;
-            }
-            break;
-
-        case grayhill::Step::Kind::Verify:
-        {
-            auto value = sdo.upload(step.index, step.sub);
-            if (!value.has_value())
-            {
-                SPDLOG_ERROR("could not read 0x{:04X}:{:02X} back: {}", step.index, step.sub,
-                             canopen::to_string(value.error()));
-                return kDeviceRefused;
-            }
-            if (value->as_uint() != step.value)
-            {
-                SPDLOG_ERROR("0x{:04X}:{:02X} reads 0x{:X} but should be 0x{:X}", step.index,
-                             step.sub, value->as_uint(), step.value);
-                return kVerificationMismatch;
-            }
-            // The width matters as much as the value: PDM Manager compares the
-            // SDO response command byte for exact equality, so an object
-            // served at the wrong width fails its check whatever it holds.
-            if (value->expedited && value->size() != step.width)
-            {
-                SPDLOG_ERROR("0x{:04X}:{:02X} came back as {} byte(s) but the EDS declares {}; a "
-                             "tool that checks the SDO response command byte will reject this "
-                             "keypad",
-                             step.index, step.sub, value->size(), step.width);
-                return kVerificationMismatch;
-            }
-            break;
-        }
-
-        case grayhill::Step::Kind::LssEnter:
-        {
-            auto result = lss.enter_configuration();
-            if (!result.has_value())
-            {
-                SPDLOG_ERROR("{}", canopen::to_string(result.error()));
-                SPDLOG_ERROR("pass --single-node-bus once the keypad is the only CANopen device "
-                             "on the bus");
-                return kUsageError;
-            }
-            break;
-        }
-
-        case grayhill::Step::Kind::LssNodeId:
-        {
-            auto result = lss.configure_node_id(step.nodeId);
-            if (!result.has_value())
-            {
-                SPDLOG_ERROR("{}", canopen::to_string(result.error()));
-                return kDeviceRefused;
-            }
-            break;
-        }
-
-        case grayhill::Step::Kind::LssBitrate:
-        {
-            auto result = lss.configure_bitrate(step.bitrate);
-            if (!result.has_value())
-            {
-                SPDLOG_ERROR("{}", canopen::to_string(result.error()));
-                return kDeviceRefused;
-            }
-            break;
-        }
-
-        case grayhill::Step::Kind::LssStore:
-        {
-            auto result = lss.store_configuration();
-            if (!result.has_value())
-            {
-                SPDLOG_ERROR("{}", canopen::to_string(result.error()));
-                return kDeviceRefused;
-            }
-            break;
-        }
-
-        case grayhill::Step::Kind::LssExit:
-        {
-            auto result = lss.exit_configuration();
-            if (!result.has_value())
-            {
-                SPDLOG_ERROR("{}", canopen::to_string(result.error()));
-                return kDeviceRefused;
-            }
-            break;
-        }
-
-        case grayhill::Step::Kind::Readdress:
-            sdo.set_node_id(step.nodeId);
-            if (transport.virtualBus != nullptr)
-            {
-                // A real interface would need its bit rate changed here too.
-                // The stub bus models that; the zenoh transport cannot, since
-                // the bridge owns the interface.
-                transport.virtualBus->set_bitrate_kbps(step.bitrateKbps);
-            }
-            else
-            {
-                SPDLOG_WARN("the keypad is now at {} kbit/s -- reconfigure the CAN interface to "
-                            "match before talking to it again",
-                            step.bitrateKbps);
-            }
-            break;
-        }
-    }
-
-    return kOk;
 }
 
 } // namespace
@@ -444,8 +245,7 @@ int main(int argc, char** argv)
         SPDLOG_INFO("");
         SPDLOG_INFO("applying over zenoh: frames out on '{}', frames in on '{}'",
                     args["tx-key"].as<std::string>(), args["rx-key"].as<std::string>());
-        SPDLOG_WARN("nothing in this repository terminates those keys yet -- a CAN bridge node "
-                    "has to be running for this to reach hardware");
+        SPDLOG_INFO("can_bridge (or a simulator) has to be running for this to reach a keypad");
 
         auto bus = std::make_unique<canopen::ZenohBus>(args["tx-key"].as<std::string>(),
                                                        args["rx-key"].as<std::string>());
@@ -462,12 +262,25 @@ int main(int argc, char** argv)
         return kUsageError;
     }
 
-    const int result = execute(*plan, transport, singleNodeBus);
+    grayhill::ApplyOptions apply_options;
+    apply_options.singleNodeBus = singleNodeBus;
+    if (transport.virtualBus != nullptr)
+    {
+        apply_options.setBitrateKbps
+            = [bus = transport.virtualBus](uint32_t kbps) { bus->set_bitrate_kbps(kbps); };
+    }
+    else
+    {
+        // Peers find each other in the background and nothing sent before then
+        // is delivered or kept.
+        apply_options.findAttempts = 5;
+    }
+    const int result = grayhill::apply_plan(*plan, *transport.bus, apply_options);
 
     if (result == kOk)
     {
         SPDLOG_INFO("");
-        SPDLOG_INFO("done: the keypad is node {} at {} kbit/s, and every write was read back",
+        SPDLOG_INFO("done: the keypad is node {} at {} kbit/s",
                     plan->endNodeId, plan->endBitrateKbps);
         if (transport.keypad != nullptr)
         {

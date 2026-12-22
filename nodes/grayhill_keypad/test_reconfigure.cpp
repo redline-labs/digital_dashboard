@@ -10,15 +10,21 @@
 // because a plan that changes the keypad's address before it has finished
 // talking to it leaves a device that can only be found by sweeping bit rates.
 
+#include "reconfigure_apply.h"
 #include "reconfigure_config.h"
 #include "reconfigure_plan.h"
 
 #include "canopen/eds_parser.h"
+#include "canopen/lss.h"
+#include "canopen/stub_device.h"
+#include "canopen/virtual_bus.h"
 
 #include <spdlog/spdlog.h>
 
 #include <fstream>
 #include <sstream>
+#include <tuple>
+#include <utility>
 
 namespace
 {
@@ -445,6 +451,220 @@ void test_describe_plan_shows_frames()
     check(foundSave, "and the \"save\" frame the Grayhill manual documents");
 }
 
+// ============================================================================
+// Applying
+// ============================================================================
+
+// A bus that loses the first frames sent, as zenoh does before its peers have
+// found each other, or every frame of one SDO write.
+class LossyBus : public canopen::VirtualBus
+{
+public:
+    using VirtualBus::VirtualBus;
+
+    int loseFirst { 0 };
+    // Never delivered: index and sub-index of a write.
+    std::optional<std::pair<uint16_t, uint8_t>> loseWrite;
+    int lostWrites { 0 };
+
+    // When the last frame of a store went out, and the first frame after it.
+    std::optional<canopen::Clock::time_point> stored;
+    std::optional<canopen::Clock::time_point> afterStore;
+
+    void send(const helpers::CanFrame& frame) override
+    {
+        const bool store = (frame.id == 0x60A && frame.data[1] == 0x10 && frame.data[2] == 0x10)
+            || (frame.id == canopen::LssMaster::kMasterCobId && frame.data[0] == 0x17);
+        if (store)
+        {
+            stored = now();
+            afterStore.reset();
+        }
+        else if (stored.has_value() && !afterStore.has_value())
+        {
+            afterStore = now();
+        }
+        if (loseFirst > 0)
+        {
+            --loseFirst;
+            return;
+        }
+        if (loseWrite.has_value() && (frame.data[0] & 0xE0) == 0x20
+            && (frame.data[1] | (frame.data[2] << 8)) == loseWrite->first
+            && frame.data[3] == loseWrite->second)
+        {
+            ++lostWrites;
+            return;
+        }
+        VirtualBus::send(frame);
+    }
+};
+
+std::optional<grayhill::Plan> plan_for(const std::string& yaml, const canopen::ObjectDictionary& od)
+{
+    std::vector<std::string> errors;
+    auto config = parse(yaml, errors);
+    auto plan = config.has_value() ? grayhill::build_plan(*config, od, errors) : std::nullopt;
+    for (const auto& message : errors)
+    {
+        SPDLOG_ERROR("  {}", message);
+    }
+    check(plan.has_value(), "the config parses and its plan builds");
+    return plan;
+}
+
+std::string example_config()
+{
+    std::ifstream in(GRAYHILL_EXAMPLE_CONFIG);
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+void test_example_config_applies()
+{
+    const auto od = load_eds();
+    const auto plan = plan_for(example_config(), od);
+    if (!plan.has_value())
+    {
+        return;
+    }
+    check(!plan->touchesLss, "the example leaves the node ID and the bit rate alone");
+    for (const auto& step : plan->steps)
+    {
+        check(step.kind != grayhill::Step::Kind::SdoWrite || step.index != 0x1018,
+              "and never writes the identity object, which holds the serial number");
+    }
+
+    canopen::VirtualBus bus(1000);
+    canopen::StubDevice keypad(bus, od, 0x0A, canopen::LssBitrate::Rate1000k);
+    check(grayhill::apply_plan(*plan, bus, {}) == grayhill::exit_code::kOk, "it applies");
+    check(keypad.reset_count() == 1, "the keypad was reset, so what it holds now was stored");
+    check(keypad.node_id() == 0x0A, "it is still node 10");
+
+    const std::vector<std::tuple<uint16_t, uint8_t, uint64_t>> expected {
+        { 0x1800, 1, 0x40000506 }, { 0x1400, 1, 0x40000507 }, { 0x1401, 1, 0x40000508 },
+        { 0x1800, 2, 0xFE },       { 0x1800, 5, 200 },        { 0x2010, 2, 0xFE },
+        { 0x1017, 0, 0 },
+    };
+    for (const auto& [index, sub, value] : expected)
+    {
+        check(keypad.value(index, sub) == value,
+              fmt::format("0x{:04X}:{:02X} holds 0x{:X}", index, sub, value));
+    }
+}
+
+void test_finding_the_keypad_is_retried()
+{
+    const auto od = load_eds();
+    const auto plan = plan_for(example_config(), od);
+    if (!plan.has_value())
+    {
+        return;
+    }
+    {
+        LossyBus bus(1000);
+        canopen::StubDevice keypad(bus, od, 0x0A, canopen::LssBitrate::Rate1000k);
+        bus.loseFirst = 2;
+        grayhill::ApplyOptions options;
+        options.findAttempts = 3;
+        check(grayhill::apply_plan(*plan, bus, options) == grayhill::exit_code::kOk,
+              "a keypad that hears the third request is found");
+    }
+    {
+        LossyBus bus(1000);
+        canopen::StubDevice keypad(bus, od, 0x0A, canopen::LssBitrate::Rate1000k);
+        keypad.set_present(false);
+        grayhill::ApplyOptions options;
+        options.findAttempts = 3;
+        check(grayhill::apply_plan(*plan, bus, options) == grayhill::exit_code::kKeypadNotFound,
+              "one that never answers is reported as not found");
+        check(bus.sent().size() == 3, "after as many requests as allowed and nothing else");
+    }
+}
+
+void test_a_write_is_not_retried()
+{
+    const auto od = load_eds();
+    const auto plan = plan_for(example_config(), od);
+    if (!plan.has_value())
+    {
+        return;
+    }
+    LossyBus bus(1000);
+    canopen::StubDevice keypad(bus, od, 0x0A, canopen::LssBitrate::Rate1000k);
+    bus.loseWrite = { 0x1800, 2 };
+    grayhill::ApplyOptions options;
+    options.findAttempts = 5;
+    check(grayhill::apply_plan(*plan, bus, options) == grayhill::exit_code::kDeviceRefused,
+          "a write nobody answered stops the plan");
+    check(bus.lostWrites == 1, "and was sent once");
+    check(!keypad.has_stored_parameters(), "with nothing stored");
+}
+
+// A keypad can be back within milliseconds, sooner than the settling time after
+// any other NMT command; its one boot-up frame must still be seen.
+void test_a_fast_boot_after_lss_is_seen()
+{
+    const auto od = load_eds();
+    for (const std::string target :
+         { "  node_id: 0x0B\n", "  bitrate: 1000000\n", "  node_id: 0x0B\n  bitrate: 1000000\n" })
+    {
+        const auto plan = plan_for(std::string(kMinimal) + "target:\n" + target, od);
+        if (!plan.has_value())
+        {
+            continue;
+        }
+        canopen::VirtualBus bus(250);
+        canopen::StubDevice keypad(bus, od, 0x0A, canopen::LssBitrate::Rate250k);
+        keypad.set_boot_time(canopen::Duration { 5 });
+        grayhill::ApplyOptions options;
+        options.singleNodeBus = true;
+        options.setBitrateKbps = [&bus](uint32_t kbps) { bus.set_bitrate_kbps(kbps); };
+        check(grayhill::apply_plan(*plan, bus, options) == grayhill::exit_code::kOk,
+              "a keypad that boots in 5 ms is followed to:\n" + target);
+        check(keypad.node_id() == plan->endNodeId, "and is where the plan says");
+    }
+}
+
+// The keypad acknowledges a store long before its EEPROM is written; carrying on
+// at once is how "done" came to be said while a power cut could still lose it.
+void test_a_store_is_given_time()
+{
+    const auto od = load_eds();
+    for (const std::string target : { "  heartbeat_ms: 0\n", "  node_id: 0x0B\n" })
+    {
+        const auto plan = plan_for(std::string(kMinimal) + "target:\n" + target, od);
+        if (!plan.has_value())
+        {
+            continue;
+        }
+        LossyBus bus(250);
+        canopen::StubDevice keypad(bus, od, 0x0A, canopen::LssBitrate::Rate250k);
+        grayhill::ApplyOptions options;
+        options.singleNodeBus = true;
+        check(grayhill::apply_plan(*plan, bus, options) == grayhill::exit_code::kOk, "it applies");
+        check(bus.stored.has_value() && bus.afterStore.has_value()
+                  && *bus.afterStore - *bus.stored >= canopen::Duration { 500 },
+              "nothing is sent for half a second after storing:\n" + target);
+    }
+}
+
+void test_lss_needs_the_operators_word()
+{
+    const auto od = load_eds();
+    const auto plan = plan_for(std::string(kMinimal) + "target:\n  node_id: 0x0B\n", od);
+    if (!plan.has_value())
+    {
+        return;
+    }
+    canopen::VirtualBus bus(250);
+    canopen::StubDevice keypad(bus, od, 0x0A, canopen::LssBitrate::Rate250k);
+    check(grayhill::apply_plan(*plan, bus, {}) == grayhill::exit_code::kUsageError,
+          "LSS without singleNodeBus is refused");
+    check(keypad.node_id() == 0x0A && keypad.reset_count() == 0, "and the keypad is untouched");
+}
+
 } // namespace
 
 int main()
@@ -466,6 +686,13 @@ int main()
     test_cobid_is_written_in_two_steps();
     test_empty_target_is_an_error();
     test_describe_plan_shows_frames();
+
+    test_example_config_applies();
+    test_finding_the_keypad_is_retried();
+    test_a_write_is_not_retried();
+    test_a_fast_boot_after_lss_is_seen();
+    test_a_store_is_given_time();
+    test_lss_needs_the_operators_word();
 
     if (failures != 0)
     {

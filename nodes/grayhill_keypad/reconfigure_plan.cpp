@@ -397,9 +397,9 @@ std::optional<Plan> build_plan(const ReconfigConfig& config, const canopen::Obje
     {
         builder.reset_and_wait();
 
-        // Reading back after the reset is what distinguishes "the device
-        // accepted the write" from "the write is still there", which is the
-        // question the Store step exists to answer.
+        // Reading back after the reset shows the device took each value and
+        // came up with it. Whether it is in non-volatile memory only a power
+        // cycle tells; the wait after the Store step is what sees to that.
         if (config.target.transmissionType.has_value())
         {
             builder.verify(0x1800, 2, *config.target.transmissionType,

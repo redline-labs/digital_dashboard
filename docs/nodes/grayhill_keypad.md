@@ -45,12 +45,19 @@ given.
 
 # Apply it against the in-process simulated keypad.
 ./build/nodes/grayhill_keypad/grayhill_keypad_reconfigure \
-    --config configs/grayhill_keypad/reconfigure.example.yaml --apply
+    --config configs/grayhill_keypad/reconfigure.example.yaml \
+    --apply --stub-bitrate 1000000
 
-# Apply it to real hardware through can_bridge.
+# Apply it to the keypad on vehicle/can0, through can_bridge or grayhill3k_sim.
 ./build/nodes/grayhill_keypad/grayhill_keypad_reconfigure \
-    --config my_keypad.yaml --apply --transport zenoh --single-node-bus
+    --config configs/grayhill_keypad/reconfigure.example.yaml \
+    --apply --transport zenoh
 ```
+
+The example gives a keypad at node 10 and 1 Mbit/s the PDO identifiers `0x506`
+to `0x508`, no heartbeat, buttons sent every 200 ms, and the two values MoTeC's
+PDM Manager checks for. The node ID, the
+bit rate and the serial number stay as they are.
 
 | Option | Meaning |
 |---|---|
@@ -64,20 +71,27 @@ given.
 
 Before writing, the tool reads `0x1018:01` to prove a keypad answers at the
 configured address, so a wrong bit rate or node ID is reported as itself rather
-than as a failed first write. Exit codes: `0` done and every write read back,
+than as a failed first write. Over zenoh it asks up to five times, since a
+frame sent before the peers have found each other is lost; writes are never
+repeated. Exit codes: `0` done, with everything it reads back as asked for,
 `1` usage or a config the EDS forbids, `2` no keypad answered, `3` the device
 refused a write or did not return after reset, `4` a read-back mismatch.
 
+The keypad acknowledges a store and only then writes its EEPROM, so the tool
+waits half a second after each one. Do not cut the keypad's power before it says
+`done`: a read-back does not notice a setting that was not yet written, and a
+power cycle loses it.
+
 {: .warning }
-As of 2026-09-14 the source marks `libs/canopen`'s zenoh transport as untested
-against hardware, and the stub transport is the one with tests behind it. The
-warning the tool prints under `--transport zenoh`, that nothing in the tree
-terminates the frame topics, predates can_bridge.
+As of 2026-12-22 the zenoh transport has been run against `grayhill3k_sim`, a
+keypad's own firmware on an emulated CPU, and not against a keypad.
 
 ### Running without hardware
 
 The reconfigure tool's stub transport runs the whole plan against a simulated
-keypad and needs no bus at all.
+keypad and needs no bus at all. For a rehearsal on the real firmware, run it
+over zenoh against `grayhill3k_sim serve --eeprom-out FILE`, which saves what
+the keypad ends up with.
 
 The runtime node runs against [grayhill3k_sim](../sims/grayhill3k.html), which
 puts a keypad running its own firmware on `vehicle/can0`; it needs an image of a
@@ -151,7 +165,8 @@ keypad is on a channel other than the one `rx_key` names. Frames arriving but
 nothing decoding means the keypad is transmitting on a COB-ID this node is not
 listening on: the node derives the PDO identifiers from `node_id` alone, so a
 keypad whose node ID was moved by PDM Manager or by the reconfigure tool needs
-the matching `node_id` here.
+the matching `node_id` here. One whose identifiers were set apart from its node
+ID, as `reconfigure.example.yaml` does, cannot be used with this node.
 
 **The bus is empty and `vehicle/can/status` shows error counters climbing.**
 That is a bit-rate mismatch presenting as silence. Grayhill ships at 250 kbit/s,

@@ -35,21 +35,34 @@ target_compile_definitions(grayhill_keypad PRIVATE
 # memory is its whole job. Deliberately a separate binary from the runtime node
 # -- neither has to reason about the other's state because neither does the
 # other's work.
-add_executable(grayhill_keypad_reconfigure
-    reconfigure_main.cpp
+#
+# All of it but main() is a library, so the simulator's test can run a config
+# against the keypad's own firmware (sims/boards/grayhill3k).
+add_library(grayhill_reconfigure STATIC
+    reconfigure_apply.cpp
     reconfigure_config.cpp
     reconfigure_plan.cpp
+)
+target_include_directories(grayhill_reconfigure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(grayhill_reconfigure
+    PUBLIC
+        canopen
+    PRIVATE
+        spdlog::spdlog
+        yaml-cpp::yaml-cpp
+)
+
+add_executable(grayhill_keypad_reconfigure
+    reconfigure_main.cpp
 )
 
 target_link_libraries(grayhill_keypad_reconfigure
     PRIVATE
     core
-        canopen
+        grayhill_reconfigure
         canopen_zenoh
         spdlog::spdlog
         cxxopts::cxxopts
-        yaml-cpp::yaml-cpp
-        helpers
 )
 
 target_compile_definitions(grayhill_keypad_reconfigure PRIVATE
@@ -61,20 +74,17 @@ target_compile_definitions(grayhill_keypad_reconfigure PRIVATE
 # keeps a half-applied configuration recoverable.
 add_executable(grayhill_test_reconfigure
     test_reconfigure.cpp
-    reconfigure_config.cpp
-    reconfigure_plan.cpp
 )
 
 target_link_libraries(grayhill_test_reconfigure
     PRIVATE
-        canopen
+        grayhill_reconfigure
         spdlog::spdlog
-        yaml-cpp::yaml-cpp
-        helpers
 )
 
 target_compile_definitions(grayhill_test_reconfigure PRIVATE
     GRAYHILL_EDS_PATH="${CMAKE_SOURCE_DIR}/eds/grayhill/DS401_3K_C.eds"
+    GRAYHILL_EXAMPLE_CONFIG="${CMAKE_SOURCE_DIR}/configs/grayhill_keypad/reconfigure.example.yaml"
 )
 
 add_project_test(TARGET grayhill_test_reconfigure LABELS grayhill canopen unit)
