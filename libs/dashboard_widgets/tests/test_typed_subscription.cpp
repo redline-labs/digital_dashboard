@@ -148,7 +148,8 @@ void testAMalformedPayloadIsDropped()
 
     // A segment table claiming four billion segments: capnp throws reading it.
     auto words = kj::heapArray<capnp::word>(1);
-    std::memset(words.begin(), 0xFF, sizeof(capnp::word));
+    auto bytes = words.asBytes();
+    std::memset(bytes.begin(), 0xFF, bytes.size());
     raw.put(std::move(words));
     pump(200ms);
     check(receiver.deliveries == 0, "a malformed message is dropped, and nothing threw");

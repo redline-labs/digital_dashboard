@@ -122,7 +122,8 @@ int main()
         const int n = deliveredWhile(key, [&] {
             // A segment table claiming four billion segments: capnp throws.
             auto words = kj::heapArray<capnp::word>(1);
-            std::memset(words.begin(), 0xFF, sizeof(capnp::word));
+            auto bytes = words.asBytes();
+            std::memset(bytes.begin(), 0xFF, bytes.size());
             publisher.put(std::move(words));
         });
         expect(n == 0, "a malformed message is dropped, and nothing escaped");

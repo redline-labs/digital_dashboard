@@ -48,6 +48,16 @@ Eigen::Matrix3d yawPitchRoll(double yaw, double pitch, double roll)
     return imu_preint::yawPitchRoll(yaw, pitch, roll);
 }
 
+// Three draws, x first. As constructor arguments their order would be the
+// compiler's choice, and every scenario's noise would differ between compilers.
+Eigen::Vector3d draw3(std::normal_distribution<double>& dist, std::mt19937& rng)
+{
+    const double x = dist(rng);
+    const double y = dist(rng);
+    const double z = dist(rng);
+    return {x, y, z};
+}
+
 Eigen::Vector3d vee(const Eigen::Matrix3d& s)
 {
     return {0.5 * (s(2, 1) - s(1, 2)), 0.5 * (s(0, 2) - s(2, 0)), 0.5 * (s(1, 0) - s(0, 1))};
@@ -421,11 +431,11 @@ std::vector<Message> Scenario::messages() const
         const double sa = S.accel_noise_density * std::sqrt(inc.dt);
         if (S.gyro_bias_walk > 0.0)
             gyro_bias += S.gyro_bias_walk * std::sqrt(inc.dt) *
-                         Eigen::Vector3d(aux_gauss(aux), aux_gauss(aux), aux_gauss(aux));
+                         draw3(aux_gauss, aux);
         const Eigen::Vector3d theta = imu_preint::rotationVector(inc.dq) + gyro_bias * inc.dt +
-                                      sg * Eigen::Vector3d(gauss(rng), gauss(rng), gauss(rng));
+                                      sg * draw3(gauss, rng);
         inc.dq = imu_preint::fromRotationVector(theta);
-        inc.dv += S.accel_bias * inc.dt + sa * Eigen::Vector3d(gauss(rng), gauss(rng), gauss(rng));
+        inc.dv += S.accel_bias * inc.dt + sa * draw3(gauss, rng);
         const double lat_s = S.imu_latency + jitter(S.imu_jitter);
         if (dropped.contains(k)) continue;
 
@@ -453,7 +463,7 @@ std::vector<Message> Scenario::messages() const
                     if (t_end >= d.t0 && t_end < d.t1) ned_au += d.ned_au;
                 const Eigen::Vector3d in_imu = truth_i.R_e_b.transpose() * (R_e_n * ned_au);
                 m.mag_au = S.mag_soft_iron * in_imu + S.mag_hard_iron +
-                           S.mag_noise * Eigen::Vector3d(aux_gauss(aux), aux_gauss(aux), aux_gauss(aux));
+                           S.mag_noise * draw3(aux_gauss, aux);
             }
             if (S.barometer && (k + 1) % S.baro_every == 0)
             {
@@ -478,7 +488,7 @@ std::vector<Message> Scenario::messages() const
                                          [&](const auto& o) { return t >= o.first && t < o.second; });
         // Draw the noise either way, so an outage does not change the noise
         // every later epoch sees.
-        const Eigen::Vector3d np(gauss(rng), gauss(rng), gauss(rng)), nv(gauss(rng), gauss(rng), gauss(rng));
+        const Eigen::Vector3d np = draw3(gauss, rng), nv = draw3(gauss, rng);
         const double ny = gauss(rng), npi = gauss(rng);
         if (out_now) continue;
 

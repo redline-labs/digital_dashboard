@@ -201,8 +201,9 @@ std::string disassemble(const Insn& in, uint16_t pc) {
         case Mode::None:
         case Mode::Rel:
         case Mode::Ix1Plus:
-            return m;
+            break;
     }
+    return m;
 }
 
 }  // namespace sim

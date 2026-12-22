@@ -111,8 +111,9 @@ template <class Env>
         case Mode::Imm16:
         case Mode::Rel:
         case Mode::ImmDir:
-            return 0;
+            break;
     }
+    return 0;
 }
 
 [[gnu::always_inline]] inline bool branch_taken(const CpuState& s, Op op, bool irq_pin) {
@@ -231,8 +232,9 @@ template <class Env>
         case Op::Sei:
         case Op::Rsp:
         case Op::Nop:
-            return false;
+            break;
     }
+    return false;
 }
 
 // The read-modify-write operations on one byte; sets the flags.
@@ -375,8 +377,9 @@ template <class Env>
         case Op::Sei:
         case Op::Rsp:
         case Op::Nop:
-            return m;
+            break;
     }
+    return m;
 }
 
 }  // namespace cpu_detail
@@ -490,8 +493,8 @@ inline Stop execute_insn(CpuState& s, Env& env, const Insn& in) {
 
         case Op::Cbeq: {
             // compare A (X for CBEQX) with the operand; branch if equal; no flags
-            uint8_t operand;
-            uint8_t rel;
+            uint8_t operand = 0;
+            uint8_t rel = 0;
             uint8_t reg = s.a;
 
             switch (in.mode) {
@@ -541,8 +544,8 @@ inline Stop execute_insn(CpuState& s, Env& env, const Insn& in) {
         }
 
         case Op::Dbnz: {
-            uint8_t value;
-            uint8_t rel;
+            uint8_t value = 0;
+            uint8_t rel = 0;
 
             if (in.mode == Mode::InhA) {
                 value = s.a = uint8_t(s.a - 1);
@@ -565,8 +568,8 @@ inline Stop execute_insn(CpuState& s, Env& env, const Insn& in) {
         }
 
         case Op::Mov: {
-            uint8_t value;
-            uint16_t dest;
+            uint8_t value = 0;
+            uint16_t dest = 0;
 
             switch (in.mode) {
                 case Mode::DirDir:

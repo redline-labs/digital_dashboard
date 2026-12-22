@@ -47,16 +47,13 @@ constexpr size_t kMaxPayload = 16384;
 
 void put_be16(std::vector<uint8_t>& v, uint16_t x)
 {
-    v.push_back(static_cast<uint8_t>(x >> 8));
-    v.push_back(static_cast<uint8_t>(x));
+    v.insert(v.end(), {static_cast<uint8_t>(x >> 8), static_cast<uint8_t>(x)});
 }
 
 void put_be32(std::vector<uint8_t>& v, uint32_t x)
 {
-    v.push_back(static_cast<uint8_t>(x >> 24));
-    v.push_back(static_cast<uint8_t>(x >> 16));
-    v.push_back(static_cast<uint8_t>(x >> 8));
-    v.push_back(static_cast<uint8_t>(x));
+    v.insert(v.end(), {static_cast<uint8_t>(x >> 24), static_cast<uint8_t>(x >> 16), static_cast<uint8_t>(x >> 8),
+                       static_cast<uint8_t>(x)});
 }
 
 uint16_t get_be16(const uint8_t* p) { return static_cast<uint16_t>((p[0] << 8) | p[1]); }

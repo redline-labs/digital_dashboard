@@ -94,8 +94,8 @@ template <typename... Args>
 struct Format {
     template <typename Text>
         requires std::is_convertible_v<const Text&, std::string_view>
-    consteval Format(const Text& text, std::source_location where = std::source_location::current())
-        : text(text), where(where) {
+    consteval Format(const Text& message, std::source_location caller = std::source_location::current())
+        : text(message), where(caller) {
     }
 
     fmt::format_string<Args...> text;

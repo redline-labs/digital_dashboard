@@ -120,8 +120,9 @@ bool is_helper(Op op) {
         case Op::Cli:
         case Op::Sei:
         case Op::Nop:
-            return false;
+            break;
     }
+    return false;
 }
 
 class Translator {
@@ -1404,8 +1405,9 @@ bool ends_block(const Insn& in) {
         case Op::Sei:
         case Op::Rsp:
         case Op::Nop:
-            return false;
+            break;
     }
+    return false;
 }
 
 bool host_supported() {

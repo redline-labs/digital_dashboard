@@ -9,7 +9,10 @@
 #include <cstdint>
 #include <limits>
 
+// GCC does not implement the pragma; in_window() below does its work there.
+#if defined(__clang__)
 #pragma STDC FENV_ACCESS ON
+#endif
 
 namespace sim::armv7::fp {
 
@@ -155,6 +158,19 @@ uint32_t with_host_mode(uint32_t mode, Op&& op) {
 }
 #endif
 
+// An operand of arithmetic inside with_host_mode. Without FENV_ACCESS the compiler knows no reason not to do the
+// arithmetic before the mode is set, or to reuse quick()'s result for the same operands; an operand read through a
+// volatile only exists from here on.
+template <class F>
+F in_window(F x) {
+#if defined(__clang__)
+    return x;
+#else
+    volatile F opaque = x;
+    return opaque;
+#endif
+}
+
 // The result of host arithmetic, made ARM's: a NaN the host produced is an invalid operation's default NaN (x86
 // would give the negative one), and with FZ a result that was tiny before rounding becomes a zero of its sign with
 // Underflow alone raised (FPRound). The host reports tininess as Underflow -- before rounding on an AArch64 host, as
@@ -231,7 +247,7 @@ typename Traits<F>::U binary(Env e, typename Traits<F>::U a, typename Traits<F>:
         return out;
     }
     volatile F r = 0;
-    const uint32_t raised = with_host_mode(e.mode, [&] { r = fn(x, y); });
+    const uint32_t raised = with_host_mode(e.mode, [&] { r = fn(in_window(x), in_window(y)); });
     return finish<F>(e, r, raised);
 }
 
@@ -250,7 +266,7 @@ typename Traits<F>::U square_root(Env e, typename Traits<F>::U a) {
     }
     const F x = std::bit_cast<F>(a);
     volatile F r = 0;
-    const uint32_t raised = with_host_mode(e.mode, [&] { r = std::sqrt(x); });
+    const uint32_t raised = with_host_mode(e.mode, [&] { r = std::sqrt(in_window(x)); });
     return finish<F>(e, r, raised);
 }
 
@@ -374,7 +390,7 @@ uint32_t f64_to_f32(Env e, uint64_t a) {
     }
     const double x = std::bit_cast<double>(a);
     volatile float r = 0;
-    const uint32_t raised = with_host_mode(e.mode, [&] { r = static_cast<float>(x); });
+    const uint32_t raised = with_host_mode(e.mode, [&] { r = static_cast<float>(in_window(x)); });
     return finish<float>(e, r, raised);
 }
 
@@ -388,7 +404,7 @@ uint32_t f64_to_fixed(Env e, uint64_t a, unsigned fbits, unsigned width, bool is
 uint32_t fixed_to_f32(Env e, uint32_t v, unsigned fbits, unsigned width, bool is_unsigned) {
     const double x = fixed_value(v, fbits, width, is_unsigned);
     volatile float r = 0;
-    const uint32_t raised = with_host_mode(e.mode, [&] { r = static_cast<float>(x); });
+    const uint32_t raised = with_host_mode(e.mode, [&] { r = static_cast<float>(in_window(x)); });
     return finish<float>(e, r, raised);
 }
 uint64_t fixed_to_f64(Env e, uint32_t v, unsigned fbits, unsigned width, bool is_unsigned) {
@@ -599,7 +615,7 @@ uint32_t rsqrt_step32(Env e, uint32_t a, uint32_t b) {
     // so this is the one rounding of the subtraction, with its flags.
     const float pf = std::bit_cast<float>(product);
     volatile float r = 0;
-    const uint32_t raised = with_host_mode(e.mode, [&] { r = (3.0f - pf) * 0.5f; });
+    const uint32_t raised = with_host_mode(e.mode, [&] { r = (3.0f - in_window(pf)) * 0.5f; });
     return finish<float>(e, r, raised);
 }
 

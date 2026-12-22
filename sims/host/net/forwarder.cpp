@@ -22,6 +22,16 @@ bool non_blocking(int fd) {
     return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
+// EAGAIN and EWOULDBLOCK may differ under POSIX, and are the same value on Linux and macOS, where -Wlogical-op takes the
+// two-value test for a mistake.
+bool would_block(int error) {
+#if EAGAIN == EWOULDBLOCK
+    return error == EAGAIN;
+#else
+    return error == EAGAIN || error == EWOULDBLOCK;
+#endif
+}
+
 std::optional<uint16_t> port_of(std::string_view text) {
     unsigned v = 0;
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
@@ -150,7 +160,7 @@ void Forwarder::poll(double now) {
             } else if (n == 0) {
                 c.host_eof = true;
                 gw_.close(c.id, now);
-            } else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            } else if (!would_block(errno)) {
                 finished.push_back(fd);
                 continue;
             }
@@ -165,7 +175,7 @@ void Forwarder::poll(double now) {
             if (n > 0) {
                 c.to_host.erase(c.to_host.begin(), c.to_host.begin() + n);
             } else {
-                if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) finished.push_back(fd);
+                if (n < 0 && !would_block(errno)) finished.push_back(fd);
                 break;
             }
         }

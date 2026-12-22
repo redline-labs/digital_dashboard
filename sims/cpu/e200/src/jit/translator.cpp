@@ -268,7 +268,8 @@ class Translator {
         load_gpr(R0, in.a);
         load_gpr(R1, in.b);
         a_.call_spe(R0, fn, R0, R1);
-        const uint32_t shift = 28 - 4 * (in.d >> 2);
+        const uint32_t field = in.d / 4u;
+        const uint32_t shift = 28 - 4 * field;
         a_.op_imm(JOp::Shl, R0, R0, shift + 2);  // the GT bit of the field
         a_.load_state(R1, kStateCr);
         a_.op_imm(JOp::And, R1, R1, ~(0xFu << shift));

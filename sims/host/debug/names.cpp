@@ -1,5 +1,7 @@
 #include "host/debug/names.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <regex>
@@ -116,12 +118,13 @@ std::string set_name(DebugTarget& target, const std::string& name, const nlohman
             }
             bits = uint32_t(*v);
         }
-        uint8_t bytes[4];
-        for (unsigned k = 0; k < mem->size; ++k) {
-            const unsigned shift = target.little_endian() ? k : mem->size - 1 - k;
+        std::array<uint8_t, 4> bytes{};
+        const unsigned size = std::min(mem->size, unsigned(bytes.size()));
+        for (unsigned k = 0; k < size; ++k) {
+            const unsigned shift = target.little_endian() ? k : size - 1 - k;
             bytes[k] = uint8_t(bits >> (8 * shift));
         }
-        return target.poke(mem->address, bytes, mem->size) ? "" : name + ": not writable";
+        return target.poke(mem->address, bytes.data(), size) ? "" : name + ": not writable";
     }
     return name + ": unknown name";
 }

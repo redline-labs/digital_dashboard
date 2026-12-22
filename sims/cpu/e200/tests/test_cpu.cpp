@@ -593,13 +593,15 @@ TEST(e200_spe_round_to_nearest_matches_ieee_and_its_flags) {
     // The round-to-nearest path computes without the host's floating-point state; it must give IEEE's result and
     // inexact flag wherever the SPE agrees with IEEE (finite normal operands and results).
     std::mt19937 rng(7);
-    auto random_float = [&rng]() {
+    // mt19937 returns a uint_fast32_t, which is 64 bits wide on Linux
+    const auto random_bits = [&rng]() { return uint32_t(rng()); };
+    auto random_float = [&random_bits]() {
         // spread over the exponent range, both signs, some exact small integers
-        if (rng() % 8 == 0) {
-            return float(int(rng() % 2001) - 1000);
+        if (random_bits() % 8 == 0) {
+            return float(int(random_bits() % 2001) - 1000);
         }
-        const uint32_t exp = 1 + rng() % 253;
-        return std::bit_cast<float>((rng() & 0x807FFFFFu) | (exp << 23));
+        const uint32_t exp = 1 + random_bits() % 253;
+        return std::bit_cast<float>((random_bits() & 0x807FFFFFu) | (exp << 23));
     };
     int mismatches = 0;
     for (int i = 0; i < 200000; ++i) {

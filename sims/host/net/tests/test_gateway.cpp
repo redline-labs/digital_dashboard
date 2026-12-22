@@ -26,7 +26,9 @@ struct Rig {
 };
 
 std::vector<uint8_t> arp_request(Ip sender, Ip target) {
-    std::vector<uint8_t> f(6, 0xFF);
+    std::vector<uint8_t> f;
+    f.reserve(42);
+    f.insert(f.end(), 6, 0xFF);
     f.insert(f.end(), kDeviceMac.begin(), kDeviceMac.end());
     add16(f, 0x0806);
     add16(f, 1);
