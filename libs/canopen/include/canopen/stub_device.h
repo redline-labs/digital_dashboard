@@ -88,6 +88,9 @@ public:
     // makes a timeout test.
     void set_response_delay(Duration delay) { responseDelay_ = delay; }
 
+    // From the reset command to the boot-up frame.
+    void set_boot_time(Duration time) { bootTime_ = time; }
+
     // Silences the device entirely, for the "keypad not found" case.
     void set_present(bool present) { present_ = present; }
 
@@ -124,6 +127,7 @@ private:
     NmtState state_ { NmtState::PreOperational };
     bool present_ { true };
     Duration responseDelay_ { 1 };
+    Duration bootTime_ { 50 };
     uint32_t resetCount_ { 0 };
 
     std::map<Key, Entry> values_;

@@ -9,8 +9,7 @@
 // that turns out to be: it is what the reconfiguration tool selects with
 // `--transport zenoh`.
 //
-// Still untested against hardware. The stub transport is the one with tests
-// behind it.
+// Run against sims/boards/grayhill3k, still untested against hardware.
 //
 // Threading: zenoh delivers on its own thread, and the CANopen protocol code is
 // single-threaded and synchronous. Received frames are therefore queued and

@@ -298,7 +298,7 @@ void StubDevice::reset()
     bootup.data[0] = 0x00;
     // Deliberately slower than an SDO answer: a reset really does take a while,
     // and a client that assumes otherwise should fail here.
-    bus_.inject(bootup, Duration { 50 }, lss_bitrate_to_kbps(bitrate_));
+    bus_.inject(bootup, bootTime_, lss_bitrate_to_kbps(bitrate_));
 }
 
 void StubDevice::handle_sdo(const helpers::CanFrame& frame)

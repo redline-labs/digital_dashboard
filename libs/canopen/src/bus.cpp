@@ -40,9 +40,9 @@ bool wait_until(Bus& bus, Duration timeout, const std::function<bool()>& predica
     {
         // A slice rather than the whole remaining budget: a transport that
         // blocks for the full budget would otherwise overshoot a predicate
-        // that came true early.
-        const auto remaining
-            = std::chrono::duration_cast<Duration>(deadline - bus.now());
+        // that came true early. Rounded up, because a bus whose clock moves only
+        // in poll() never gets past the last fraction of a millisecond on zero.
+        const auto remaining = std::chrono::ceil<Duration>(deadline - bus.now());
         bus.poll(std::min(remaining, Duration { 5 }));
 
         if (predicate())

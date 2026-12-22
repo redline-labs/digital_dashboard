@@ -119,8 +119,9 @@ frame rather than sleep a guessed interval. PDOs pack little-endian, first
 mapped entry in the least significant bits of byte 0, and `get_bits` reads
 zero beyond the buffer, so a short frame yields zeroed fields instead of
 adjacent stack. `ZenohBus` hands received frames over inside `poll()` on the
-caller's thread, bounded at 4096 with a `dropped()` counter, and is still
-untested against hardware; the stub transport is the one with tests behind it.
+caller's thread, bounded at 4096 with a `dropped()` counter. As of 2026-12-22 it
+has been run against [grayhill3k_sim](../sims/grayhill3k.html), not against
+hardware.
 
 ## Tests
 

@@ -256,6 +256,37 @@ void test_reset_and_bootup()
           "waiting for a boot-up from a silent device times out");
 }
 
+// A simulator's clock moves in fractions of a millisecond, and only in poll().
+class FineClockBus : public canopen::Bus
+{
+public:
+    void send(const helpers::CanFrame&) override {}
+    void poll(canopen::Duration budget) override
+    {
+        now_ += budget + std::chrono::microseconds(300);
+        ++polls;
+        zeroPolls += budget == canopen::Duration { 0 } ? 1 : 0;
+    }
+    canopen::Clock::time_point now() const override { return now_; }
+
+    int polls { 0 };
+    int zeroPolls { 0 };
+
+private:
+    canopen::Clock::time_point now_ {};
+};
+
+void test_wait_ends_on_a_fine_clock()
+{
+    FineClockBus bus;
+    const auto start = bus.now();
+    // The predicate gives up for a wait that does not, so a failure is not a hang.
+    const bool gave_up
+        = canopen::wait_until(bus, canopen::Duration { 6 }, [&] { return bus.polls > 1000; });
+    check(!gave_up && bus.now() - start >= canopen::Duration { 6 }, "a wait times out");
+    check(bus.zeroPolls == 0, "without ever polling for no time at all");
+}
+
 void test_state_tracking()
 {
     Rig rig;
@@ -436,6 +467,7 @@ int main()
     test_exchange_log();
 
     test_reset_and_bootup();
+    test_wait_ends_on_a_fine_clock();
     test_state_tracking();
 
     test_motec_compatibility_sequence();
