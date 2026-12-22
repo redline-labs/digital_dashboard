@@ -80,8 +80,8 @@ struct MachineConfig {
     uint32_t sram_size = 0x0800;
     uint64_t clock_hz = 8'000'000;
     Engine engine = kDefaultEngine;
-    // the longest quantum, in cycles: bounds how long request_exit() waits
-    uint64_t max_quantum = 8'000;
+    // the longest quantum, in cycles: bounds how long request_exit() waits (tens of microseconds at the JIT's speed)
+    uint64_t max_quantum = 80'000;
     // how often an address is jumped to before the JIT translates it
     uint32_t jit_threshold = 40;
 };

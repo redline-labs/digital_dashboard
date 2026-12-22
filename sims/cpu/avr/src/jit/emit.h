@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "avr/core.h"
+#include "avr/jit.h"
 #include "common/jit/code_memory.h"
 #include "jit/ir.h"
 
@@ -15,6 +16,7 @@ namespace sim::avr::jit {
 struct Link {
     uint32_t* jump = nullptr;  // the 32-bit displacement of a jump; initially 0, which goes to the engine
     uint16_t target = 0;
+    Tier tier = Tier::Long;  // its own trace's, and so the target's
 };
 
 struct Compiled {
@@ -35,6 +37,6 @@ Stubs emit_stubs(sim::jit::CodeMemory& memory);
 
 // nullptr if the code memory is full.
 std::unique_ptr<Compiled> emit_trace(sim::jit::CodeMemory& memory, const Stubs& stubs, const Core& core,
-                                     const Trace& trace);
+                                     const Trace& trace, Tier tier);
 
 }  // namespace sim::avr::jit

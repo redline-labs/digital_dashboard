@@ -79,7 +79,8 @@ struct Core {
         uint32_t (*write_bit)(Core* core, uint32_t address, uint32_t bit, uint32_t set) = nullptr;
         void* link = nullptr;      // the exit native code left by, if it could be linked
         bool bailed = false;       // it left in front of an instruction the interpreter must run
-        std::array<void*, kFlashWords> entry{};  // by pc: the trace that starts there, or the way out
+        // by tier (avr/jit.h) and pc: the trace that starts there, or the way out
+        std::array<std::array<void*, kFlashWords>, 2> entry{};
         std::array<uint8_t, 0x10000> flags{};    // LAHF:SETO as a 16-bit value -> SREG's arithmetic bits
     } jit;
 

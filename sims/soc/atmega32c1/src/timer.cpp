@@ -190,7 +190,9 @@ void Timer::advance(uint64_t now) {
 void Timer::plan() {
     event_ = kNever;
     const uint32_t divide = prescale();
-    const uint8_t watch = uint8_t(wanted_ & ~reg(at_.tifr));
+    // a flag that is up already as well: leaving it out would end the CPU's quantum when the interrupt is taken and
+    // the event comes back
+    const uint8_t watch = wanted_;
     if (divide == 0 || watch == 0) {
         return;
     }
@@ -302,7 +304,6 @@ void Timer::write_bit(uint16_t address, uint8_t bit, bool set) {
 void Timer::acknowledge(unsigned taken) {
     const uint8_t flag = taken == at_.overflow ? kTov : taken == at_.compare_a ? kOcfA : kOcfB;
     reg(at_.tifr) = uint8_t(reg(at_.tifr) & ~flag);
-    plan();
     update_lines();
 }
 

@@ -163,9 +163,13 @@ void Machine::write_slow(uint16_t address, uint8_t value) {
 void Machine::write_bit(uint16_t address, uint8_t bit, bool set) {
     if (core_->write_access[address] == Access::Device && owner_[address] != nullptr) {
         Device& device = *owner_[address];
-        device.sync(now());
-        device.write_bit(address, bit, set);
-        after_access(device);
+        if (device.timing() == common::Timing::Passive) {
+            device.write_bit(address, bit, set);  // no events to bring up to date or to move
+        } else {
+            device.sync(now());
+            device.write_bit(address, bit, set);
+            after_access(device);
+        }
         if (!data_watches_.empty()) {
             check_data_watch(address, core_->s.data[address], true);
         }

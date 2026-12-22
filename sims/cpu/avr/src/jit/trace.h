@@ -7,6 +7,7 @@
 
 #include "avr/core.h"
 #include "avr/cpu.h"
+#include "avr/jit.h"
 
 namespace sim::avr::jit {
 
@@ -37,6 +38,7 @@ struct Path {
 bool interpreter_only(const Core& core, const Insn& in);
 
 // Empty if the first instruction is one of those. `bias`: by pc, 0x80 and up means usually taken.
-Path select_path(const Core& core, DecodeCache& cache, const std::array<uint8_t, kFlashWords>& bias, uint32_t head);
+Path select_path(const Core& core, DecodeCache& cache, const std::array<uint8_t, kFlashWords>& bias, uint32_t head,
+                 Tier tier);
 
 }  // namespace sim::avr::jit

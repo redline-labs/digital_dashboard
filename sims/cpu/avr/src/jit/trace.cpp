@@ -6,10 +6,11 @@ namespace sim::avr::jit {
 
 namespace {
 
-// Long enough for a main loop's straight run through its calls, short enough that the stretch before the limit, which
-// cannot use the trace, stays cheap.
-constexpr size_t kMaxSteps = 192;
-
+// Long: enough for a main loop's straight run through its calls. Short: what is left before a limit is on average half
+// of one, interpreted.
+constexpr size_t max_steps(Tier tier) {
+    return tier == Tier::Long ? 64 : 8;
+}
 
 // An address the translator has a rule for: the SRAM, or a register that is storage or a device's.
 bool translatable_address(const Core& core, uint16_t address) {
@@ -44,7 +45,9 @@ bool interpreter_only(const Core& core, const Insn& in) {
     return true;
 }
 
-Path select_path(const Core& core, DecodeCache& cache, const std::array<uint8_t, kFlashWords>& bias, uint32_t head) {
+Path select_path(const Core& core, DecodeCache& cache, const std::array<uint8_t, kFlashWords>& bias, uint32_t head,
+                 Tier tier) {
+    const size_t max = max_steps(tier);
     Path path;
     struct Frame {
         uint16_t return_to;
@@ -58,8 +61,8 @@ Path select_path(const Core& core, DecodeCache& cache, const std::array<uint8_t,
         const Insn in = cache.get(core, pc);
         // A path that ended right after an instruction that may set I would leave the engine to know that interrupts
         // are held off for one more: end it in front of that instruction instead.
-        const bool full = path.steps.size() >= kMaxSteps;
-        if (interpreter_only(core, in) || (full && !(path.steps.size() < kMaxSteps + 8 &&
+        const bool full = path.steps.size() >= max;
+        if (interpreter_only(core, in) || (full && !(path.steps.size() < max + 8 &&
                                                      sets_interrupt_flag(path.steps.back().insn)))) {
             break;
         }
@@ -79,6 +82,9 @@ Path select_path(const Core& core, DecodeCache& cache, const std::array<uint8_t,
                 break;
             case Op::Rcall:
                 to = (next + in.k) & kPcMask;
+                if (to == next) {
+                    break;  // `rcall .+0`: two bytes of stack in one word, as compilers make room; nothing returns there
+                }
                 calls.push_back({uint16_t(next), frame_start});
                 frame_start = path.steps.size() + 1;
                 break;

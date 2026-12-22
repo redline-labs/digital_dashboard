@@ -47,29 +47,32 @@ void JitEngine::reset() {
     impl_->traces.clear();
     impl_->memory.reset();
     impl_->stubs = emit_stubs(impl_->memory);
-    core_.jit.entry.fill(impl_->stubs.no_trace);
+    for (auto& tier : core_.jit.entry) {
+        tier.fill(impl_->stubs.no_trace);
+    }
     core_.jit.link = nullptr;
-    arrivals_.fill(0);
+    heads_ = {};
     bias_.fill(0x80);
 }
 
-bool JitEngine::translate(uint32_t pc) {
-    const Path path = select_path(core_, cache_, bias_, pc);
+bool JitEngine::translate(Tier tier, uint32_t pc) {
+    const Path path = select_path(core_, cache_, bias_, pc, tier);
     if (path.steps.empty()) {
         return false;
     }
     const Trace trace = build_ir(core_, path);
-    std::unique_ptr<Compiled> code = emit_trace(impl_->memory, impl_->stubs, core_, trace);
+    std::unique_ptr<Compiled> code = emit_trace(impl_->memory, impl_->stubs, core_, trace, tier);
     if (!code) {
         reset();  // nothing translated is running: start over
         stats.resets++;
         SPDLOG_DEBUG("avr jit: the code memory is full, every trace dropped");
-        code = emit_trace(impl_->memory, impl_->stubs, core_, trace);
+        code = emit_trace(impl_->memory, impl_->stubs, core_, trace, tier);
         if (!code) {
             return false;
         }
     }
-    core_.jit.entry[pc] = code->entry;
+    core_.jit.entry[size_t(tier)][pc] = code->entry;
+    heads_[size_t(tier)][pc].cycles = trace.cycles;
     stats.traces++;
     stats.guest_insns += trace.guest_insns;
     stats.code_bytes += code->bytes;
@@ -77,45 +80,50 @@ bool JitEngine::translate(uint32_t pc) {
     return true;
 }
 
-bool JitEngine::enter(uint32_t pc) {
+// The way out native code left by goes straight to `pc`'s trace from now on, if there is one.
+void JitEngine::link_to(uint32_t pc) {
+    Link* const link = static_cast<Link*>(core_.jit.link);
+    core_.jit.link = nullptr;
+    if (link == nullptr || link->target != pc || heads_[size_t(link->tier)][pc].cycles == 0) {
+        return;
+    }
+    // the displacement counts from the end of its own four bytes
+    const auto next = reinterpret_cast<const std::byte*>(link->jump + 1);
+    const auto code = static_cast<const std::byte*>(core_.jit.entry[size_t(link->tier)][pc]);
+    impl_->memory.patch_word(link->jump, uint32_t(code - next));
+}
+
+bool JitEngine::run(Tier tier, uint32_t pc) {
     if (!impl_) {
         return false;
     }
-    Link* const link = static_cast<Link*>(core_.jit.link);
-    core_.jit.link = nullptr;
-    void* code = core_.jit.entry[pc];
-    if (code == impl_->stubs.no_trace) {
-        if (++arrivals_[pc] < threshold_) {
+    Head& head = heads_[size_t(tier)][pc];
+    if (head.cycles == 0) {
+        if (++head.arrivals < threshold_) {
             return false;
         }
-        const uint64_t resets = stats.resets;
-        if (!translate(pc)) {
-            arrivals_[pc] = 0;  // an instruction only the interpreter runs: ask again much later
+        if (!translate(tier, pc)) {
+            head.arrivals = 0;  // an instruction only the interpreter runs: ask again much later
             return false;
-        }
-        code = core_.jit.entry[pc];
-        if (stats.resets != resets) {
-            return false;  // the link went with its trace; come back with a clean slate
         }
     }
-    if (link != nullptr && link->target == pc) {
-        // the displacement counts from the end of its own four bytes
-        const auto next = reinterpret_cast<const std::byte*>(link->jump + 1);
-        impl_->memory.patch_word(link->jump, uint32_t(static_cast<const std::byte*>(code) - next));
+    if (core_.jit.link != nullptr) {
+        link_to(pc);
+    }
+    const uint64_t left = core_.limit - core_.s.cycles;
+    if (left < head.cycles) {
+        return false;
     }
 
-    const int64_t budget = std::min(int64_t(core_.limit - core_.s.cycles), kMaxBudget);
+    const int64_t budget = std::min(int64_t(left), kMaxBudget);
     core_.jit.entry_limit = core_.s.cycles + uint64_t(budget);
     core_.jit.bailed = false;
-    const uint64_t before = core_.s.cycles;
     stats.entries++;
-    impl_->stubs.enter(&core_, budget, code);
+    impl_->stubs.enter(&core_, budget, core_.jit.entry[size_t(tier)][pc]);
     if (core_.jit.bailed) {
         stats.bails++;
-        return true;
     }
-    // not even the first trace fitted before the limit
-    return core_.s.cycles != before;
+    return true;
 }
 
 }  // namespace sim::avr::jit

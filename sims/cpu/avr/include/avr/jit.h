@@ -5,6 +5,9 @@
 // if every instruction of it starts before the limit; what is left before the limit is interpreted. That is what makes
 // the JIT stop on the same instruction as the interpreter.
 //
+// There are two tiers. The long traces run most of the time; where the next one no longer fits, short ones take over,
+// so that only the last few instructions before a limit are interpreted.
+//
 // A trace leaves (src/jit/ir.h) by
 //   a link   to where a guard's branch goes, or the trace's end: patched to jump to that address's trace once there is
 //            one
@@ -24,6 +27,8 @@
 #include "avr/engines.h"
 
 namespace sim::avr::jit {
+
+enum class Tier : uint8_t { Long, Short };
 
 struct Stats {
     uint64_t traces = 0;
@@ -55,7 +60,9 @@ class JitEngine {
 
     // The engine loop reached `pc` by a transfer of control. Runs native code from there if there is any, or if it is
     // time to make some; false if the interpreter must go on from here.
-    bool enter(uint32_t pc);
+    bool enter(uint32_t pc) {
+        return run(Tier::Long, pc) || run(Tier::Short, pc);
+    }
     // The conditional branch or skip at `pc` went one way or the other (the traces follow the usual way).
     void record_branch(uint32_t pc, bool taken) {
         uint8_t& bias = bias_[pc];
@@ -68,12 +75,18 @@ class JitEngine {
 
    private:
     struct Impl;
-    bool translate(uint32_t pc);
+    bool translate(Tier tier, uint32_t pc);
+    bool run(Tier tier, uint32_t pc);
+    void link_to(uint32_t pc);
 
     Core& core_;
     DecodeCache& cache_;
     uint32_t threshold_ = 40;
-    std::array<uint32_t, kFlashWords> arrivals_{};
+    struct Head {
+        uint32_t cycles = 0;    // what its trace costs, or 0 while there is none
+        uint32_t arrivals = 0;
+    };
+    std::array<std::array<Head, kFlashWords>, 2> heads_{};
     std::array<uint8_t, kFlashWords> bias_{};  // 0x80 and up: usually taken
     std::unique_ptr<Impl> impl_;
 };

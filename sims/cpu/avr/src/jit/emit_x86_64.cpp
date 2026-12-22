@@ -94,8 +94,8 @@ constexpr CondCode negate(CondCode cond) {
 
 class Emitter {
    public:
-    Emitter(const Stubs& stubs, const Core& core, const Trace& trace)
-        : stubs_(stubs), core_(core), trace_(trace), nodes_(trace.nodes) {
+    Emitter(const Stubs& stubs, const Core& core, const Trace& trace, Tier tier)
+        : stubs_(stubs), core_(core), trace_(trace), nodes_(trace.nodes), tier_(tier) {
         code_.init(asmjit::Environment::host());
         code_.set_error_handler(&thrower_);
         code_.attach(&a_);
@@ -904,6 +904,7 @@ class Emitter {
     void emit_link(uint16_t target) {
         auto link = std::make_unique<Link>();
         link->target = target;
+        link->tier = tier_;
         // jmp rel32, to the next instruction until it is patched. Written as bytes: the assembler would shorten it.
         static constexpr uint8_t kJump[5] = {0xE9, 0, 0, 0, 0};
         check(a_.embed(kJump, sizeof(kJump)), "embed");
@@ -1312,7 +1313,7 @@ class Emitter {
                 fetch(eax, n.a);
                 a_.and_(eax, imm(kPcMask));
                 refund(e);
-                a_.jmp(Mem(kCore, rax, 3, kOffEntry, 8));
+                a_.jmp(Mem(kCore, rax, 3, kOffEntry + int32_t(tier_) * int32_t(sizeof(Core::Jit::entry[0])), 8));
                 return;
             }
         }
@@ -1346,6 +1347,7 @@ class Emitter {
     const Core& core_;
     const Trace& trace_;
     const std::vector<Node>& nodes_;
+    const Tier tier_;
     Thrower thrower_;
     asmjit::CodeHolder code_;
     Assembler a_;
@@ -1422,8 +1424,8 @@ Stubs emit_stubs(sim::jit::CodeMemory& memory) {
 }
 
 std::unique_ptr<Compiled> emit_trace(sim::jit::CodeMemory& memory, const Stubs& stubs, const Core& core,
-                                     const Trace& trace) {
-    return Emitter(stubs, core, trace).run(memory);
+                                     const Trace& trace, Tier tier) {
+    return Emitter(stubs, core, trace, tier).run(memory);
 }
 
 }  // namespace sim::avr::jit
@@ -1438,7 +1440,7 @@ namespace sim::avr::jit {
 Stubs emit_stubs(sim::jit::CodeMemory&) {
     throw sim::jit::JitError("avr jit: no backend for this host");
 }
-std::unique_ptr<Compiled> emit_trace(sim::jit::CodeMemory&, const Stubs&, const Core&, const Trace&) {
+std::unique_ptr<Compiled> emit_trace(sim::jit::CodeMemory&, const Stubs&, const Core&, const Trace&, Tier) {
     return nullptr;
 }
 
