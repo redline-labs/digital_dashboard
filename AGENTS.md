@@ -148,7 +148,8 @@ discovery seeing only live traffic, and what `accepted: false` and
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
   `pdm_flash_dump` reads off a unit (`*.hex`, `*.s19`, `dumps/` are ignored).
-  Tests that need an image skip without it (`PDM_FIRMWARE_HEX`). A hardware
+  Tests that need an image skip without it (`PDM_FIRMWARE_HEX`,
+  `GRAYHILL3K_FLASH`). A hardware
   description is structure, not code: `sims/boards/m150/board/topology/m150.cpp`
   holds the M150's, as tables we maintain (the vendor's description file is
   not in the tree and nothing regenerates from it). See docs/sims/.
@@ -517,8 +518,10 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     snapshot I/O, model_gap, and the JIT's host side
   cpu/              the cores, each an ISA with an interpreter, a block
                     engine and a JIT: hc08 (CPU08), e200 (Book E + SPE),
-                    armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU)
-  soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554)
+                    armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU), avr
+                    (8-bit AVR; its JIT is x86-64 only)
+  soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
+                    atmega32c1
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
                     plumbing; a board plugs in as a ServedBoard. debug/ is
@@ -529,6 +532,8 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
     m150/           a MoTeC M150 (an MPC5554 on cpu/e200 and soc/mpc55xx, an
                     image built outside the tree), m150_sim serve|run --
                     docs/sims/m150.md
+    grayhill3k/     a Grayhill 3K CANopen keypad (on soc/atmega32c1),
+                    grayhill3k_sim serve|run -- docs/sims/grayhill3k.md
   tools/            check_layers.py (each board's include direction)
 nodes/              single-purpose executables that bridge hardware to zenoh,
                     plus map_server (a file rather than hardware) and the two

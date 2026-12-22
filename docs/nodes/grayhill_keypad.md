@@ -77,9 +77,13 @@ terminates the frame topics, predates can_bridge.
 ### Running without hardware
 
 The reconfigure tool's stub transport runs the whole plan against a simulated
-keypad and needs no bus at all. The runtime node has no simulator; with
-can_bridge on a `virtual:bench` channel it starts and advertises its topics,
-which checks the wiring of topics and services but not decoding.
+keypad and needs no bus at all.
+
+The runtime node runs against [grayhill3k_sim](../sims/grayhill3k.html), which
+puts a keypad running its own firmware on `vehicle/can0`; it needs an image of a
+keypad's flash and EEPROM. Without one, can_bridge on a `virtual:bench` channel
+lets the node start and advertise its topics, which checks the wiring of topics
+and services but not decoding.
 
 ## Configuration
 
