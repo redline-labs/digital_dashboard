@@ -33,6 +33,24 @@ Panel::Panel(atmega32c1::Atmega32c1& soc, const Wiring& wiring) : Timed("panel")
     soc_.ports->on_output = [this](Port port, uint8_t before, uint8_t after, uint64_t now) {
         on_output(port, before, after, now);
     };
+    uint8_t rows = 0;
+    for (const Pin& row : kIndicatorRows) {
+        rows |= mask(row);
+    }
+    std::array<uint8_t, 4> rising{};
+    std::array<uint8_t, 4> falling{};
+    rising[size_t(kIndicatorClock.port)] |= mask(kIndicatorClock);
+    rising[size_t(kIndicatorRows[0].port)] |= rows;
+    falling[size_t(kIndicatorRows[0].port)] |= rows;
+    if (wiring_.key_register) {
+        const KeyRegister& r = *wiring_.key_register;
+        rising[size_t(r.clock.port)] |= mask(r.clock);
+        rising[size_t(r.shift.port)] |= mask(r.shift);
+        falling[size_t(r.shift.port)] |= mask(r.shift);
+    }
+    for (size_t port = 0; port < rising.size(); port++) {
+        soc_.ports->listen(Port(port), rising[port], falling[port]);
+    }
 }
 
 uint32_t Panel::inputs_low() const {
@@ -84,11 +102,11 @@ void Panel::on_output(Port port, uint8_t before, uint8_t after, uint64_t now) {
     static_assert(kIndicatorRows[0].port == Port::D && kIndicatorRows[1].port == Port::D &&
                   kIndicatorRows[2].port == Port::D && KeyRegister{}.shift.port == Port::D &&
                   KeyRegister{}.clock.port == Port::D);
+    const auto pulled_low = uint8_t(soc_.ports->outputs(Port::D) & ~after);
     for (size_t row = 0; row < kIndicatorsPerKey; row++) {
         const auto bit = uint8_t(1u << row);
         const bool was_on = (rows_on_ & bit) != 0;
-        const bool driven = soc_.ports->is_output(kIndicatorRows[row]);
-        const bool on = driven && (after & mask(kIndicatorRows[row])) == 0;
+        const bool on = (pulled_low & mask(kIndicatorRows[row])) != 0;
         if (on == was_on) {
             continue;
         }

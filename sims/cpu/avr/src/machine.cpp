@@ -83,6 +83,7 @@ void Machine::reset() {
     std::fill(s.data.begin() + 0x20, s.data.begin() + 0x100, uint8_t{0});
     core_->irq_lines = 0;
     core_->write_gate.fill(0);
+    core_->quiet_bits = {};
     s.set_word(kSpl, uint16_t(kSramBase + cfg.sram_size - 1));
     s.pc = reset_pc_;
     s.irq_inhibit = false;
@@ -346,9 +347,10 @@ void Machine::restore(const Snapshot& in) {
     sleeping_ = in.sleeping;
     reset_pending_ = false;
     core_->write_gate.fill(0);
+    core_->quiet_bits = {};
     const uint8_t* p = in.devices.data();
     for (const auto& device : devices_) {
-        device->load(p);  // a device with a gate sets it again
+        device->load(p);  // a device with a gate or quiet bits sets them again
     }
 }
 

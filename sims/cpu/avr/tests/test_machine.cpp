@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "avr/assembler.h"
+#include "avr/jit.h"
 #include "avr/machine.h"
 #include "common/snapshot_io.h"
 #include "mctest/test.h"
@@ -138,6 +139,39 @@ TEST(interrupts_run_and_every_engine_agrees_wherever_the_run_is_cut) {
         }
         cut->run_until(300'000);
         CHECK(same(*whole, *cut));
+    }
+}
+
+// `rcall .+0` makes two bytes of room on the stack; nothing returns to it. A trace that takes it for a call expects the
+// function's own RET there and leaves by a bail every time round: right results, slowly.
+TEST(making_stack_room_with_rcall_is_not_a_call) {
+    Assembler a;
+    const auto start = a.label();
+    const auto function = a.here();
+    const auto room = a.label();
+    a.to(Op::Rcall, room);
+    a.bind(room);
+    a.r(Op::Inc, 20);
+    a.r(Op::Pop, 0);
+    a.r(Op::Pop, 0);
+    a.op(Op::Ret);
+    a.bind(start);
+    const auto loop = a.here();
+    a.to(Op::Rcall, function);
+    a.to(Op::Rjmp, loop);
+    const auto image = a.image();
+
+    std::array<std::unique_ptr<Machine>, kEngines.size()> runs;
+    for (size_t k = 0; k < kEngines.size(); k++) {
+        runs[k] = machine(image, kEngines[k], 1'000'000);
+        runs[k]->set_reset_pc(a.address(start));
+        runs[k]->reset();
+        runs[k]->run_until(200'000);
+        CHECK(same(*runs[0], *runs[k]));
+    }
+    if (kHostHasJit) {
+        CHECK(runs[2]->jit()->stats.entries > 0);
+        CHECK(runs[2]->jit()->stats.bails < 100);
     }
 }
 

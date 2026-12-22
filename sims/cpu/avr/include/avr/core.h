@@ -11,7 +11,9 @@
 //            whose write usually has no effect now, such as an interrupt mask while no flag is up
 //   Sreg     (writes) SREG: setting I holds interrupts off for one more instruction
 //
-// which is the same for every engine, so what the JIT may do inline is decided by the devices and not by the JIT.
+// SBI and CBI on a port have a shortcut of their own, `quiet_bits`: most only move a pin nothing listens to.
+//
+// All of this is the same for every engine, so what the JIT may do inline is decided by the devices and not by the JIT.
 #pragma once
 
 #include <array>
@@ -64,6 +66,9 @@ struct Core {
     std::array<Access, 0x100> read_access{};
     std::array<Access, 0x100> write_access{};
     std::array<uint8_t, 0x100> write_gate{};
+    // [0]: CBI, [1]: SBI. A bit set here says that writing that bit of a port's PORT register does no more than write
+    // it there and in PIN, two addresses below. The device may be spared the call; it is not told.
+    std::array<std::array<uint8_t, 0x100>, 2> quiet_bits{};
     uint32_t sram_size = 0x0800;  // from kSramBase
     uint32_t irq_lines = 0;       // bit n: vector n's source is asserted and enabled
     uint64_t limit = 0;           // run until s.cycles reaches it; lowered when an event moves earlier

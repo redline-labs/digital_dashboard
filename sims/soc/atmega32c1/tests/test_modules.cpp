@@ -1,4 +1,5 @@
 // The ports, the timers, the EEPROM, the watchdog and the vectors' place.
+#include <array>
 #include <stdexcept>
 #include <vector>
 
@@ -39,6 +40,70 @@ TEST(ports_inputs_pull_ups_and_outputs) {
     CHECK_EQ(seen[0].second, 0x00);  // an output now, at the level it had
     CHECK_EQ(seen[1].second, 0x01);
     CHECK_EQ(seen[2].second, 0x00);
+}
+
+// A program that shifts a byte out by hand: a data pin, a clock, and a pin that stays an input. Only the clock's rising
+// edges and one falling edge are listened to; what the board then hears, and PIN, must be the same on every engine and
+// with nothing filtered.
+TEST(only_the_edges_listened_to_are_reported) {
+    constexpr uint8_t kData = 0x02;
+    constexpr uint8_t kClock = 0x04;
+    constexpr uint8_t kStrobe = 0x08;
+    avr::Assembler a;
+    a.rk(Op::Ldi, 16, kData | kClock | kStrobe);
+    a.rk(Op::Out, 16, reg::DDRB);
+    const auto loop = a.here();
+    a.r(Op::Inc, 17);
+    a.io(Op::Cbi, reg::PORTB, 1);
+    a.rb(Op::Sbrc, 17, 0);
+    a.io(Op::Sbi, reg::PORTB, 1);
+    a.io(Op::Sbi, reg::PORTB, 2);
+    a.io(Op::Cbi, reg::PORTB, 2);
+    a.io(Op::Sbi, reg::PORTB, 3);
+    a.io(Op::Cbi, reg::PORTB, 3);
+    a.io(Op::Sbi, reg::PORTB, 0);  // the input's pull-up: the board holds the pin low, and PIN must say so
+    a.rk(Op::In, 18, reg::PINB);
+    a.rr(Op::Add, 19, 18);
+    a.io(Op::Cbi, reg::PORTB, 0);
+    a.to(Op::Rjmp, loop);
+
+    struct Heard {
+        std::vector<std::array<uint64_t, 3>> edges;
+        uint8_t sum = 0;
+        uint64_t reports = 0;
+        bool operator==(const Heard&) const = default;
+    };
+    const auto run = [&](avr::Engine engine, bool filtered) {
+        Bench b({.fuses = {.boot_start = 0x3800, .reset_to_boot = false}, .engine = engine});
+        Heard h;
+        b.soc.ports->drive({Port::B, 0}, false);
+        b.soc.ports->on_output = [&](Port, uint8_t before, uint8_t after, uint64_t now) {
+            h.reports += filtered ? 1 : 0;
+            if ((~before & after & kClock) || (before & ~after & kStrobe)) {
+                h.edges.push_back({before, after, now});
+            }
+        };
+        if (filtered) {
+            b.soc.ports->listen(Port::B, kClock, kStrobe);
+        }
+        b.load(a);
+        b.run(20'000);
+        // the masks are not in a snapshot: loading one must bring them back
+        const auto snapshot = b.soc.m.snapshot();
+        b.run(5'000);
+        b.soc.m.restore(snapshot);
+        b.run(20'000);
+        h.sum = b.r(19);
+        return h;
+    };
+    const Heard all = run(avr::Engine::Interpreter, false);
+    const Heard some = run(avr::Engine::Interpreter, true);
+    CHECK(all.edges.size() > 1000);
+    CHECK(all.edges == some.edges);
+    CHECK_EQ(all.sum, some.sum);
+    CHECK(some.reports <= some.edges.size() + 1);  // and DDR's write
+    CHECK(run(avr::Engine::Block, true) == some);
+    CHECK(run(avr::Engine::Jit, true) == some);
 }
 
 TEST(timer0_compare_interrupt_every_millisecond) {

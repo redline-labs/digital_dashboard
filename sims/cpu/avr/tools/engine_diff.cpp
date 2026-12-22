@@ -30,6 +30,11 @@ constexpr uint16_t kProbe = 0x50;     // reads a count, and remembers when
 constexpr uint16_t kLine = 0x31;      // bit 0: the interrupt line (in reach of SBI and CBI)
 constexpr uint16_t kAlarm = 0x52;     // n: the line goes up n cycles from now
 constexpr uint16_t kGated = 0x6E;     // its middle bits are the device's while the line is up
+constexpr uint16_t kPin = 0x29;       // a port: PIN, DDR and PORT, some of whose edges the device listens to
+constexpr uint16_t kDdr = 0x2A;
+constexpr uint16_t kPort = 0x2B;
+constexpr uint8_t kRising = 0x35;
+constexpr uint8_t kFalling = 0x53;
 constexpr uint16_t kPlainIo = 0x3E;
 constexpr unsigned kVector = 2;
 
@@ -43,6 +48,9 @@ class Probe final : public Device {
         machine.claim(kLine, *this, Access::Device, Access::Device);
         machine.claim(kAlarm, *this, Access::Plain, Access::Device);
         machine.claim(kGated, *this, Access::Plain, Access::Gated);
+        machine.claim(kPin, *this, Access::Plain, Access::Device);
+        machine.claim(kDdr, *this, Access::Plain, Access::Device);
+        machine.claim(kPort, *this, Access::Plain, Access::Device);
         machine.claim_storage(kPlainIo);
         machine.claim_vector(kVector, *this);
     }
@@ -60,6 +68,10 @@ class Probe final : public Device {
         return uint8_t(address == kProbe ? hash : reg(address));
     }
     void write(uint16_t address, uint8_t value) override {
+        if (address >= kPin && address <= kPort) {
+            write_port(address, value);
+            return;
+        }
         mix(address, value);
         reg(address) = value;
         if (address == kLine) {
@@ -75,6 +87,22 @@ class Probe final : public Device {
     uint64_t hash = 1469598103934665603ull;
 
    private:
+    // An input reads 0 whatever PORT says, so that PIN tells a quiet write to one from a right one.
+    void write_port(uint16_t address, uint8_t value) {
+        if (address != kPin) {
+            reg(address) = value;
+        }
+        const uint8_t before = reg(kPin);
+        const auto after = uint8_t(reg(kDdr) & reg(kPort));
+        reg(kPin) = after;
+        if (address == kDdr) {
+            m().core().quiet_bits[0][kPort] = uint8_t(value & ~kFalling);
+            m().core().quiet_bits[1][kPort] = uint8_t(value & ~kRising);
+        }
+        if (((~before & after & kRising) | (before & ~after & kFalling)) != 0) {
+            mix(address, after);
+        }
+    }
     void raise(bool on) {
         m().set_line(kVector, on);
         m().core().write_gate[kGated] = on ? 0x3C : 0;
@@ -262,7 +290,14 @@ class Generator {
             case 27:
                 a.rk(pick(2) ? Op::Lds : Op::Sts, reg(), pick(3) == 0 ? kProbe : pick(2) ? kAlarm : kGated);
                 break;
-            case 28: a.io(pick(2) ? Op::Sbi : Op::Cbi, pick(3) == 0 ? kLine : kPlainIo, uint8_t(pick(8))); break;
+            case 28:
+                switch (pick(4)) {
+                    case 0: a.io(pick(2) ? Op::Sbi : Op::Cbi, kLine, uint8_t(pick(8))); break;
+                    case 1: a.io(pick(2) ? Op::Sbi : Op::Cbi, kPlainIo, uint8_t(pick(8))); break;
+                    case 2: a.rk(pick(2) ? Op::Out : Op::In, reg(), uint16_t(kPin + pick(3))); break;
+                    default: a.io(pick(2) ? Op::Sbi : Op::Cbi, kPort, uint8_t(pick(8))); break;
+                }
+                break;
             case 29: a.rk(pick(3) == 0 ? Op::Out : Op::In, reg(), pick(3) == 0 ? kSreg : pick(2) ? kSpl : kPlainIo); break;
             case 30: a.op(Op::Wdr); break;
             case 31: a.sei(); break;

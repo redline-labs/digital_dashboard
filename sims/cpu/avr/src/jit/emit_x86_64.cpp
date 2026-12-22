@@ -46,6 +46,7 @@ constexpr auto kOffCycles = int32_t(offsetof(Core, s) + offsetof(CpuState, cycle
 constexpr auto kOffWdr = int32_t(offsetof(Core, s) + offsetof(CpuState, wdr_at));
 constexpr auto kOffPc = int32_t(offsetof(Core, s) + offsetof(CpuState, pc));
 constexpr auto kOffGate = int32_t(offsetof(Core, write_gate));
+constexpr auto kOffQuiet = int32_t(offsetof(Core, quiet_bits));
 constexpr auto kOffLines = int32_t(offsetof(Core, irq_lines));
 constexpr auto kOffFlash = int32_t(offsetof(Core, flash));
 constexpr auto kOffJit = int32_t(offsetof(Core, jit));
@@ -976,9 +977,6 @@ class Emitter {
         a_.mov(Mem(kCore, kOffCycles, 8), rax);
         if (value != kNoRef) {
             fetch(edx, value);
-        } else if (n.op == IrOp::WriteBit) {
-            a_.mov(edx, imm(n.aux));
-            a_.mov(ecx, imm(n.expect ? 1 : 0));
         }
         for (size_t p = 0; p < kFirstCalleeSaved; p++) {
             if (owner_[p] != kNoRef) {
@@ -988,6 +986,54 @@ class Emitter {
         a_.mov(esi, imm(n.imm));
         a_.mov(rdi, kCore);
         a_.call(Mem(kCore, helper, 8));
+        ef_none();
+    }
+
+    // SBI or CBI on a device's register: two writes to memory if the bit is quiet, else the call, off the line and with
+    // every register put back, so that the line need not give any up.
+    void write_bit(const Node& n) {
+        const asmjit::Label call = a_.new_label();
+        const asmjit::Label out = a_.new_label();
+        const asmjit::Label done = a_.new_label();
+        const auto mask = uint8_t(1u << n.aux);
+        a_.test(Mem(kCore, kOffQuiet + (n.expect ? 0x100 : 0) + n.imm, 1), imm(int32_t(int8_t(mask))));
+        a_.jz(call);
+        for (const int32_t address : {n.imm, n.imm - 2}) {
+            if (n.expect) {
+                a_.or_(data(address, 1), imm(int32_t(int8_t(mask))));
+            } else {
+                a_.and_(data(address, 1), imm(int32_t(int8_t(uint8_t(~mask)))));
+            }
+        }
+        a_.bind(done);
+        ef_none();
+
+        check(a_.section(cold_), "section");
+        a_.bind(call);
+        const auto in_use = [this](size_t p) { return owner_[p] != kNoRef && uses_[owner_[p]].back().at >= at_; };
+        for (size_t p = 0; p < kFirstCalleeSaved; p++) {
+            if (in_use(p)) {
+                a_.mov(move_slot(int32_t(p)), kPool[p]);
+            }
+        }
+        guest_cycles(n.cycles);
+        a_.mov(Mem(kCore, kOffCycles, 8), rax);
+        a_.mov(ecx, imm(n.expect ? 1 : 0));
+        a_.mov(edx, imm(n.aux));
+        a_.mov(esi, imm(n.imm));
+        a_.mov(rdi, kCore);
+        a_.call(Mem(kCore, kOffWriteBit, 8));
+        for (size_t p = 0; p < kFirstCalleeSaved; p++) {
+            if (in_use(p)) {
+                a_.mov(kPool[p], move_slot(int32_t(p)));
+            }
+        }
+        a_.test(eax, eax);
+        a_.jnz(out);
+        a_.jmp(done);
+        a_.bind(out);
+        emit_exit(trace_.exits[n.exit]);
+        check(a_.section(code_.text_section()), "section");
         ef_none();
     }
 
@@ -1224,11 +1270,7 @@ class Emitter {
                 a_.test(eax, eax);
                 exit_if(CondCode::kNZ, n.exit);
                 return;
-            case IrOp::WriteBit:
-                call_device(n, kOffWriteBit, kNoRef);
-                a_.test(eax, eax);
-                exit_if(CondCode::kNZ, n.exit);
-                return;
+            case IrOp::WriteBit: write_bit(n); return;
             case IrOp::SetBits:
                 a_.or_(data(n.imm, 1), imm(int32_t(int8_t(uint8_t(n.aux)))));
                 ef_none();

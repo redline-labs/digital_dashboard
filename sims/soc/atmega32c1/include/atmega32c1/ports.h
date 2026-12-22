@@ -33,9 +33,14 @@ class Ports final : public avr::Device {
     // What the pin is at.
     bool level(Pin pin) const;
     bool is_output(Pin pin) const;
+    uint8_t outputs(Port port) const;  // a port's pins that are outputs: DDR
     // The levels of a port's pins changed because the CPU wrote PORT or PIN, or DDR was written. `now` is the time of
-    // the write.
+    // the write. Until listen() says otherwise, every change of a level is reported.
     std::function<void(Port port, uint8_t before, uint8_t after, uint64_t now)> on_output;
+
+    // The board cares only for these pins' rising and falling edges. Firmware that shifts data out by hand moves pins
+    // most of the time, and nearly all of those moves mean nothing until a clock's edge.
+    void listen(Port port, uint8_t rising, uint8_t falling);
 
     void write(uint16_t address, uint8_t value) override;
     void write_bit(uint16_t address, uint8_t bit, bool set) override;
@@ -47,12 +52,18 @@ class Ports final : public avr::Device {
    private:
     uint8_t levels(size_t port) const;
     void update(size_t port);  // the PIN register
+    void set_quiet_bits(size_t port);
 
     struct Outside {
         uint8_t driven = 0;
         uint8_t level = 0;
     };
     std::array<Outside, 4> outside_{};
+    struct Edges {
+        uint8_t rising = 0xFF;
+        uint8_t falling = 0xFF;
+    };
+    std::array<Edges, 4> listened_{};  // the board's wiring, not state
 };
 
 }  // namespace sim::atmega32c1
