@@ -20,8 +20,8 @@ from .supervisor import AppName, LaunchError, Supervisor
 APP_FIELD = Field(
     default=None,
     description=(
-        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim', 'm150_sim' or 'bd992_sim' "
-        "(the simulator, for app_logs/app_call/app_methods). Optional when only one app is "
+        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim', 'm150_sim', 'bd992_sim' "
+        "or 'grayhill3k_sim' (the simulator, for app_logs/app_call/app_methods). Optional when only one app is "
         "running; a simulator is never the default. There is at most one instance of each type."
     ),
 )
@@ -78,6 +78,12 @@ A blank unit keeps its CAN pins on a serial function: once the application runs
 (about 6 s simulated), app_call serial.send {port: "pl.uart0", data:
 "02004803" "00FE01" "4A03"} (the receiver's DCOL mux-select, answered 06) moves
 them to CAN, and it claims J1939 address 0xDA at 250 kbit/s.
+
+grayhill3k_sim is a Grayhill 3K CANopen keypad (an ATmega32C1) on vehicle/can0,
+for nodes/grayhill_keypad to talk to. It needs the flash and EEPROM read off one
+(GRAYHILL3K_FLASH, GRAYHILL3K_EEPROM, or extra_args ["--flash", path,
+"--eeprom", path]). sim_press_key presses its keys, sim_leds reads its
+indicators and brightnesses.
 
 Launch a node when what you are looking at depends on it. A map widget with no
 map_server behind it draws its background and says "No reply from map_server",

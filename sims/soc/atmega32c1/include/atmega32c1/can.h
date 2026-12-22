@@ -71,7 +71,7 @@ class Can final : public avr::Device, public common::CanNode {
     static void set_tag(Mob& mob, const common::CanFrame& frame);
     static bool accepts(const Mob& mob, const common::CanFrame& frame);
 
-    size_t page() const;
+    Mob* selected();  // by CANPAGE; null past the last
     bool enabled() const;
     uint64_t bit_cycles() const;
     void enable(uint64_t now);

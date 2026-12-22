@@ -1,10 +1,12 @@
-"""Typed tools for the simulators under sims/: pdm32_sim, m150_sim and bd992_sim.
+"""Typed tools for the simulators under sims/: pdm32_sim, m150_sim, bd992_sim and
+grayhill3k_sim.
 
 Each is a thin wrapper over one of the simulator's agent methods (app_methods
 lists them all; app_call reaches any without a wrapper here). Every simulator
 has the same debugger (sims/host/debug): run, step, finish, breakpoints, watches,
 read/write by name, registers, disassembly, backtrace, memory, snapshots. The
-connector tools are the PDM's own; the console is the M150's.
+connector tools are the PDM's own; the console is the M150's; the keys and LEDs
+are the keypad's.
 
 The tools act on the simulator that is running. A simulator is launched like
 anything else -- app_launch(app="pdm32_sim", ...) -- and at most one of each
@@ -23,7 +25,7 @@ from pydantic import Field
 from .client import AgentError
 from .supervisor import LaunchError
 
-SIMULATORS = ("pdm32_sim", "m150_sim", "bd992_sim")
+SIMULATORS = ("pdm32_sim", "m150_sim", "bd992_sim", "grayhill3k_sim")
 
 # The server's _call, _fail and the running apps, set by register(): this module is imported by it, not the other
 # way round.
@@ -35,7 +37,7 @@ def target() -> str:
     running = [app for app in _server["running"]() if app in SIMULATORS]
     if not running:
         raise LaunchError(
-            f"No simulator is running ({', '.join(SIMULATORS)}). Call app_launch(app='pdm32_sim', 'm150_sim' or 'bd992_sim') first."
+            f"No simulator is running ({', '.join(SIMULATORS)}). Call app_launch(app=...) with one of them first."
         )
     if len(running) > 1:
         raise LaunchError(
@@ -289,6 +291,23 @@ def sim_profile(
     return sim(f"profile.{action}", params)
 
 
+def sim_press_key(
+    key: Annotated[int, Field(ge=1, le=20, description="The key, from 1.")],
+    seconds: Annotated[float | None, Field(gt=0, description="Let go after this much simulated time (0.1).")] = None,
+    hold: Annotated[bool | None, Field(description="Instead: true holds it down, false lets go of it.")] = None,
+) -> str:
+    """Press a key of the simulated keypad (grayhill3k_sim). Returns which keys are down."""
+    if hold is not None:
+        return sim("key.set", {"key": key, "pressed": hold})
+    return sim("key.press", {"key": key, "seconds": seconds})
+
+
+def sim_leds() -> str:
+    """The simulated keypad's (grayhill3k_sim) indicators, three per key, and the brightness of the indicators and
+    of the backlight, 0 to 1."""
+    return sim("leds")
+
+
 TOOLS = (
     sim_status,
     sim_run,
@@ -319,6 +338,8 @@ TOOLS = (
     sim_snapshot,
     sim_restore,
     sim_profile,
+    sim_press_key,
+    sim_leds,
 )
 
 

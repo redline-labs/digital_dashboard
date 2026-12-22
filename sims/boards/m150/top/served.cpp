@@ -47,23 +47,6 @@ std::optional<e200::Engine> parse_engine(const std::string& name) {
     return std::nullopt;
 }
 
-std::vector<std::string> split_paths(const std::string& list) {
-    std::vector<std::string> out;
-    size_t start = 0;
-    while (start <= list.size()) {
-        const size_t comma = list.find(',', start);
-        const std::string part = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-        if (!part.empty()) {
-            out.push_back(part);
-        }
-        if (comma == std::string::npos) {
-            break;
-        }
-        start = comma + 1;
-    }
-    return out;
-}
-
 M150Served::M150Served(M150Options options) : options_(std::move(options)) {
     e200::MachineConfig cfg;
     cfg.engine = options_.engine;

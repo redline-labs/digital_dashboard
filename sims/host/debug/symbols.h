@@ -18,6 +18,9 @@ struct Symbol {
     std::string comment;
 };
 
+// Splits "a.elf,b.json" into paths, as the simulators' --symbols takes them.
+std::vector<std::string> split_paths(const std::string& list);
+
 class Symbols {
    public:
     // Throw std::runtime_error naming the file on a read or parse error.

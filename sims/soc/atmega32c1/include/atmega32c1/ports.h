@@ -32,7 +32,9 @@ class Ports final : public avr::Device {
     void refresh();
     // What the pin is at.
     bool level(Pin pin) const;
-    // The levels of a port's pins changed because the CPU wrote DDR or PORT. `now` is the time of the write.
+    bool is_output(Pin pin) const;
+    // The levels of a port's pins changed because the CPU wrote PORT or PIN, or DDR was written. `now` is the time of
+    // the write.
     std::function<void(Port port, uint8_t before, uint8_t after, uint64_t now)> on_output;
 
     void write(uint16_t address, uint8_t value) override;

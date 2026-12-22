@@ -16,7 +16,6 @@
 #include "host/serve_config.h"
 #include "host/served_board.h"
 #include "m150/board/m150.h"
-#include "m150/top/candump.h"
 #include "m150/top/target.h"
 
 namespace sim::m150 {
@@ -32,9 +31,6 @@ struct M150Options {
     e200::Engine engine = e200::Engine::Jit;
     bool allow_write = false;          // agents may write memory and registers
 };
-
-// Splits "a.elf,b.elf" into paths.
-std::vector<std::string> split_paths(const std::string& list);
 
 class M150Served final : public common::ServedBoard {
    public:

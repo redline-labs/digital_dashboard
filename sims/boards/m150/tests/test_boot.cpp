@@ -8,7 +8,8 @@
 #include <vector>
 
 #include "mctest/test.h"
-#include "m150/top/candump.h"
+#include "host/candump.h"
+#include "m150/board/m150.h"
 
 using namespace sim;
 
@@ -45,15 +46,16 @@ Run run(e200::Engine engine, double seconds, bool with_ltc) {
     Run r;
     board.soc.esci_a->on_byte = [&r](uint8_t b) { r.console += char(b); };
     const uint64_t hz = board.m.cfg.core_hz;
-    m150::CanListener listener(0, [&r, hz](const common::CanFrame& f, int bus, uint64_t now) {
+    common::CanListener listener(0, [&r, hz](const common::CanFrame& f, int bus, uint64_t now) {
         if (f.id != 0x460) {
-            r.frames.push_back(m150::format_candump(f, bus, now, hz));
+            r.frames.push_back(common::format_candump(f, bus, now, hz));
         }
     });
     board.soc.can_bus[0].attach(listener);
     CHECK(board.reset());
     if (with_ltc) {
-        board.m.add(std::make_shared<m150::CanInjector>(board, m150::parse_candump(ltc_log(), hz)));
+        board.m.add(std::make_shared<common::CanInjector>(
+            std::vector<common::CanBus*>{&board.soc.can_bus[0]}, common::parse_candump(ltc_log(), hz)));
     }
     const e200::Stop stop = board.m.run_until(uint64_t(seconds * double(hz)));
     CHECK(stop.kind == e200::StopKind::Limit);

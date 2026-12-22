@@ -10,8 +10,8 @@
 #include "agent_control/log_ring.h"
 #include "agent_control/mcp_option.h"
 #include "cli/interrupt.h"
+#include "host/candump.h"
 #include "host/server.h"
-#include "m150/top/candump.h"
 #include "m150/top/served.h"
 #include "node_health/reporter.h"
 #include "pub_sub/node_identity.h"
@@ -89,7 +89,7 @@ int runServe(::cli::Context& context) {
     try {
         ::sim::m150::M150Options device;
         device.image = image;
-        device.symbols = ::sim::m150::split_paths(options.config.device_value("symbols"));
+        device.symbols = common::split_paths(options.config.device_value("symbols"));
         device.engine = *engine;
         device.allow_write = context.flag("allow-write");
         server = std::make_unique<common::BoardServer>(options, std::make_unique<::sim::m150::M150Served>(device));
@@ -147,9 +147,9 @@ int runRun(::cli::Context& context) {
     };
     const uint64_t hz = board.m.cfg.core_hz;
     auto print = [hz](const common::CanFrame& f, int bus, uint64_t now) {
-        std::printf("%s\n", ::sim::m150::format_candump(f, bus, now, hz).c_str());
+        std::printf("%s\n", common::format_candump(f, bus, now, hz).c_str());
     };
-    ::sim::m150::CanListener printers[3] = {{0, print}, {1, print}, {2, print}};
+    common::CanListener printers[3] = {{0, print}, {1, print}, {2, print}};
     for (int k = 0; k < 3; ++k) {
         board.soc.can_bus[size_t(k)].attach(printers[k]);
     }
@@ -158,8 +158,9 @@ int runRun(::cli::Context& context) {
     }
     if (context.has("candump-in")) {
         try {
-            board.m.add(std::make_shared<::sim::m150::CanInjector>(
-                board, ::sim::m150::read_candump(context.stringOr("candump-in", ""), hz)));
+            board.m.add(std::make_shared<common::CanInjector>(
+                std::vector<common::CanBus*>{&board.soc.can_bus[0], &board.soc.can_bus[1], &board.soc.can_bus[2]},
+                common::read_candump(context.stringOr("candump-in", ""), hz)));
         } catch (const std::exception& e) {
             std::fprintf(stderr, "m150_sim: %s\n", e.what());
             return ::cli::kFailure;

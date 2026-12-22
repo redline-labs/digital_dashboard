@@ -49,10 +49,14 @@ bool Ports::level(Pin pin) const {
     return ((levels(size_t(pin.port)) >> pin.bit) & 1) != 0;
 }
 
+bool Ports::is_output(Pin pin) const {
+    return ((reg(uint16_t(pin_register(size_t(pin.port)) + 1)) >> pin.bit) & 1) != 0;
+}
+
 void Ports::write(uint16_t address, uint8_t value) {
     const auto port = size_t(address - reg::PINB) / 3;
     const uint16_t pin = pin_register(port);
-    const uint8_t before = levels(port);
+    const uint8_t before = reg(pin);
     if (address == pin) {
         reg(uint16_t(pin + 2)) ^= value;  // a one written to PIN toggles PORT
     } else {
@@ -60,7 +64,8 @@ void Ports::write(uint16_t address, uint8_t value) {
     }
     const uint8_t after = levels(port);
     reg(pin) = after;
-    if (before != after && on_output) {
+    // a pin that becomes an output at the level it had is news to the board too
+    if ((before != after || address == uint16_t(pin + 1)) && on_output) {
         on_output(Port(port), before, after, m().now());
     }
 }

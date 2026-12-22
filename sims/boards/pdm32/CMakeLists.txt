@@ -108,7 +108,7 @@ if(Python3_FOUND)
 endif()
 
 # The sim_* MCP tools against this build's pdm32_sim, through the supervisor
-# (tools/mcp_dashboard/tests), the PDM's and the M150's. Needs uv; each skips
+# (tools/mcp_dashboard/tests), and the other boards' simulators. Needs uv; each skips
 # without its image.
 find_program(UV_PROGRAM uv)
 if(UV_PROGRAM)
@@ -116,7 +116,7 @@ if(UV_PROGRAM)
         COMMAND ${UV_PROGRAM} run --with pytest pytest -q tests
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tools/mcp_dashboard)
     set_tests_properties(pdm32_test_mcp PROPERTIES LABELS "pdm32;slow"
-        ENVIRONMENT "REDLINE_BUILD_DIR=${CMAKE_BINARY_DIR};${_pdm32_firmware_env};PUB_SUB_NO_DISCOVERY=1;M150_IMAGE=${M150_IMAGE};M150_SYMBOLS=${M150_SYMBOLS}")
+        ENVIRONMENT "REDLINE_BUILD_DIR=${CMAKE_BINARY_DIR};${_pdm32_firmware_env};PUB_SUB_NO_DISCOVERY=1;M150_IMAGE=${M150_IMAGE};M150_SYMBOLS=${M150_SYMBOLS};GRAYHILL3K_FLASH=${GRAYHILL3K_FLASH};GRAYHILL3K_EEPROM=${GRAYHILL3K_EEPROM}")
 endif()
 
 # The engines on the real firmware. A measurement, not a test.

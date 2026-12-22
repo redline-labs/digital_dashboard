@@ -4,6 +4,7 @@
 # serve config, and the agent-method plumbing (control.h). A device plugs in as a
 # ServedBoard (served_board.h).
 add_library(sim_host STATIC
+    candump.cpp
     control.cpp
     serve_config.cpp
     server.cpp
@@ -20,6 +21,7 @@ target_link_libraries(sim_host
     PUBLIC
         can
         can_zenoh
+        sim_common
         agent_control_core
         helpers
         nlohmann_json::nlohmann_json
@@ -34,6 +36,10 @@ target_link_libraries(sim_host
 add_executable(sim_host_test_channel_config tests/test_sim_channel.cpp)
 target_link_libraries(sim_host_test_channel_config PRIVATE sim_host mctest)
 add_project_test(TARGET sim_host_test_channel_config LABELS sim_host unit)
+
+add_executable(sim_host_test_candump tests/test_candump.cpp)
+target_link_libraries(sim_host_test_candump PRIVATE sim_host mctest)
+add_project_test(TARGET sim_host_test_candump LABELS sim_host unit)
 
 # A simulated device's Ethernet reaching the host: a gateway on a private subnet (ARP, DHCP, echo, TCP to the
 # device) and host ports forwarded through it. Workstation only, like everything under sims/.

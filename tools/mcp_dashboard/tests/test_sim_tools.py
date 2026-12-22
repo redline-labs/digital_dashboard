@@ -233,6 +233,68 @@ def test_bd992_can_through_the_agent_tools(bd992_stepped):
     # a J1939 request for the address claim is answered
     since = j(sim.sim_can_recv())["next"]
     j(sim.sim_can_send(id=0x18EAFFFE, data="00EE00"))
-    j(sim.sim_run(seconds=0.05))
+    j(sim.sim_run(seconds=0.15))  # it debounces
     after = j(sim.sim_can_recv(since=since))["frames"]
     assert any(f["id"] == 0x18EEFFDA for f in after)
+
+
+# ---------------------------------------------------------------------------- grayhill3k_sim
+
+GRAYHILL3K_FLASH = os.environ.get("GRAYHILL3K_FLASH", "")
+GRAYHILL3K_EEPROM = os.environ.get("GRAYHILL3K_EEPROM", "")
+
+
+def _grayhill3k_built() -> bool:
+    try:
+        binary_for("grayhill3k_sim")
+    except LaunchError:
+        return False
+    return True
+
+
+needs_grayhill3k = pytest.mark.skipif(
+    not _grayhill3k_built()
+    or not GRAYHILL3K_FLASH
+    or not Path(GRAYHILL3K_FLASH).exists()
+    or not GRAYHILL3K_EEPROM
+    or not Path(GRAYHILL3K_EEPROM).exists(),
+    reason="grayhill3k_sim not built, or no GRAYHILL3K_FLASH / GRAYHILL3K_EEPROM",
+)
+
+
+@pytest.fixture
+def grayhill3k_stepped():
+    srv.supervisor.launch(
+        "grayhill3k_sim",
+        extra_args=[
+            "--stepped",
+            "--flash", GRAYHILL3K_FLASH,
+            "--eeprom", GRAYHILL3K_EEPROM,
+            "-c", str(Path(__file__).with_name("grayhill3k_test.yaml")),
+        ],
+    )
+    yield
+    srv.supervisor.quit("grayhill3k_sim")
+
+
+@needs_grayhill3k
+def test_grayhill3k_keys_leds_and_the_debugger(grayhill3k_stepped):
+    j(sim.sim_run(seconds=0.2))
+    boot = next(f for f in j(sim.sim_can_recv())["frames"] if f["data"] == "00")
+    node = boot["id"] - 0x700
+    j(sim.sim_can_send(id=0, data=f"01{node:02X}"))
+    # indicator 2 of key 1
+    j(sim.sim_can_send(id=0x200 + node, data="0200000000000000"))
+    j(sim.sim_run(seconds=0.1))
+    leds = j(sim.sim_leds())
+    assert leds["indicators"][0] == {"key": 1, "lit": [False, True, False]}
+    assert j(sim.sim_press_key(key=4, seconds=0.2))["pressed"] == [4]
+    j(sim.sim_run(seconds=0.15))  # it debounces
+    assert j(sim.sim_can_recv(id=0x180 + node))["frames"][-1]["data"] == "080000"
+    j(sim.sim_run(seconds=0.2))
+    assert j(sim.sim_can_recv(id=0x180 + node))["frames"][-1]["data"] == "000000"
+    before = j(sim.sim_registers())
+    assert "r31" in before and "sreg" in before
+    assert j(sim.sim_step(count=2))["reason"] == "step"
+    assert j(sim.sim_registers())["cycles"] > before["cycles"]
+    assert sim.sim_press_key(key=16).startswith("BAD_PARAMS")  # a 15-key one

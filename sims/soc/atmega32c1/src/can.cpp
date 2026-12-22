@@ -118,8 +118,10 @@ bool Can::accepts(const Mob& mob, const CanFrame& f) {
     return ((word(mob.tag) ^ id_bits(f)) & word(mob.mask) & compared) == 0;
 }
 
-size_t Can::page() const {
-    return std::min<size_t>(reg(reg::CANPAGE) >> 4, kMobs - 1);
+Can::Mob* Can::selected() {
+    // the numbers past the last MOb are reserved: their registers are taken to read 0 and ignore writes
+    const size_t page = reg(reg::CANPAGE) >> 4;
+    return page < kMobs ? &mobs_[page] : nullptr;
 }
 
 void Can::refresh() {
@@ -146,7 +148,9 @@ void Can::refresh() {
     m().set_line(vector::kCan, any && (enables & kEnAll));
     m().set_line(vector::kCanTimerOverrun, (flags & kTimerOverrun) && (enables & kEnTimer));
 
-    const Mob& mob = mobs_[page()];
+    static constexpr Mob kNoMob{};
+    const Mob* const page = selected();
+    const Mob& mob = page != nullptr ? *page : kNoMob;
     reg(reg::CANSTMOB) = mob.status;
     reg(reg::CANCDMOB) = mob.control;
     for (uint16_t k = 0; k < 4; k++) {
@@ -352,7 +356,8 @@ void Can::reset() {
 
 uint8_t Can::peek(uint16_t address) {
     if (address == reg::CANMSG) {
-        return mobs_[page()].data[reg(reg::CANPAGE) & kIndex];
+        const Mob* const mob = selected();
+        return mob != nullptr ? mob->data[reg(reg::CANPAGE) & kIndex] : uint8_t{0};
     }
     if (address == reg::CANTIML) {
         return uint8_t(timer(m().now()));
@@ -404,7 +409,11 @@ void Can::write_general(uint8_t value, uint64_t now) {
 }
 
 void Can::write_page_register(uint16_t address, uint8_t value) {
-    Mob& mob = mobs_[page()];
+    Mob* const page = selected();
+    if (page == nullptr) {
+        return;
+    }
+    Mob& mob = *page;
     switch (address) {
         case reg::CANSTMOB: mob.status &= value; return;  // a zero clears its flag, a one leaves it
         case reg::CANCDMOB:
@@ -451,9 +460,6 @@ void Can::write(uint16_t address, uint8_t value) {
         }
         case reg::CANHPMOB: reg(address) = uint8_t((reg(address) & 0xF0) | (value & 0x0F)); break;
         case reg::CANPAGE:
-            if ((value >> 4) >= kMobs) {
-                sim::model_gap::warn(mode_gap, 2, "atmega32c1 can: CANPAGE selects MOb {}, which is not there", value >> 4);
-            }
             reg(address) = value;
             break;
         case reg::CANGIE: case reg::CANIE2: case reg::CANIE1: case reg::CANBT1: case reg::CANBT2: case reg::CANBT3:

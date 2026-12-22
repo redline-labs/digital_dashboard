@@ -30,7 +30,7 @@ struct Fixture {
         }
         sim::m150::M150Options o;
         o.image = image;
-        o.symbols = sim::m150::split_paths(symbols);
+        o.symbols = sim::common::split_paths(symbols);
         o.engine = sim::e200::Engine::Jit;
         device = std::make_unique<sim::m150::M150Served>(o);
         device->register_methods(dispatcher, sim::common::ServerHooks{});  // stepped: run is the agent's

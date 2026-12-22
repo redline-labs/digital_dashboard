@@ -264,8 +264,11 @@ TEST(can_values_that_make_no_sense) {
     // MOb 15 is not there: nothing outside the six is touched
     b.w(reg::CANPAGE, 0xF0);
     b.w(reg::CANMSG, 0x55);
-    b.w(reg::CANCDMOB, 0);
+    b.w(reg::CANCDMOB, kTx);
     CHECK_EQ(b.r(reg::CANEN2), 0);
+    CHECK_EQ(b.r(reg::CANMSG), 0);
+    b.page(5);
+    CHECK_EQ(b.r(reg::CANCDMOB), 0);
     // an FD frame, and one that claims more than eight bytes
     b.listen(1, 0, 0);
     CanFrame fd = frame(5, {1});

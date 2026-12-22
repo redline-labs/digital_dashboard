@@ -35,9 +35,10 @@ TEST(ports_inputs_pull_ups_and_outputs) {
     b.w(reg::PORTC, 0x01);
     b.w(reg::PINC, 0x01);  // toggles
     CHECK(!b.soc.ports->level({Port::C, 0}));
-    CHECK_EQ(seen.size(), 2u);
-    CHECK_EQ(seen[0].second, 0x01);
-    CHECK_EQ(seen[1].second, 0x00);
+    CHECK_EQ(seen.size(), 3u);
+    CHECK_EQ(seen[0].second, 0x00);  // an output now, at the level it had
+    CHECK_EQ(seen[1].second, 0x01);
+    CHECK_EQ(seen[2].second, 0x00);
 }
 
 TEST(timer0_compare_interrupt_every_millisecond) {

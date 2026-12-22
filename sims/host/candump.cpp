@@ -1,4 +1,4 @@
-#include "m150/top/candump.h"
+#include "host/candump.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -8,9 +8,9 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace sim::m150 {
+namespace sim::common {
 
-std::string format_candump(const common::CanFrame& f, int bus, uint64_t now, uint64_t hz) {
+std::string format_candump(const CanFrame& f, int bus, uint64_t now, uint64_t hz) {
     char buf[96];
     int n = std::snprintf(buf, sizeof buf, "(%.6f) can%d %0*X#", double(now) / double(hz), bus, f.isExtended ? 8 : 3,
                           f.id);
@@ -44,11 +44,18 @@ std::vector<CanInjector::Entry> parse_candump(const std::string& text, uint64_t 
             first = t;
         }
         CanInjector::Entry e{};
-        e.bus = std::clamp(int(std::strtol(iface + std::strcspn(iface, "0123456789"), nullptr, 10)), 0, 2);
+        e.bus = size_t(std::strtoul(iface + std::strcspn(iface, "0123456789"), nullptr, 10));
         const std::string id(frame, size_t(hash - frame));
         e.frame.id = uint32_t(std::strtoul(id.c_str(), nullptr, 16));
         e.frame.isExtended = id.size() > 3;
         const std::string data(hash + 1);
+        if (data.starts_with('R')) {
+            e.frame.isRTR = true;
+            e.frame.len = uint8_t(std::min<unsigned long>(std::strtoul(data.c_str() + 1, nullptr, 10), 8));
+            e.at = uint64_t((t - first + start_s) * double(hz));
+            out.push_back(e);
+            continue;
+        }
         e.frame.len = uint8_t(std::min<size_t>(data.size() / 2, 8));
         for (size_t k = 0; k < e.frame.len; ++k) {
             e.frame.data[k] = uint8_t(std::strtoul(data.substr(2 * k, 2).c_str(), nullptr, 16));
@@ -70,4 +77,4 @@ std::vector<CanInjector::Entry> read_candump(const std::string& path, uint64_t h
     return parse_candump(text.str(), hz, start_s);
 }
 
-}  // namespace sim::m150
+}  // namespace sim::common

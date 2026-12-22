@@ -28,6 +28,10 @@ LAYERS: dict[str, dict[str, set[str]]] = {
         "plant": {"plant"},
         "top": {"board", "plant", "top"},
     },
+    "grayhill3k": {
+        "board": {"board"},
+        "top": {"board", "top"},
+    },
     "bd992": {
         "board": {"board"},
         "top": {"board", "top"},
