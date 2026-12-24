@@ -1,0 +1,39 @@
+add_library(c166 STATIC
+    src/cpu.cpp
+    src/decode.cpp
+    src/disasm.cpp
+    src/machine.cpp
+    src/jit/engine.cpp
+    src/jit/trace.cpp
+    src/jit/build_ir.cpp
+    src/jit/emit_x86_64.cpp
+)
+target_include_directories(c166 PUBLIC include PRIVATE src)
+target_link_libraries(c166
+    PUBLIC
+        sim_common
+        sim_common_jit
+        spdlog::spdlog
+    PRIVATE
+        asmjit::asmjit
+)
+
+# ---------------------------------------------------------------------- tests
+
+add_executable(c166_test_core
+    tests/test_isa.cpp
+    tests/test_machine.cpp
+)
+target_link_libraries(c166_test_core PRIVATE c166 mctest)
+add_project_test(TARGET c166_test_core LABELS c166 unit)
+
+# Random programs on two engines, compared after every slice. The last run is an engine broken on purpose, which must
+# be caught: a checker that cannot fail proves nothing.
+add_executable(c166_engine_diff tools/engine_diff.cpp)
+target_link_libraries(c166_engine_diff PRIVATE c166)
+add_project_test(TARGET c166_engine_diff NAME c166_test_engine_diff_block LABELS c166 slow
+    ARGS --engine block --cases 1000)
+add_project_test(TARGET c166_engine_diff NAME c166_test_engine_diff_jit LABELS c166 slow
+    ARGS --engine jit --cases 6000)
+add_project_test(TARGET c166_engine_diff NAME c166_test_engine_diff_catches_broken LABELS c166 slow
+    ARGS --engine broken --cases 500 WILL_FAIL)
