@@ -32,6 +32,10 @@ LAYERS: dict[str, dict[str, set[str]]] = {
         "board": {"board"},
         "top": {"board", "top"},
     },
+    "blackbox": {
+        "board": {"board"},
+        "top": {"board", "top"},
+    },
     "bd992": {
         "board": {"board"},
         "top": {"board", "top"},
