@@ -298,3 +298,50 @@ def test_grayhill3k_keys_leds_and_the_debugger(grayhill3k_stepped):
     assert j(sim.sim_step(count=2))["reason"] == "step"
     assert j(sim.sim_registers())["cycles"] > before["cycles"]
     assert sim.sim_press_key(key=16).startswith("BAD_PARAMS")  # a 15-key one
+
+
+# ---------------------------------------------------------------------------- blackbox_sim
+
+BLACKBOX_DUMP = os.environ.get("BLACKBOX_DUMP", "")
+
+
+def _blackbox_built() -> bool:
+    try:
+        binary_for("blackbox_sim")
+    except LaunchError:
+        return False
+    return True
+
+
+needs_blackbox = pytest.mark.skipif(
+    not _blackbox_built() or not BLACKBOX_DUMP or not Path(BLACKBOX_DUMP).is_dir(),
+    reason="blackbox_sim not built, or no BLACKBOX_DUMP",
+)
+
+
+@pytest.fixture
+def blackbox_stepped():
+    srv.supervisor.launch(
+        "blackbox_sim",
+        extra_args=["--stepped", "--dump", BLACKBOX_DUMP, "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
+    )
+    yield
+    srv.supervisor.quit("blackbox_sim")
+
+
+@needs_blackbox
+def test_blackbox_frames_inputs_and_the_debugger(blackbox_stepped):
+    j(sim.sim_run(seconds=0.5))
+    frames = j(sim.sim_can_recv())["frames"]
+    assert {f["id"] for f in frames} >= set(range(0x100, 0x107))
+    assert j(sim.sim_inputs())["supply.v"] == pytest.approx(12.0, abs=0.01)
+    j(srv.app_call(app="blackbox_sim", method="input.set", params={"input": "supply.v", "value": 13.8}))
+    assert j(sim.sim_inputs())["supply.v"] == pytest.approx(13.8, abs=0.01)
+    # its serial port answers a ping
+    since = j(srv.app_call(app="blackbox_sim", method="serial"))["next"]
+    j(srv.app_call(app="blackbox_sim", method="serial.send", params={"data": "5001"}))
+    j(sim.sim_run(seconds=0.1))
+    assert len(j(srv.app_call(app="blackbox_sim", method="serial", params={"since": since}))["data"]) == 18
+    before = j(sim.sim_registers())
+    assert j(sim.sim_step(count=2))["reason"] == "step"
+    assert j(sim.sim_registers()) != before

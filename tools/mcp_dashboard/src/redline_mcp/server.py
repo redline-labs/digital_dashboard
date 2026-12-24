@@ -20,8 +20,8 @@ from .supervisor import AppName, LaunchError, Supervisor
 APP_FIELD = Field(
     default=None,
     description=(
-        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim', 'm150_sim', 'bd992_sim' "
-        "or 'grayhill3k_sim' (the simulator, for app_logs/app_call/app_methods). Optional when only one app is "
+        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim', 'm150_sim', 'bd992_sim', "
+        "'grayhill3k_sim' or 'blackbox_sim' (the simulator, for app_logs/app_call/app_methods). Optional when only one app is "
         "running; a simulator is never the default. There is at most one instance of each type."
     ),
 )
@@ -84,6 +84,12 @@ for nodes/grayhill_keypad to talk to. It needs the flash and EEPROM read off one
 (GRAYHILL3K_FLASH, GRAYHILL3K_EEPROM, or extra_args ["--flash", path,
 "--eeprom", path]). sim_press_key presses its keys, sim_leds reads its
 indicators and brightnesses.
+
+blackbox_sim is a Turbosmart Black Box (an electronic wastegate controller, on an
+XC2331D) on vehicle/can0. It needs the flash read off one (BLACKBOX_DUMP, or
+extra_args ["--dump", directory]). sim_inputs lists what is on its analog and PWM
+inputs; app_call input.set {input: "supply.v", value: 13.8} changes one, and
+serial / serial.send are the port behind its USB connector, as hex.
 
 Launch a node when what you are looking at depends on it. A map widget with no
 map_server behind it draws its background and says "No reply from map_server",

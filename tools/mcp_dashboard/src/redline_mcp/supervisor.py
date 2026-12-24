@@ -39,7 +39,7 @@ from .client import AgentClient
 
 AppName = Literal[
     "dashboard", "editor", "scope", "switchboard", "map_server", "bd992_mock", "carplay_sim", "pdm32_sim",
-    "m150_sim", "bd992_sim", "grayhill3k_sim",
+    "m150_sim", "bd992_sim", "grayhill3k_sim", "blackbox_sim",
 ]
 
 
@@ -174,6 +174,16 @@ APPS: dict[str, AppSpec] = {
         # Needs the images read off a keypad, kept outside the tree: GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM in the
         # server's environment, or extra_args=["--flash", path, "--eeprom", path]; ["--variant", "12"] for another
         # board than the 15-key one. Add "--stepped" for time that moves only on sim_run / sim_step.
+        default_args=("serve",),
+    ),
+    "blackbox_sim": AppSpec(
+        binaries=("sims/boards/blackbox/blackbox_sim",),
+        # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
+        controllable=True,
+        pickable=False,
+        ready_marker="AGENT_READY",
+        # Needs the flash read off a unit, kept outside the tree: BLACKBOX_DUMP in the server's environment, or
+        # extra_args=["--dump", directory]. Add "--stepped" for time that moves only on sim_run / sim_step.
         default_args=("serve",),
     ),
 }

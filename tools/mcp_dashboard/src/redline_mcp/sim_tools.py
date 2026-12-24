@@ -1,5 +1,5 @@
-"""Typed tools for the simulators under sims/: pdm32_sim, m150_sim, bd992_sim and
-grayhill3k_sim.
+"""Typed tools for the simulators under sims/: pdm32_sim, m150_sim, bd992_sim,
+grayhill3k_sim and blackbox_sim.
 
 Each is a thin wrapper over one of the simulator's agent methods (app_methods
 lists them all; app_call reaches any without a wrapper here). Every simulator
@@ -25,7 +25,7 @@ from pydantic import Field
 from .client import AgentError
 from .supervisor import LaunchError
 
-SIMULATORS = ("pdm32_sim", "m150_sim", "bd992_sim", "grayhill3k_sim")
+SIMULATORS = ("pdm32_sim", "m150_sim", "bd992_sim", "grayhill3k_sim", "blackbox_sim")
 
 # The server's _call, _fail and the running apps, set by register(): this module is imported by it, not the other
 # way round.
