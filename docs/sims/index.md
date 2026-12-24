@@ -21,6 +21,7 @@ says where it looks for it.
 | `pdm32_sim` | A MoTeC PDM32 power distribution module on a CAN bus, as `can_bridge` would put a real one on `vehicle/can0`. | the PDM32 application image from PDM Manager | [pdm32_sim](pdm32.html) |
 | `m150_sim` | A MoTeC M150 ECU running an M1 application, its three CAN buses on zenoh as `can_bridge` would put a real unit's. | a flash image built outside the tree (an MVP kernel and an M1 application) | [m150_sim](m150.html) |
 | `grayhill3k_sim` | A Grayhill 3K CANopen keypad running its own firmware, its CAN on zenoh as `can_bridge` would put a real one's. Keys are pressed and indicators read back through the agent tools. | the keypad's flash and EEPROM images | [grayhill3k_sim](grayhill3k.html) |
+| `blackbox_sim` | A Turbosmart Black Box electronic wastegate controller running its own firmware, its CAN on zenoh as `can_bridge` would put a real one's. No motor or wastegate is modelled. | a dump of a unit's flash | [blackbox_sim](blackbox.html) |
 | `bd992_sim` | A Trimble BD992 GNSS receiver running its own firmware on an emulated Zynq-7010, its CAN on zenoh. Work in progress: CAN works, but there are no satellites. | the receiver's firmware (`.timg`) | [bd992_sim](bd992.html) |
 
 ## Building blocks
@@ -38,8 +39,10 @@ variant is a new type.
 | `e200` | `sims/cpu/e200` | The e200z6 core (MPC55xx): Book E, the MMU, SPE single precision, a 32-bit machine, an assembler, and interpreter, block and JIT engines. | [e200](e200.html) |
 | `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD; a machine of one to four cores on a little-endian bus, run in slices; interpreter, block and (on AArch64 hosts) JIT engines. | none yet |
 | `avr` | `sims/cpu/avr` | An 8-bit AVR core: instruction set, machine, disassembler, assembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [avr](avr.html) |
+| `c166` | `sims/cpu/c166` | The C166S V2 core (XC2000): instruction set, machine with the interrupt nodes and the PEC, disassembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [c166](c166.html) |
 | `gz60` | `sims/soc/gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |
 | `atmega32c1` | `sims/soc/atmega32c1` | The ATmega32C1's modules around the AVR core: ports, timers, CAN, EEPROM, watchdog. | [atmega32c1](atmega32c1.html) |
+| `xc2300d` | `sims/soc/xc2300d` | The XC2331D's modules around the C166 core: ports, timers, capture, PWM, ADC, USIC, MultiCAN. | [xc2300d](xc2300d.html) |
 | `mpc55xx` | `sims/soc/mpc55xx` | The MPC5554 around the e200 core: memory map, boot ROM's reset work, INTC, FlexCAN A-C, eSCI console, stubs. | [mpc55xx](mpc55xx.html) |
 | `zynq7000` | `sims/soc/zynq7000` | The Zynq-7010 around two A9 cores: memory map and OCM remap, the BootROM's work for a Quad-SPI boot, the GIC and MPCore timers, SLCR, UARTs, Quad-SPI, devcfg, I2C, GPIO, CAN, DMA and SD, stubs. | [zynq7000](zynq7000.html) |
 

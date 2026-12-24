@@ -149,7 +149,7 @@ discovery seeing only live traffic, and what `accepted: false` and
   application) is built and kept outside the tree; neither does what
   `pdm_flash_dump` reads off a unit (`*.hex`, `*.s19`, `dumps/` are ignored).
   Tests that need an image skip without it (`PDM_FIRMWARE_HEX`,
-  `GRAYHILL3K_FLASH`). A hardware
+  `GRAYHILL3K_FLASH`, `BLACKBOX_DUMP`). A hardware
   description is structure, not code: `sims/boards/m150/board/topology/m150.cpp`
   holds the M150's, as tables we maintain (the vendor's description file is
   not in the tree and nothing regenerates from it). See docs/sims/.
@@ -519,9 +519,10 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
   cpu/              the cores, each an ISA with an interpreter, a block
                     engine and a JIT: hc08 (CPU08), e200 (Book E + SPE),
                     armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU), avr
-                    (8-bit AVR; its JIT is x86-64 only)
+                    (8-bit AVR; its JIT is x86-64 only), c166 (C166S V2;
+                    likewise)
   soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
-                    atmega32c1
+                    atmega32c1, xc2300d (XC2331D)
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
                     plumbing; a board plugs in as a ServedBoard. debug/ is
@@ -534,6 +535,9 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     docs/sims/m150.md
     grayhill3k/     a Grayhill 3K CANopen keypad (on soc/atmega32c1),
                     grayhill3k_sim serve|run -- docs/sims/grayhill3k.md
+    blackbox/       a Turbosmart Black Box wastegate controller (on
+                    soc/xc2300d), blackbox_sim serve|run --
+                    docs/sims/blackbox.md
   tools/            check_layers.py (each board's include direction)
 nodes/              single-purpose executables that bridge hardware to zenoh,
                     plus map_server (a file rather than hardware) and the two
