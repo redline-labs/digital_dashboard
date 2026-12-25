@@ -3,6 +3,7 @@
 #include <new>
 
 #include <algorithm>
+#include <utility>
 
 #include <spdlog/spdlog.h>
 
@@ -20,6 +21,15 @@ inline uint32_t vfp_gate(const CpuState& s) {
 }
 
 constexpr uint32_t kPage = 0x1000;
+
+// The entry of `set` for `va`, when the access fills any.
+SoftTlbEntry* fill_at(std::array<SoftTlbEntry, kSoftEntries>& set, uint32_t va, const SoftTlbEntry* fill) {
+    return fill ? &set[(va >> 12) % kSoftEntries] : nullptr;
+}
+
+bool on_page(const SoftTlbEntry* e, uint32_t pa) {
+    return e && e->phys == (pa & ~0xFFFu);
+}
 
 Fault external() {
     return {fs::kExternal, 0};
@@ -56,7 +66,8 @@ bool Core::debug_translate(uint32_t va, uint32_t* pa) const {
     return true;
 }
 
-Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, bool user, SoftTlbEntry* fill) {
+Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, bool user, SoftTlbEntry* fill,
+                       SoftDeviceEntry* fill_device) {
     Translation t;
     if (const Fault f = walk(va, access, user, &t); f) {
         return f;
@@ -76,10 +87,21 @@ Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, b
                 }
                 if (fill) {
                     *fill = SoftTlbEntry{va & ~0xFFFu, t.pa & ~0xFFFu, p->read};
+                    if (access == Access::Read) {
+                        soft_->read_normal[(va >> 12) & kSoftMask] = t.type == MemType::Normal;
+                    }
                 }
                 return {};
             }
             if (p && p->device && access == Access::Read) {
+                if (fill_device && m_.data_watches_.empty()) {
+                    *fill_device = SoftDeviceEntry{va & ~0xFFFu, t.pa & ~0xFFFu, p};
+                    const common::FreeRunningCounter* counter = p->device->free_running();
+                    if (counter && counter->offset - p->device_offset < kPage) {
+                        soft_->counter = {.va = (va & ~0xFFFu) + (counter->offset - p->device_offset),
+                                          .counter = counter};
+                    }
+                }
                 m_.requester_ = index;
                 *v = m_.device_read(*p, t.pa, size, at);
                 if (!m_.data_watches_.empty()) {
@@ -100,10 +122,14 @@ Fault Core::access_one(uint32_t va, unsigned size, uint32_t* v, Access access, b
                 store_le(p->write + (t.pa & 0xFFF), size, *v);
                 if (fill && !m_.code_pages_.test(t.pa >> 12)) {
                     *fill = SoftTlbEntry{va & ~0xFFFu, t.pa & ~0xFFFu, p->write};
+                    soft_->write_normal[(va >> 12) & kSoftMask] = t.type == MemType::Normal;
                 }
                 return {};
             }
             if (p && p->device) {
+                if (fill_device && m_.data_watches_.empty()) {
+                    *fill_device = SoftDeviceEntry{va & ~0xFFFu, t.pa & ~0xFFFu, p};
+                }
                 m_.stored(t.pa);
                 m_.requester_ = index;
                 m_.device_write(*p, t.pa, size, *v, at);
@@ -118,12 +144,92 @@ Fault Core::fetch_slow(uint32_t va, unsigned size, uint32_t* v) {
     return access_one(va, size, v, Access::Execute, !state.privileged(), &soft_->exec[(va >> 12) & kSoftMask]);
 }
 
+bool Core::load_known(uint32_t va, unsigned size, uint32_t* v) {
+    const uint32_t page = va & ~0xFFFu;
+    if ((va & (size - 1)) == 0) {
+        const SoftDeviceEntry& d = soft_->device_read[device_slot(va)];
+        if (d.tag != page) {
+            return false;
+        }
+        m_.requester_ = index;
+        *v = m_.device_read(*static_cast<Machine::Page*>(d.page), d.phys | (va & 0xFFF), size, state.cycles);
+        return true;
+    }
+    const size_t slot = (va >> 12) & kSoftMask;
+    const SoftTlbEntry& e = soft_->read[slot];
+    if (e.tag != page || !soft_->read_normal[slot] || (va & 0xFFF) + size > kPage) {
+        return false;
+    }
+    *v = load_le(e.host + (va & 0xFFF), size);
+    return true;
+}
+
+bool Core::store_known(uint32_t va, unsigned size, uint32_t v) {
+    const uint32_t page = va & ~0xFFFu;
+    const bool aligned = (va & (size - 1)) == 0;
+    const size_t slot = (va >> 12) & kSoftMask;
+    const SoftTlbEntry& e = soft_->write[slot];
+    if (e.tag == page) {
+        if (!aligned && (!soft_->write_normal[slot] || (va & 0xFFF) + size > kPage)) {
+            return false;
+        }
+        const uint32_t pa = e.phys | (va & 0xFFF);
+        if (m_.monitors_set_ != 0) {
+            m_.clear_monitors(pa);
+            m_.clear_monitors(pa + size - 1);
+        }
+        store_le(e.host + (va & 0xFFF), size, v);
+        return true;
+    }
+    const SoftDeviceEntry& d = soft_->device_write[device_slot(va)];
+    if (!aligned || d.tag != page) {
+        return false;
+    }
+    const uint32_t pa = d.phys | (va & 0xFFF);
+    m_.stored(pa);
+    m_.requester_ = index;
+    m_.device_write(*static_cast<Machine::Page*>(d.page), pa, size, v, state.cycles);
+    return true;
+}
+
+bool Core::load_exclusive_known(uint32_t va, unsigned size, uint32_t* v) {
+    const SoftTlbEntry& e = soft_->read[(va >> 12) & kSoftMask];
+    if (e.tag != (va & (~0xFFFu | (size - 1)))) {
+        return false;
+    }
+    *v = load_le(e.host + (va & 0xFFF), size);
+    set_monitor(e.phys | (va & 0xFFF));
+    return true;
+}
+
+bool Core::store_exclusive_known(uint32_t va, unsigned size, uint32_t v) {
+    const SoftTlbEntry& e = soft_->write[(va >> 12) & kSoftMask];
+    if (e.tag != (va & (~0xFFFu | (size - 1)))) {
+        return false;
+    }
+    const uint32_t pa = e.phys | (va & 0xFFF);
+    const Machine::Monitor& mon = m_.monitors_[index];
+    if (!mon.valid || mon.granule != (pa & Machine::kGranuleMask)) {
+        return false;  // it fails, which ends this core's turn
+    }
+    exclusive_clear();
+    if (m_.monitors_set_ != 0) {
+        m_.clear_monitors(pa);
+    }
+    store_le(e.host + (va & 0xFFF), size, v);
+    return true;
+}
+
 Fault Core::load_slow(uint32_t va, unsigned size, uint32_t* v, bool user) {
+    if (!user && load_known(va, size, v)) {
+        return {};
+    }
     const bool as_user = user || !state.privileged();
     // only the set for the mode the core is in is filled: an LDRT from a privileged mode goes this way every time
     SoftTlbEntry* fill = user && state.privileged() ? nullptr : &soft_->read[(va >> 12) & kSoftMask];
     if ((va & (size - 1)) == 0) {
-        return access_one(va, size, v, Access::Read, as_user, fill);
+        return access_one(va, size, v, Access::Read, as_user, fill,
+                          fill ? &soft_->device_read[device_slot(va)] : nullptr);
     }
     // Unaligned: Normal memory takes it (byte by byte, each translated); Device and Strongly-ordered fault.
     Translation t;
@@ -136,7 +242,8 @@ Fault Core::load_slow(uint32_t va, unsigned size, uint32_t* v, bool user) {
     uint32_t r = 0;
     for (unsigned i = 0; i < size; ++i) {
         uint32_t b = 0;
-        if (const Fault f = access_one(va + i, 1, &b, Access::Read, as_user, nullptr); f) {
+        // (filling: the next one on this page is quick)
+        if (const Fault f = access_one(va + i, 1, &b, Access::Read, as_user, fill_at(soft_->read, va + i, fill)); f) {
             return f;
         }
         r |= (b & 0xFF) << (8 * i);
@@ -146,10 +253,14 @@ Fault Core::load_slow(uint32_t va, unsigned size, uint32_t* v, bool user) {
 }
 
 Fault Core::store_slow(uint32_t va, unsigned size, uint32_t v, bool user) {
+    if (!user && store_known(va, size, v)) {
+        return {};
+    }
     const bool as_user = user || !state.privileged();
     SoftTlbEntry* fill = user && state.privileged() ? nullptr : &soft_->write[(va >> 12) & kSoftMask];
     if ((va & (size - 1)) == 0) {
-        return access_one(va, size, &v, Access::Write, as_user, fill);
+        return access_one(va, size, &v, Access::Write, as_user, fill,
+                          fill ? &soft_->device_write[device_slot(va)] : nullptr);
     }
     Translation t;
     if (const Fault f = walk(va, Access::Write, as_user, &t); f) {
@@ -167,7 +278,7 @@ Fault Core::store_slow(uint32_t va, unsigned size, uint32_t v, bool user) {
     }
     for (unsigned i = 0; i < size; ++i) {
         uint32_t b = (v >> (8 * i)) & 0xFF;
-        if (const Fault f = access_one(va + i, 1, &b, Access::Write, as_user, nullptr); f) {
+        if (const Fault f = access_one(va + i, 1, &b, Access::Write, as_user, fill_at(soft_->write, va + i, fill)); f) {
             return f;
         }
     }
@@ -180,12 +291,16 @@ Fault Core::exclusive_mark(uint32_t va, unsigned size) {
     if (const Fault f = walk(va, Access::Read, !state.privileged(), &t); f) {
         return f;
     }
+    set_monitor(t.pa);
+    return {};
+}
+
+void Core::set_monitor(uint32_t pa) {
     Machine::Monitor& mon = m_.monitors_[index];
     if (!mon.valid) {
         m_.monitors_set_++;
     }
-    mon = {true, t.pa & Machine::kGranuleMask};
-    return {};
+    mon = {true, pa & Machine::kGranuleMask};
 }
 
 Fault Core::exclusive_check(uint32_t va, unsigned size, bool* pass) {
@@ -643,24 +758,62 @@ uint32_t Machine::jit_step(jit::Context* ctx, const Insn* insn, uint32_t pc, uin
     ctx->budget = c.limit_;
     // leave when the instruction went elsewhere (a branch, an exception), dropped code, moved the limit inside what is
     // left of the block, or let an interrupt in
-    if (s.pc != pc + insn->length || m.jit_dropped_ || ctx->budget < ctx->block_end ||
-        (c.fiq && (s.cpsr & kCpsrF) == 0) || (c.irq && (s.cpsr & kCpsrI) == 0) || s.itstate() != 0) {
+    if (s.pc != pc + insn->length || m.jit_must_leave(c, *ctx) || s.itstate() != 0) {
         return 1;
     }
     return 0;
+}
+
+bool Machine::jit_quick(jit::Context* ctx, uint32_t va, uint32_t size, jit::Quick kind, uint32_t* value, bool* leave) {
+    Core& c = *static_cast<Core*>(ctx->env);
+    Machine& m = c.m_;
+    // (a trace of the accesses may look at the core, whose registers are elsewhere)
+    if (m.on_device_access || ((c.state.cp15.sctlr & kSctlrA) != 0 && (va & (size - 1)) != 0)) {
+        return false;
+    }
+    c.state.cycles = ctx->start_cycles + 1;  // execute_insn counts an instruction before it runs it
+    c.state.instructions = ctx->start_instructions + 1;
+    bool done = false;
+    switch (kind) {
+        case jit::Quick::Load: done = c.load_known(va, size, value); break;
+        case jit::Quick::Store: done = c.store_known(va, size, *value); break;
+        case jit::Quick::LoadExclusive: done = c.load_exclusive_known(va, size, value); break;
+        case jit::Quick::StoreExclusive:
+            done = c.store_exclusive_known(va, size, *value);
+            *value = 0;  // it passed
+            break;
+        case jit::Quick::SendEvent:
+            c.send_event();
+            done = true;
+            break;
+    }
+    if (!done) {
+        return false;
+    }
+    ctx->budget = c.limit_;
+    *leave = m.jit_must_leave(c, *ctx);
+    return true;
+}
+
+const SoftTlbEntry* Machine::jit_page(Core& c) {
+    const uint32_t pc = c.state.pc;
+    const SoftTlbEntry* e = &c.soft_->exec[(pc >> 12) & Core::kSoftMask];
+    if (e->tag != (pc & ~0xFFFu)) {
+        uint32_t w = 0;
+        if (c.fetch_slow(pc & ~1u, 2, &w) || e->tag != (pc & ~0xFFFu)) {
+            return nullptr;  // the interpreted step raises the fault, or it is not memory
+        }
+    }
+    return e;
 }
 
 jit::Block* Machine::jit_block(Core& c) {
     CpuState& s = c.state;
     const bool thumb = s.thumb();
     const uint32_t key = s.pc | (thumb ? 1u : 0u);
-    // the page the pc translates to, through the exec soft TLB (a fetch fills it)
-    const SoftTlbEntry* e = &c.soft_->exec[(s.pc >> 12) & Core::kSoftMask];
-    if (e->tag != (s.pc & ~0xFFFu)) {
-        uint32_t w = 0;
-        if (c.fetch_slow(s.pc & ~1u, 2, &w) || e->tag != (s.pc & ~0xFFFu)) {
-            return nullptr;  // the interpreted step raises the fault, or it is not memory
-        }
+    const SoftTlbEntry* e = jit_page(c);
+    if (!e) {
+        return nullptr;
     }
     const uint32_t pa = e->phys | (s.pc & 0xFFF);
     if (jit::Block* b = jit_->find(key, pa)) {
@@ -686,22 +839,35 @@ jit::Block* Machine::jit_block(Core& c) {
     if (insns.empty()) {
         return nullptr;
     }
-    return jit_->insert(key, pa, std::move(insns));
+    // a watch must see every load: no literal is a constant while there is one
+    return jit_->insert(key, pa, std::move(insns), data_watches_.empty() ? e->host : nullptr);
 }
 
 Stop Machine::run_jit(Core& c) {
     CpuState& s = c.state;
     if (!jit_) {
-        jit_ = std::make_unique<jit::JitCache>();
+        jit_ = std::make_unique<jit::JitCache>(static_cast<int32_t>(reinterpret_cast<std::byte*>(&c.jit_ctx_) -
+                                                                    reinterpret_cast<std::byte*>(&c.state)));
     }
     jit::Context& ctx = c.jit_ctx_;
     ctx.state = &s;
     ctx.soft = &c.soft_;
     ctx.step = &Machine::jit_step;
+    ctx.quick = &Machine::jit_quick;
     ctx.env = &c;
     ctx.table = jit_->table();
+    ctx.bus_now = &bus_now_;
+    if (on_device_access) {  // it is to see every access
+        for (SoftTlb& t : c.soft_tlbs_) {
+            t.counter = {};
+        }
+    }
+    ctx.irq = &c.irq;
+    ctx.fiq = &c.fiq;
     ctx.monitors = &monitors_set_;
     jit::JitStatistics& js = jit_->stats;
+    jit::Link* left_by = nullptr;  // the exit the last run left by, if it can be linked to what runs next
+    uint64_t generation = 0;
     for (;;) {
         if (s.cycles >= c.limit_) {
             return Stop{StopKind::Limit, s.pc, 0};
@@ -711,6 +877,7 @@ Stop Machine::run_jit(Core& c) {
             if (stop.kind != StopKind::None) {
                 return stop;
             }
+            left_by = nullptr;
             continue;
         }
         const bool watch = watching();
@@ -720,16 +887,33 @@ Stop Machine::run_jit(Core& c) {
         s.skip_watch_pc = -1;
 
         jit_->collect();
-        jit::Block* b = (watch || s.itstate() != 0) ? nullptr : jit_block(c);
-        if (b && s.cycles + b->count() <= c.limit_) {
+        jit::Block* b = nullptr;
+        uint32_t k = 0;
+        if (!watch && s.itstate() == 0) {
+            const Core::Resume resume = std::exchange(c.resume_, {});
+            if (resume.block && resume.key == (s.pc | (s.thumb() ? 1u : 0u)) &&
+                resume.generation == jit_->generation() && on_page(jit_page(c), resume.block->pa)) {
+                b = resume.block;
+                k = resume.k;
+            } else {
+                b = jit_block(c);
+            }
+        }
+        if (left_by && b && k == 0 && generation == jit_->generation()) {
+            jit_->link(*left_by, *b);
+        }
+        left_by = nullptr;
+        if (b && s.cycles + (b->count() - k) <= c.limit_) {
             ctx.start_cycles = s.cycles;
             ctx.start_instructions = s.instructions;
-            ctx.block_end = s.cycles + b->count();
+            ctx.block_end = s.cycles + (b->count() - k);
             ctx.budget = c.limit_;
             ctx.vfp = vfp_gate(s);
             jit_dropped_ = false;
             jit_stop_ = Stop{};
-            b->entry(&ctx);
+            generation = jit_->generation();
+            jit_->run(*b, k, ctx);
+            left_by = std::exchange(ctx.link, nullptr);
             js.blocks_run++;
             if (jit_stop_.kind != StopKind::None) {
                 return jit_stop_;
@@ -737,7 +921,32 @@ Stop Machine::run_jit(Core& c) {
             continue;
         }
 
-        // one instruction, interpreted (the limit is near, a watch is set, an IT block, or a fetch faults)
+        if (b) {
+            // the limit comes before the block's end: its instructions one by one to there
+            generation = jit_->generation();
+            jit_dropped_ = false;
+            bool straight = true;  // the pc is still the block's
+            while (k < b->count()) {
+                const Insn& in = b->insns[k];
+                const uint32_t next = s.pc + in.length;
+                js.interpreted++;
+                stop = execute_insn(s, c, in);
+                k++;
+                if (stop.kind != StopKind::None) {
+                    return stop;
+                }
+                straight = s.pc == next;
+                if (!straight || s.cycles >= c.limit_ || c.irq || c.fiq || jit_dropped_ || s.itstate() != 0) {
+                    break;
+                }
+            }
+            if (straight && k < b->count() && !b->at.empty() && !jit_dropped_) {
+                c.resume_ = {b, k, s.pc | (s.thumb() ? 1u : 0u), generation};
+            }
+            continue;
+        }
+
+        // one instruction, interpreted (a watch is set, an IT block, or a fetch faults)
         js.interpreted++;
         Insn in;
         uint32_t fault_va = 0;
@@ -926,6 +1135,10 @@ int Machine::add_data_watch(DataWatch watch) {
     const int id = next_data_watch_++;
     data_watches_.emplace_back(id, std::move(watch));
     flush_all_soft_tlbs();  // the watched pages leave the fast path
+    if (jit_) {
+        jit_->clear();  // (literal loads translated as constants)
+        jit_dropped_ = true;
+    }
     return id;
 }
 

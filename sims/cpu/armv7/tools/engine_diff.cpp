@@ -7,13 +7,18 @@
 // starts both cores from random registers, half of them pointing into the RAM the code is in, so stores land in code
 // (exercising the dropping of decoded code) and in the other core's data. Half the cases are floating point: half
 // their instructions VFP, the D registers edge values (NaNs, infinities, denormals), and the FPSCR's mode and the
-// VFP's enable not always the defaults, which the JIT's native VFP depends on. Exceptions return: an undefined instruction
-// or an SVC to the next instruction, a data abort past the access, a prefetch abort to the start of the core's code.
+// VFP's enable not always the defaults, which the JIT's native VFP depends on. Exceptions return: an undefined
+// instruction or an SVC to the next instruction, a data abort past the access, a prefetch abort to the start
+// of the core's code.
 // Both machines run to the same sequence of random times (with a random slice length, so the cores interleave at
-// different points), and every register of both cores, their cycle counts, all of RAM and the host's FPCR are
-// compared after each.
+// different points), and every register of both cores, their cycle counts, all of RAM and the host's
+// floating-point mode are compared after each.
 // `broken` flips one register bit part-way through on the second machine: the checker must catch it (the test
 // expects a failure), or a checker that cannot fail would prove nothing.
+#if defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -24,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "armv7/cpu.h"
 #include "armv7/isa.h"
 #include "armv7/machine.h"
 
@@ -51,12 +57,16 @@ bool wanted(const Insn& in) {
         const bool keeps_mode = !(in.imm2 & 1u) || (in.has(flag::kImm) && (in.imm & kCpsrMode) == uint32_t(Mode::Svc));
         return !in.has(flag::kSpsr) && !(in.imm2 & 2u) && keeps_mode;
     }
+    if (in.op == Op::Mcr && in.imm == ((15u << 16) | cp15(0, 7, 14, 1))) {
+        return true;
+    }
     return std::find(std::begin(kExcluded), std::end(kExcluded), in.op) == std::end(kExcluded);
 }
 
-// MRS and MSR, which random bits would seldom make: fixed bits from `value` where `fixed` has them, the rest random.
+// Instructions random bits would seldom make, and the JIT runs natively: fixed bits from `value` where `fixed` has
+// them, the rest random.
 // wanted() then keeps the MSRs that leave the mode alone. A32, or Thumb's first halfword in the low half.
-uint32_t status_word(std::mt19937_64& rng, bool thumb) {
+uint32_t rare_word(std::mt19937_64& rng, bool thumb) {
     struct Form {
         uint32_t fixed, value;
     };
@@ -64,10 +74,22 @@ uint32_t status_word(std::mt19937_64& rng, bool thumb) {
         {0x0FBF0FFFu, 0x010F0000u},  // MRS Rd, CPSR/SPSR
         {0x0FB0FFF0u, 0x0120F000u},  // MSR CPSR/SPSR_<fields>, Rn
         {0x0FB0FF1Fu, 0x0320F013u},  // MSR CPSR/SPSR_<fields>, #imm with the mode Supervisor
+        {0x0FF00FF0u, 0x06500F90u},  // UADD8
+        {0x0FF00FF0u, 0x06500FF0u},  // USUB8
+        {0x0FF00FF0u, 0x06800FB0u},  // SEL
+        {0x0FF00FFFu, 0x01900F9Fu},  // LDREX
+        {0x0FF00FF0u, 0x01800F90u},  // STREX
+        {0x0FFF0FFFu, 0x0E070F3Eu},  // MCR p15, 0, Rt, c7, c14, 1
     };
     static constexpr Form kThumb[] = {
         {0xF0FFFFEFu, 0x8000F3EFu},  // MRS Rd, CPSR/SPSR
         {0xF0FFFFE0u, 0x8000F380u},  // MSR CPSR/SPSR_<fields>, Rn
+        {0xF0F0FFF0u, 0xF040FA80u},  // UADD8
+        {0xF0F0FFF0u, 0xF040FAC0u},  // USUB8
+        {0xF0F0FFF0u, 0xF080FAA0u},  // SEL
+        {0x0F00FFF0u, 0x0F00E850u},  // LDREX
+        {0x0000FFF0u, 0x0000E840u},  // STREX
+        {0x0FFFFFFFu, 0x0F3EEE07u},  // MCR p15, 0, Rt, c7, c14, 1
     };
     const Form& f = thumb ? kThumb[rng() % std::size(kThumb)] : kArm[rng() % std::size(kArm)];
     return (static_cast<uint32_t>(rng()) & ~f.fixed) | f.value;
@@ -104,6 +126,11 @@ uint32_t vfp_word(std::mt19937_64& rng, bool thumb) {
         {0xFFB00F10u, 0xF2000D00u, Space::SimdData},       // VADD.F32, D or Q
         {0xFFB00F10u, 0xF2200D00u, Space::SimdData},       // VSUB.F32
         {0xFFB00F10u, 0xF3000D10u, Space::SimdData},       // VMUL.F32
+        {0xFE800F10u, 0xF2000110u, Space::SimdData},       // VAND, VBIC, VORR, VEOR and the rest of the bitwise ones
+        {0xFE800F10u, 0xF2000800u, Space::SimdData},       // VADD, VSUB of integers
+        {0xFEB80090u, 0xF2800010u, Space::SimdData},       // VMOV, VMVN, VORR, VBIC of an immediate
+        {0xFFB00F90u, 0xF3B00C00u, Space::SimdData},       // VDUP from a scalar
+        {0x0F900F5Fu, 0x0E800B10u, Space::Coprocessor},    // VDUP from a core register
         {0xFF900000u, 0xF4000000u, Space::SimdLoadStore},  // VLDn/VSTn, multiple structures
     };
     auto w = static_cast<uint32_t>(rng());
@@ -146,7 +173,8 @@ uint64_t fp_value(std::mt19937_64& rng) {
                                             0x3FD5555555555555ull, 0x4330000000000000ull, 0x41DFFFFFFFC00000ull};
     static constexpr uint32_t kFloats[] = {0x00000000u, 0x80000000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u,
                                            0x7F800001u, 0x00000001u, 0x007FFFFFu, 0x00800000u, 0x7F7FFFFFu,
-                                           0x3F800000u, 0xBFC00000u, 0x3EAAAAABu, 0x4B000000u, 0x4F000000u};
+                                           0x3F800000u, 0xBFC00000u, 0x3EAAAAABu, 0x4B000000u, 0x4F000000u,
+                                           0x10000000u, 0x9F812345u};  // (products that underflow, to zero and not)
     switch (rng() % 4) {
         case 0: return kDoubles[rng() % std::size(kDoubles)] ^ (rng() % 4 == 0 ? rng() & 0xFFFF : 0);
         case 1: return uint64_t(kFloats[rng() % std::size(kFloats)]) << 32 | kFloats[rng() % std::size(kFloats)];
@@ -166,7 +194,7 @@ Case make_case(std::mt19937_64& rng) {
         auto& code = c.code[k];
         while (code.size() < kCodeSize / 4) {
             const auto w = fp && (rng() & 1)    ? vfp_word(rng, c.thumb[k])
-                           : rng() % 32 == 0 ? status_word(rng, c.thumb[k])
+                           : rng() % 16 == 0 ? rare_word(rng, c.thumb[k])
                                              : static_cast<uint32_t>(rng());
             const Insn in = c.thumb[k] ? decode_thumb(static_cast<uint16_t>(w), static_cast<uint16_t>(w >> 16))
                                        : decode_arm(w);
@@ -224,21 +252,24 @@ std::unique_ptr<Machine> make_machine(Engine engine, const Case& c) {
     return m;
 }
 
-// The host's floating-point mode. The JIT changes it for Advanced SIMD and must put it back: left changed, it would
-// change every engine's arithmetic alike (they share the thread), so comparing them could never show it.
-uint64_t host_fpcr() {
+// The host's floating-point mode, as what differs from the default. The JIT changes it for Advanced SIMD and must put it
+// back: left changed, it would change every engine's arithmetic alike (they share the thread), so comparing them could
+// never show it.
+uint64_t host_float_mode() {
 #if defined(__aarch64__)
     uint64_t v = 0;
     asm volatile("mrs %0, fpcr" : "=r"(v));
     return v;
+#elif defined(__x86_64__)
+    return (_mm_getcsr() & ~0x3Fu) ^ 0x1F80u;  // all but the flags, which nothing here reads
 #else
     return 0;
 #endif
 }
 
 bool compare(Machine& a, Machine& b, std::string* why) {
-    if (const uint64_t fpcr = host_fpcr(); fpcr != 0) {
-        *why = "the host's FPCR was left at " + std::to_string(fpcr);
+    if (const uint64_t mode = host_float_mode(); mode != 0) {
+        *why = "the host's floating-point mode was left changed: " + std::to_string(mode);
         return false;
     }
     char buf[256];

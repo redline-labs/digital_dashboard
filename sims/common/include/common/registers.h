@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <functional>
@@ -60,16 +61,15 @@ class RegisterFile {
     }
     // Part of a 32-bit register's value, as an access of `size` at `offset` (any alignment within it) sees it.
     static uint32_t slice(uint32_t word, uint32_t offset, unsigned size) {
-        RegisterFile w(4);
-        w.set32(0, word);
-        return w.get(offset & 3, size);
+        return value_of(bytes_of(word), offset & 3, size);
     }
     // A 32-bit register's value after an access of `size` at `offset` within it wrote `value`.
     static uint32_t merge(uint32_t word, uint32_t offset, unsigned size, uint32_t value) {
-        RegisterFile w(4);
-        w.set32(0, word);
-        w.set(offset & 3, size, value);
-        return w.get32(0);
+        std::array<uint8_t, 4> bytes = bytes_of(word);
+        for (unsigned i = 0; i < size && (offset & 3) + i < 4; ++i) {
+            bytes[(offset & 3) + i] = static_cast<uint8_t>(value >> shift_of(i, size));
+        }
+        return value_of(bytes, 0, 4);
     }
     void clear() {
         std::fill(bytes_.begin(), bytes_.end(), uint8_t{0});
@@ -83,6 +83,25 @@ class RegisterFile {
     }
 
    private:
+    // where byte i of a value of `size` bytes lies in it
+    static constexpr unsigned shift_of(unsigned i, unsigned size) {
+        return Order == std::endian::big ? 8 * (size - 1 - i) : 8 * i;
+    }
+    static constexpr std::array<uint8_t, 4> bytes_of(uint32_t word) {
+        std::array<uint8_t, 4> bytes{};
+        for (unsigned i = 0; i < 4; ++i) {
+            bytes[i] = static_cast<uint8_t>(word >> shift_of(i, 4));
+        }
+        return bytes;
+    }
+    // (a byte past the register's end reads as zero)
+    static constexpr uint32_t value_of(const std::array<uint8_t, 4>& bytes, uint32_t at, unsigned size) {
+        uint32_t v = 0;
+        for (unsigned i = 0; i < size && at + i < 4; ++i) {
+            v |= uint32_t(bytes[at + i]) << shift_of(i, size);
+        }
+        return v;
+    }
     std::vector<uint8_t> bytes_;
 };
 

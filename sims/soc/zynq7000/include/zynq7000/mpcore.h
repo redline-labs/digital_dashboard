@@ -45,6 +45,9 @@ class MpCore final : public common::MmioDevice, public common::IrqSink {
     void write(uint32_t offset, unsigned size, uint32_t value) override;
     uint64_t next_event() const override;
     void sync(uint64_t now) override;
+    const common::FreeRunningCounter* free_running() const override {
+        return &global_timer_;
+    }
     void reset() override;
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
@@ -131,6 +134,8 @@ class MpCore final : public common::MmioDevice, public common::IrqSink {
     uint64_t global_counter(uint64_t now) const;
     uint64_t global_compare_at(const PerCore& c) const;
     void run_timers(uint64_t now);
+    uint64_t earliest_timer() const;
+    void timers_changed();
 
     armv7::Machine& m_;
     unsigned cores_;
@@ -151,6 +156,9 @@ class MpCore final : public common::MmioDevice, public common::IrqSink {
     uint32_t gt_prescaler_ = 0;
     uint64_t gt_counter_ = 0;  // at gt_base_
     uint64_t gt_base_ = 0;
+    // earliest_timer(), kept: it is asked for at every access, and only a timer's register or expiry changes it
+    uint64_t next_event_ = kNever;
+    common::FreeRunningCounter global_timer_;
 };
 
 }  // namespace sim::zynq7000

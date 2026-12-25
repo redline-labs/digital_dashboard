@@ -55,7 +55,7 @@ variant is a new type.
 | `sim_common` | `sims/common` | Simulated time, nets, interrupt lines, a CAN bus between simulated controllers, snapshots, model-gap warnings; and (`sim_common_jit`) the JIT's host side every core's JIT shares. | [common](common.html) |
 | `hc08` | `sims/cpu/hc08` | The CPU08 core: instruction set, machine, S-records, and interpreter, block and JIT engines. | [hc08](hc08.html) |
 | `e200` | `sims/cpu/e200` | The e200z6 core (MPC55xx): Book E, the MMU, SPE single precision, a 32-bit machine, an assembler, and interpreter, block and JIT engines. | [e200](e200.html) |
-| `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD; a machine of one to four cores on a little-endian bus, run in slices; interpreter, block and (on AArch64 hosts) JIT engines. | none yet |
+| `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD; a machine of one to four cores on a little-endian bus, run in slices; interpreter, block and (on AArch64 and x86-64 hosts) JIT engines. | none yet |
 | `avr` | `sims/cpu/avr` | An 8-bit AVR core: instruction set, machine, disassembler, assembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [avr](avr.html) |
 | `c166` | `sims/cpu/c166` | The C166S V2 core (XC2000): instruction set, machine with the interrupt nodes and the PEC, disassembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [c166](c166.html) |
 | `sim_decompile` | `sims/decompile` | C from a core's code: Ghidra's decompiler, unmodified, told about the core by constexpr tables and P-code. C166 only so far. | [sim study](study.html) |

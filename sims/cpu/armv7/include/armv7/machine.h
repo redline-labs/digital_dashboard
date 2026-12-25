@@ -51,7 +51,8 @@ namespace sim::armv7 {
 class Machine;
 
 // The software TLB's entries, at fixed offsets a JIT's generated code can read.
-inline constexpr uint32_t kSoftInvalidTag = 1;
+// (in bits no comparison with a page keeps: x86-64 leaves the low ones of a misaligned address in)
+inline constexpr uint32_t kSoftInvalidTag = 0x800;
 inline constexpr size_t kSoftEntries = 256;
 struct SoftTlbEntry {
     uint32_t tag = kSoftInvalidTag;  // the virtual page, or kSoftInvalidTag
@@ -59,14 +60,33 @@ struct SoftTlbEntry {
     uint8_t* host = nullptr;         // the host address of the page's first byte
 };
 static_assert(sizeof(SoftTlbEntry) == 16);
+// The same for a device's page, where an access is a call: `page` is the Machine::Page.
+inline constexpr size_t kSoftDeviceEntries = 16;
+struct SoftDeviceEntry {
+    uint32_t tag = kSoftInvalidTag;
+    uint32_t phys = 0;
+    void* page = nullptr;
+};
+// A device's counter that can be read without the device, by its virtual address.
+struct SoftCounter {
+    uint32_t va = 0;
+    uint32_t pad = 0;
+    const common::FreeRunningCounter* counter = nullptr;  // null: there is none
+};
 struct SoftTlb {
     std::array<SoftTlbEntry, kSoftEntries> read{};
     std::array<SoftTlbEntry, kSoftEntries> write{};
     std::array<SoftTlbEntry, kSoftEntries> exec{};
+    // whether the page of `read`'s or `write`'s entry is Normal memory, which takes an unaligned access
+    std::array<bool, kSoftEntries> read_normal{};
+    std::array<bool, kSoftEntries> write_normal{};
+    std::array<SoftDeviceEntry, kSoftDeviceEntries> device_read{};
+    std::array<SoftDeviceEntry, kSoftDeviceEntries> device_write{};
+    SoftCounter counter;
 };
 
-// Interpreter: decodes as it goes. Block: a decode cache by physical page. Jit: AArch64 code (armv7/jit.h), or the
-// block engine on another host.
+// Interpreter: decodes as it goes. Block: a decode cache by physical page. Jit: the host's own code (armv7/jit.h),
+// or the block engine on a host it has no translator for.
 enum class Engine : uint8_t { Interpreter, Block, Jit };
 
 struct MachineConfig {
@@ -172,6 +192,14 @@ class Core {
    private:
     friend class Machine;
     jit::Context jit_ctx_;
+    // The block and its instruction the last slice ended before. It goes on from there: a block of its own for every
+    // pc a slice can end at would be most of what is translated.
+    struct Resume {
+        jit::Block* block = nullptr;
+        uint32_t k = 0;
+        uint32_t key = 0;
+        uint64_t generation = 0;  // JitCache::generation(): the block is still there
+    } resume_;
     static constexpr uint32_t kSoftMask = kSoftEntries - 1;
 
     static uint32_t load_le(const uint8_t* p, unsigned size) {
@@ -195,8 +223,21 @@ class Core {
     Fault fetch_slow(uint32_t va, unsigned size, uint32_t* v);
     Fault load_slow(uint32_t va, unsigned size, uint32_t* v, bool user);
     Fault store_slow(uint32_t va, unsigned size, uint32_t v, bool user);
-    // one access within a page, translated (`fill`: the soft TLB entry to fill when it is memory)
-    Fault access_one(uint32_t va, unsigned size, uint32_t* v, Access access, bool user, SoftTlbEntry* fill);
+    // The accesses the inline paths leave out that need no walk: a device's register, an unaligned one within a page of
+    // Normal memory, a store while a monitor is set. False: not one of them, nothing done.
+    bool load_known(uint32_t va, unsigned size, uint32_t* v);
+    bool store_known(uint32_t va, unsigned size, uint32_t v);
+    // LDREX, and a STREX that passes, on memory the software TLB holds
+    bool load_exclusive_known(uint32_t va, unsigned size, uint32_t* v);
+    bool store_exclusive_known(uint32_t va, unsigned size, uint32_t v);
+    // one access within a page, translated (`fill`: the soft TLB entry to fill when it is memory; `fill_device`: when
+    // it is a device)
+    Fault access_one(uint32_t va, unsigned size, uint32_t* v, Access access, bool user, SoftTlbEntry* fill,
+                     SoftDeviceEntry* fill_device = nullptr);
+    void set_monitor(uint32_t pa);
+    static size_t device_slot(uint32_t va) {
+        return (va >> 12) % kSoftDeviceEntries;
+    }
 
     Machine& m_;
     std::array<SoftTlb, 2> soft_tlbs_{};  // privileged, User
@@ -433,7 +474,15 @@ class Machine final : public common::BusHost {
     Stop run_engine(Core& c);
     Stop run_jit(Core& c);
     Stop run_profiled(Core& c);
+    // the page the pc translates to, through the exec soft TLB (a fetch fills it)
+    const SoftTlbEntry* jit_page(Core& c);
     jit::Block* jit_block(Core& c);
+    static bool jit_quick(jit::Context* ctx, uint32_t va, uint32_t size, jit::Quick kind, uint32_t* value,
+                          bool* leave);
+    bool jit_must_leave(const Core& c, const jit::Context& ctx) const {
+        return jit_dropped_ || ctx.budget < ctx.block_end || (c.fiq && (c.state.cpsr & kCpsrF) == 0) ||
+               (c.irq && (c.state.cpsr & kCpsrI) == 0);
+    }
     static uint32_t jit_step(jit::Context* ctx, const Insn* insn, uint32_t pc, uint32_t k);
 
     std::vector<std::unique_ptr<Core>> cores_;

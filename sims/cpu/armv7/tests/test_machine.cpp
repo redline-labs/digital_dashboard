@@ -210,6 +210,51 @@ TEST(vmsr_changes_how_the_vfp_after_it_runs) {
 // The chain table is direct-mapped, so a block translated later can take a hot block's slot. The hot block must get it
 // back when it next runs, or no exit can chain into it again: every turn of the loop below would go through the
 // engine loop.
+// Each pair of edge values with the flags clear before it: a random program has nearly always raised them already.
+TEST(neon_float_edges_and_flags_agree_on_every_engine) {
+    static constexpr uint32_t kProgram[] = {
+        0xF2004D42,  // vadd.f32 q2, q0, q1
+        0xF2206D42,  // vsub.f32 q3, q0, q1
+        0xEEF10A10,  // vmrs r0, fpscr
+        0xEEE13A10,  // vmsr fpscr, r3  (zero)
+        0xF3008D52,  // vmul.f32 q4, q0, q1
+        0xEEF11A10,  // vmrs r1, fpscr
+        0xEAFFFFFE,  // b .
+    };
+    static constexpr uint32_t kValues[] = {
+        0x00000000, 0x80000000, 0x00000001, 0x007FFFFF, 0x00800000, 0x80800000, 0x00800001, 0x00FFFFFF, 0x01000000,
+        0x10000000, 0x9F812345, 0x1F800000, 0x20000000, 0x3EAAAAAB, 0x3F7FFFFF, 0x3F800000, 0xBFC00000, 0x4B000000,
+        0x60000000, 0x7F7FFFFF, 0x7F800000, 0xFF800000, 0x7F800001, 0x7FC00000, 0xFFC12345};
+    std::vector<std::unique_ptr<Machine>> machines;
+    for (Engine e : kEngines) {
+        machines.push_back(make(e, 1));
+        put(*machines.back(), kCode0, kProgram);
+    }
+    const auto pair = [](uint32_t v) { return uint64_t(v) << 32 | v; };
+    uint64_t until = 0;
+    for (uint32_t a : kValues) {
+        for (uint32_t b : kValues) {
+            until += 100;
+            CpuState end;
+            for (size_t i = 0; i < machines.size(); ++i) {
+                CpuState& s = machines[i]->core(0).state;
+                s.cp15.cpacr = 0x00F00000;
+                s.fpexc = kFpexcEn;
+                s.fpscr = 0;
+                s.r[3] = 0;
+                s.pc = kCode0;
+                s.d[0] = s.d[1] = pair(a);
+                s.d[2] = s.d[3] = pair(b);
+                machines[i]->run_until(until);
+                if (i == 0) {
+                    end = s;
+                }
+                CHECK(s.d == end.d && s.r[0] == end.r[0] && s.r[1] == end.r[1]);
+            }
+        }
+    }
+}
+
 TEST(jit_block_evicted_from_the_chain_table_chains_again) {
     auto m = make(Engine::Jit, 1);
     const uint32_t loop = kCode0 + 0x20;
@@ -309,6 +354,203 @@ TEST(device_access_hook_sees_every_access_with_its_core) {
         CHECK(m->bus_read(kDevice + 8, 4, &v));
         CHECK(!seen.back().write && seen.back().pa == kDevice + 8);
     }
+}
+
+// A device where when matters: what it reads as is the time, and an access can raise the interrupt (a read at kClear
+// lowers it) or bring its next event close enough to end the slice inside a block.
+class Moment final : public sim::common::MmioDevice {
+   public:
+    static constexpr uint32_t kClear = 0x100;
+    static constexpr uint32_t kCounter = 0x200;  // free-running: a machine may read it without asking (so not logged)
+    explicit Moment(Machine& m) : MmioDevice("moment", sim::common::Timing::Timed), m_(m) {
+    }
+    struct Seen {
+        uint64_t now, instructions;
+        unsigned core;
+        uint32_t pc, offset, value;
+        unsigned size;
+        bool write;
+        bool operator==(const Seen&) const = default;
+    };
+    std::vector<Seen> log;
+    uint64_t next_event() const override {
+        return next_;
+    }
+    void sync(uint64_t now) override {
+        if (now >= next_) {
+            log.push_back({now, 0, 0, 0, ~0u, 0, 0, false});
+            next_ = counter_.until = sim::kNever;
+        }
+    }
+    const sim::common::FreeRunningCounter* free_running() const override {
+        return &counter_;
+    }
+    uint32_t read(uint32_t offset, unsigned size) override {
+        if (offset == kCounter) {
+            return static_cast<uint32_t>(counter_.value + ((host->now() - counter_.base) >> counter_.shift));
+        }
+        const auto v = static_cast<uint32_t>(host->now() * 0x9E3779B1u >> 3) & (~0u >> (32 - 8 * size));
+        note(offset, size, v, false);
+        if (offset == kClear) {
+            m_.set_irq(0, false);
+        }
+        return v;
+    }
+    void write(uint32_t offset, unsigned size, uint32_t value) override {
+        note(offset, size, value, true);
+        if (log.size() % 7 == 0) {
+            m_.set_irq(0, true);
+        } else if (log.size() % 11 == 0) {
+            next_ = host->now() + log.size() % 4;
+            counter_ = {kCounter, 1, counter_.value + 1000, host->now(), next_};
+        }
+    }
+
+   private:
+    void note(uint32_t offset, unsigned size, uint32_t value, bool write) {
+        const unsigned core = host->requester();
+        const CpuState& s = m_.core(core).state;
+        log.push_back({host->now(), s.instructions, core, s.pc, offset, value, size, write});
+    }
+    Machine& m_;
+    uint64_t next_ = sim::kNever;
+    sim::common::FreeRunningCounter counter_{kCounter, 1, 5, 0, sim::kNever};
+};
+
+TEST(device_sees_the_same_moment_on_every_engine) {
+    static constexpr uint32_t kProgram[] = {
+        0xE5904000,  // loop: ldr r4, [r0]
+        0xE5804004,  // str r4, [r0, #4]
+        0xE4905004,  // ldr r5, [r0], #4
+        0xE5E05001,  // strb r5, [r0, #1]!
+        0xE1D060F1,  // ldrsh r6, [r0, #1]
+        0xE15070D1,  // ldrsb r7, [r0, #-1]
+        0xE5A06003,  // str r6, [r0, #3]!
+        0xE2400008,  // sub r0, r0, #8
+        0xE0888005,  // add r8, r8, r5
+        0xE0888006,  // add r8, r8, r6
+        0xE0888007,  // add r8, r8, r7
+        0xE59B3100,  // ldr r3, [r11, #0x100]
+        0xE0888003,  // add r8, r8, r3
+        0xE02382E8,  // eor r8, r3, r8, ror #5  (no value read is ever shifted out)
+        0xE2599001,  // subs r9, r9, #1
+        0x1AFFFFEF,  // bne loop
+        0xEAFFFFFE,  // b .
+    };
+    static constexpr uint32_t kIrq[] = {
+        0xE59BA000,  // ldr r10, [r11]
+        0xE28CC001,  // add r12, r12, #1
+        0xE25EF004,  // subs pc, lr, #4
+    };
+    std::vector<Moment::Seen> expected;
+    CpuState end[2];
+    for (Engine e : kEngines) {
+        auto m = make(e, 2, 100);
+        auto dev = std::make_shared<Moment>(*m);
+        m->add(dev);
+        m->map(kDevice, 0x1000, *dev);
+        put(*m, kCode0, kProgram);
+        put(*m, kVectors + 0x18, kIrq);
+        put(*m, kCode1, kProgram);
+        for (unsigned k = 0; k < 2; ++k) {
+            CpuState& s = m->core(k).state;
+            s.r[0] = kDevice;
+            s.r[9] = 1000;
+            s.r[11] = kDevice + Moment::kClear;
+        }
+        m->core(0).state.cpsr &= ~kCpsrI;
+        m->run_until(30000);
+        if (e == Engine::Interpreter) {
+            expected = dev->log;
+            for (unsigned k = 0; k < 2; ++k) {
+                end[k] = m->core(k).state;
+                CHECK(end[k].r[9] == 0);
+            }
+            CHECK(end[0].r[12] > 20 && expected.size() > 14000);
+            continue;
+        }
+        CHECK_EQ(dev->log.size(), expected.size());
+        for (size_t i = 0; i < std::min(expected.size(), dev->log.size()); ++i) {
+            if (!(dev->log[i] == expected[i])) {
+                mctest::check(false, std::string(name(e)) + ": access " + std::to_string(i) + " differs");
+                break;
+            }
+        }
+        for (unsigned k = 0; k < 2; ++k) {
+            const CpuState& s = m->core(k).state;
+            CHECK(s.r == end[k].r && s.cycles == end[k].cycles && s.instructions == end[k].instructions);
+        }
+    }
+}
+
+// A free-running counter that jumps at each of its events, so a read that does not see one due is wrong.
+class Jumping final : public sim::common::MmioDevice {
+   public:
+    Jumping() : MmioDevice("jumping", sim::common::Timing::Timed) {
+    }
+    uint64_t next_event() const override {
+        return counter_.until;
+    }
+    void sync(uint64_t now) override {
+        while (now >= counter_.until) {
+            counter_ = {0, 1, counter_.value + 100000, counter_.until, counter_.until + 97};
+        }
+    }
+    const sim::common::FreeRunningCounter* free_running() const override {
+        return &counter_;
+    }
+    uint32_t read(uint32_t offset, unsigned) override {
+        asked++;
+        return offset == 0 ? static_cast<uint32_t>(counter_.value + ((host->now() - counter_.base) >> 1)) : 0;
+    }
+    void write(uint32_t, unsigned, uint32_t) override {
+    }
+    unsigned asked = 0;
+
+   private:
+    sim::common::FreeRunningCounter counter_{0, 1, 0, 0, 97};
+};
+
+TEST(free_running_counter_reads_the_same_on_every_engine) {
+    // The load is the last word of its page, so the last of its block, which can then end on the tick of an event.
+    static constexpr uint32_t kIntoPage = 0xFF8;
+    static constexpr uint32_t kProgram[] = {
+        0xE02382E8,  // loop: eor r8, r3, r8, ror #5
+        0xE5903000,  // ldr r3, [r0]
+        0xE2599001,  // subs r9, r9, #1
+        0x1AFFFFFB,  // bne loop
+        0xEAFFFFFE,  // b .
+    };
+    uint32_t expected[2] = {};
+    unsigned asked = 0;
+    for (Engine e : kEngines) {
+        auto m = make(e, 2, 1000);
+        auto dev = std::make_shared<Jumping>();
+        m->add(dev);
+        m->map(kDevice, 0x1000, *dev);
+        for (unsigned k = 0; k < 2; ++k) {
+            m->core(k).state.pc += kIntoPage;
+            put(*m, m->core(k).state.pc, kProgram);
+            m->core(k).state.r[0] = kDevice;
+            m->core(k).state.r[9] = 5000;
+        }
+        m->run_until(30000);
+        for (unsigned k = 0; k < 2; ++k) {
+            CHECK_EQ(m->core(k).state.r[9], 0u);
+            if (e == Engine::Interpreter) {
+                expected[k] = m->core(k).state.r[8];
+            }
+            CHECK_EQ(m->core(k).state.r[8], expected[k]);
+        }
+        if (e == Engine::Interpreter) {
+            asked = dev->asked;
+        } else if (e == Engine::Jit && sim::armv7::jit::host_supported()) {
+#if defined(__x86_64__)
+            CHECK(dev->asked < asked / 2);  // most were read without it, or this tests nothing
+#endif
+        }
+    }
+    CHECK_EQ(asked, 10000u);
 }
 
 TEST(data_watch_stops_after_the_access_that_hits_it) {

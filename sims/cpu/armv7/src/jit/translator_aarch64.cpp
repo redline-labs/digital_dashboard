@@ -7,6 +7,19 @@
 // N Z C V sit where the host's do (bits 31..28), and the two architectures agree on what an add, a subtract and a
 // subtract with carry do to them -- C is NOT borrow on both -- so the arithmetic runs on the host's flags and copies
 // them back, and a guest condition is the host condition two along in asmjit's numbering.
+//
+// A block keeps the CPSR and the guest registers it uses most in host registers, loaded at its body and written back at
+// every exit and around every step-helper call.
+//
+// AArch64's floating-point arithmetic, compares and conversions are ARM's to the bit (NaN propagation, the default NaN,
+// tininess before rounding) and its FPSR flags sit at the FPSCR's positions. The flags accumulate in the host's FPSR
+// across a block: a block with a VFP instruction clears it on entry and after each helper call (the host's own code
+// raises flags too), and ORs it into the guest's FPSCR wherever it hands the CpuState back. Advanced SIMD's mode is an
+// FPCR value on the host: a run of those instructions sets it and the next other instruction puts zero back, as does
+// every exit and helper call.
+#if defined(__aarch64__)
+
+#include <asmjit/a64.h>
 #include <asmjit/core.h>
 
 #include <algorithm>
@@ -16,15 +29,9 @@
 #include "armv7/cpu.h"
 #include "armv7/jit.h"
 #include "armv7/machine.h"
-#include "common/jit/jit_error.h"
-
-#if defined(__aarch64__)
-#include <asmjit/a64.h>
-#endif
+#include "jit/backend.h"
 
 namespace sim::armv7::jit {
-
-#if defined(__aarch64__)
 
 namespace {
 
@@ -1554,113 +1561,20 @@ bool host_supported() {
     return true;
 }
 
-std::unique_ptr<Block> translate(sim::jit::CodeMemory& memory, uint32_t key, uint32_t pa, std::vector<Insn> insns) {
-    auto block = std::make_unique<Block>();
-    block->key = key;
-    block->pa = pa;
-    block->insns = std::move(insns);
+Stubs emit_stubs(sim::jit::CodeMemory&, int32_t) {
+    return {};
+}
 
-    asmjit::CodeHolder code;
-    code.init(asmjit::Environment::host());
-    Translator t(code, *block);
+void emit(asmjit::CodeHolder& code, const Stubs&, Block& block, const uint8_t*, Offsets* offsets) {
+    Translator t(code, block);
     t.run();
-    if (code.flatten() != asmjit::Error::kOk) {
-        throw sim::jit::JitError("asmjit flatten failed");
-    }
-    const size_t size = code.code_size();
-    sim::jit::CodeMemory::WritableScope scope = memory.make_writable();
-    auto span = scope.allocate(size);
-    if (!span) {
-        return nullptr;
-    }
-    std::byte* runs_at = memory.executable_address(span->data());
-    if (code.relocate_to_base(uint64_t(reinterpret_cast<uintptr_t>(runs_at))) != asmjit::Error::kOk ||
-        code.copy_flattened_data(span->data(), size) != asmjit::Error::kOk) {
-        throw sim::jit::JitError("asmjit relocate/copy failed");
-    }
-    std::memcpy(&block->entry, &runs_at, sizeof(runs_at));
-    block->chain.key = key;
-    block->chain.pa_page = pa >> 12;
-    block->chain.count = block->count();
-    block->chain.body = runs_at + t.body_offset(code);
-    block->chain.block = block.get();
-    return block;
+    offsets->body = t.body_offset(code);
 }
 
-#else
-
-bool host_supported() {
-    return false;
-}
-
-std::unique_ptr<Block> translate(sim::jit::CodeMemory&, uint32_t, uint32_t, std::vector<Insn>) {
-    throw sim::jit::JitError("no armv7 JIT for this host");
-}
-
-#endif
-
-// ------------------------------------------------------------------------------------------------ the cache
-
-Block* JitCache::insert(uint32_t key, uint32_t pa, std::vector<Insn> insns) {
-    std::unique_ptr<Block> block = translate(memory_, key, pa, insns);
-    if (!block) {
-        clear();
-        collect();
-        memory_.reset();
-        stats.resets++;
-        block = translate(memory_, key, pa, std::move(insns));
-        if (!block) {
-            return nullptr;
-        }
-    }
-    stats.translated++;
-    stats.native += block->native;
-    stats.helpers += block->helpers;
-    Block* raw = block.get();
-    auto it = blocks_.find(key);
-    if (it != blocks_.end()) {
-        unlink(*it->second);
-        dropped_.push_back(std::move(it->second));
-        stats.dropped++;
-    }
-    blocks_[key] = std::move(block);
-    by_page_[pa >> 12].push_back(key);
-    table_[(key >> 1) & (kChainTableSize - 1)] = &raw->chain;
-    return raw;
-}
-
-void JitCache::unlink(const Block& block) {
-    ChainEntry*& slot = table_[(block.key >> 1) & (kChainTableSize - 1)];
-    if (slot == &block.chain) {
-        slot = nullptr;
-    }
-}
-
-void JitCache::drop_page(uint32_t page) {
-    auto it = by_page_.find(page);
-    if (it == by_page_.end()) {
-        return;
-    }
-    for (uint32_t key : it->second) {
-        auto b = blocks_.find(key);
-        if (b != blocks_.end() && (b->second->pa >> 12) == page) {
-            unlink(*b->second);
-            dropped_.push_back(std::move(b->second));
-            blocks_.erase(b);
-            stats.dropped++;
-        }
-    }
-    by_page_.erase(it);
-}
-
-void JitCache::clear() {
-    for (auto& [key, block] : blocks_) {
-        dropped_.push_back(std::move(block));
-        stats.dropped++;
-    }
-    blocks_.clear();
-    by_page_.clear();
-    std::fill(table_.begin(), table_.end(), nullptr);
+void enter(const Stubs&, const Block& block, uint32_t, Context& ctx) {
+    block.entry(&ctx);
 }
 
 }  // namespace sim::armv7::jit
+
+#endif

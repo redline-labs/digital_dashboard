@@ -33,6 +33,17 @@ class BusHost {
     ~BusHost() = default;
 };
 
+// A 32-bit register that is a counter running with time, which firmware spins on: for a tick in [base, until) it reads
+// as the low word of value + ((tick - base) >> shift), and reading it does nothing else. A machine may then read it
+// without asking the device, which keeps this up to date.
+struct FreeRunningCounter {
+    uint32_t offset = 0;  // of the register in the device's window
+    uint32_t shift = 0;
+    uint64_t value = 0;
+    uint64_t base = 0;
+    uint64_t until = 0;  // the device's next event at the latest; 0: ask the device
+};
+
 class MmioDevice : public Timed {
    public:
     explicit MmioDevice(std::string name, Timing timing = Timing::Passive) : Timed(std::move(name), timing) {
@@ -43,6 +54,11 @@ class MmioDevice : public Timed {
     // The value without side effects: the debugger's view. Defaults to read().
     virtual uint32_t peek(uint32_t offset, unsigned size) {
         return read(offset, size);
+    }
+
+    // The same one for as long as the device lives, or null.
+    virtual const FreeRunningCounter* free_running() const {
+        return nullptr;
     }
 
     // Set when the device is mapped or added to a machine.

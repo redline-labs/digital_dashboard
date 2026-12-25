@@ -56,7 +56,8 @@ uint64_t MpCore::global_counter(uint64_t now) const {
     if (!gt_enabled_ || now < gt_base_) {
         return gt_counter_;
     }
-    return gt_counter_ + (now - gt_base_) / (kPeriphDivider * (gt_prescaler_ + 1));
+    const uint64_t ticks = (now - gt_base_) / kPeriphDivider;
+    return gt_counter_ + (gt_prescaler_ == 0 ? ticks : ticks / (gt_prescaler_ + 1));  // (firmware spins on this)
 }
 
 uint64_t MpCore::global_compare_at(const PerCore& c) const {
@@ -72,6 +73,20 @@ uint64_t MpCore::global_compare_at(const PerCore& c) const {
 }
 
 uint64_t MpCore::next_event() const {
+    return next_event_;
+}
+
+void MpCore::timers_changed() {
+    static_assert(kPeriphDivider == 2);
+    next_event_ = earliest_timer();
+    global_timer_ = {.offset = kGlobalTimer,
+                     .shift = 1,
+                     .value = gt_counter_,
+                     .base = gt_base_,
+                     .until = gt_enabled_ && gt_prescaler_ == 0 ? next_event_ : 0};
+}
+
+uint64_t MpCore::earliest_timer() const {
     uint64_t next = kNever;
     for (unsigned k = 0; k < cores_; ++k) {
         const PerCore& c = core_[k];
@@ -81,7 +96,10 @@ uint64_t MpCore::next_event() const {
 }
 
 void MpCore::sync(uint64_t now) {
-    run_timers(now);
+    if (now >= next_event_) {
+        run_timers(now);
+        timers_changed();
+    }
 }
 
 // Every event due by `now`, in time order (a timer that reloads may be due more than once).
@@ -142,7 +160,7 @@ void MpCore::run_timers(uint64_t now) {
 uint32_t MpCore::timer_read(unsigned core, uint32_t offset) {
     PerCore& c = core_[core];
     Timer& t = offset < 0x20 ? c.timer : c.watchdog;
-    const uint64_t now = host ? host->now() : 0;
+    const uint64_t now = m_.now();
     switch (offset & 0x1F) {
         case 0x00:
             return t.load;
@@ -163,7 +181,7 @@ void MpCore::timer_write(unsigned core, uint32_t offset, uint32_t value) {
     PerCore& c = core_[core];
     const bool watchdog = offset >= 0x20;
     Timer& t = watchdog ? c.watchdog : c.timer;
-    const uint64_t now = host ? host->now() : 0;
+    const uint64_t now = m_.now();
     switch (offset & 0x1F) {
         case 0x00:  // load: also the counter
             t.load = value;
@@ -208,7 +226,7 @@ void MpCore::timer_write(unsigned core, uint32_t offset, uint32_t value) {
 
 uint32_t MpCore::global_timer_read(unsigned core, uint32_t offset) {
     PerCore& c = core_[core];
-    const uint64_t now = host ? host->now() : 0;
+    const uint64_t now = m_.now();
     switch (offset) {
         case 0x00:
             return static_cast<uint32_t>(global_counter(now));
@@ -231,7 +249,7 @@ uint32_t MpCore::global_timer_read(unsigned core, uint32_t offset) {
 
 void MpCore::global_timer_write(unsigned core, uint32_t offset, uint32_t value) {
     PerCore& c = core_[core];
-    const uint64_t now = host ? host->now() : 0;
+    const uint64_t now = m_.now();
     // the counter is re-based on every write that could change its rate or value, so it never jumps
     gt_counter_ = global_counter(now);
     gt_base_ = now;
@@ -632,7 +650,7 @@ void MpCore::scu_write(uint32_t offset, uint32_t value) {
 // ------------------------------------------------------------------------------------------------ the bus
 
 uint32_t MpCore::read_word(uint32_t offset, bool side_effects) {
-    const unsigned core = std::min(host ? host->requester() : 0u, cores_ - 1);
+    const unsigned core = std::min(m_.requester(), cores_ - 1);
     if (offset < kCpuInterface) return scu_read(offset - kScu);
     if (offset < kGlobalTimer) return cpu_interface_read(core, offset - kCpuInterface, side_effects);
     if (offset < kGlobalTimer + 0x20) return global_timer_read(core, offset - kGlobalTimer);
@@ -644,11 +662,19 @@ uint32_t MpCore::read_word(uint32_t offset, bool side_effects) {
 }
 
 void MpCore::write_word(uint32_t offset, uint32_t value) {
-    const unsigned core = std::min(host ? host->requester() : 0u, cores_ - 1);
+    const unsigned core = std::min(m_.requester(), cores_ - 1);
     if (offset < kCpuInterface) return scu_write(offset - kScu, value);
     if (offset < kGlobalTimer) return cpu_interface_write(core, offset - kCpuInterface, value);
-    if (offset < kGlobalTimer + 0x20) return global_timer_write(core, offset - kGlobalTimer, value);
-    if (in(offset, kPrivateTimers, kPrivateTimers + 0x40)) return timer_write(core, offset - kPrivateTimers, value);
+    if (offset < kGlobalTimer + 0x20) {
+        global_timer_write(core, offset - kGlobalTimer, value);
+        timers_changed();
+        return;
+    }
+    if (in(offset, kPrivateTimers, kPrivateTimers + 0x40)) {
+        timer_write(core, offset - kPrivateTimers, value);
+        timers_changed();
+        return;
+    }
     if (in(offset, kDistributor, kDistributor + 0x1000)) return distributor_write(core, offset - kDistributor, value);
     sim::model_gap::warn(unmodelled_register, (offset / 4) % 0x800,
                          "mpcore: register 0x{:04x} written (0x{:x}), not modelled", offset, value);
@@ -702,6 +728,7 @@ void MpCore::reset() {
     gt_prescaler_ = 0;
     gt_counter_ = 0;
     gt_base_ = 0;
+    timers_changed();
     for (unsigned k = 0; k < cores_; ++k) {
         m_.set_irq(k, false);
     }
@@ -746,6 +773,7 @@ void MpCore::load(const uint8_t*& in) {
     common::get_value(in, gt_prescaler_);
     common::get_value(in, gt_counter_);
     common::get_value(in, gt_base_);
+    timers_changed();
     for (unsigned k = 0; k < cores_; ++k) {
         m_.set_irq(k, signalled_[k]);
     }
