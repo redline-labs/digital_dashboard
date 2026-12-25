@@ -1,4 +1,4 @@
-// The whole dump against pdm32_sim serve, reached the way a remote unit is: a zenoh: channel onto the topics the
+// The whole dump against sim serve pdm32, reached the way a remote unit is: a zenoh: channel onto the topics the
 // simulator's bus is bridged to. The blocks that come back must be the images the simulator loaded, the unit's
 // flash must be untouched (nothing programmed, nothing erased), and only read-only requests may have gone out.
 // Skips without the firmware image or a zenoh session.

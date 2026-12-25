@@ -1,5 +1,5 @@
 // The simulated BD992 as host/server.h serves it: the board, its debug target and session (host/debug), and what
-// `bd992_sim serve`'s config may say: two CAN ports, CAN1 (the PS's CAN 0) on can0 by default and CAN2 (CAN 1) off
+// `sim serve bd992`'s config may say: two CAN ports, CAN1 (the PS's CAN 0) on can0 by default and CAN2 (CAN 1) off
 // until named; the .timg, the flash file, symbol files and the engine; and `forward`, host ports to the receiver's Ethernet
 // ("5017:5017"), which reaches the host through a gateway that leases it 10.0.2.15.
 //

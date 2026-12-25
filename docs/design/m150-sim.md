@@ -60,7 +60,7 @@ another, so an edit that leaves a dangling reference fails the build's tests.
 | 1. Shared infrastructure, the PDM moved onto it | Done: `sims/common` `Timed`/`Schedule`, `sims/host`, the PDM on them with its tests, serve and the MCP tools unchanged. |
 | 2. `sims/cpu/e200` interpreter and JIT | Done: the core, MMU, SPE and machine with interpreter, block and AArch64 JIT engines; tests from programs assembled in the tests, and the engines held to the interpreter on random programs. |
 | 3. `sims/soc/mpc55xx` and the M150 board | Done: the MPC5554 (boot ROM's reset work, INTC, FlexCAN A-C, eSCI A, stubs); a bare image assembled in the test echoes CAN frames by interrupt. |
-| 4a. `m150_sim run` | Done: an outside image (an MVP kernel with an M1 application built by M1 Build) boots, transmits on CAN A and answers what it receives, identically on every engine; `m150_test_boot` skips without `M150_IMAGE`. |
-| 4b. `m150_sim serve` | Done: CAN1-3 (FlexCAN A-C) through `sims/host`, CAN1 on `vehicle/can0` by default and the others off until named; `status`, `console` and stepped `run`; `m150_test_serve` over zenoh. |
+| 4a. `sim run m150` | Done: an outside image (an MVP kernel with an M1 application built by M1 Build) boots, transmits on CAN A and answers what it receives, identically on every engine; `m150_test_boot` skips without `M150_IMAGE`. |
+| 4b. `sim serve m150` | Done: CAN1-3 (FlexCAN A-C) through `sims/host`, CAN1 on `vehicle/can0` by default and the others off until named; `status`, `console` and stepped `run`; `m150_test_serve` over zenoh. |
 | 5a. JIT speed | Done: block chaining, register caching, flag-based compares and direct SPE calls (15 to 24 times real time on integer code). |
 | 5b. Next | An x86-64 JIT backend; the I/O resources from the topology driven by a plant; Ethernet (XCP on UDP, mDNS) served by the simulator. |

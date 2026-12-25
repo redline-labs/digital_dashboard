@@ -10,30 +10,41 @@ are the keypad's.
 
 The tools act on the simulator that is running. A simulator is launched like
 anything else -- app_launch(app="pdm32_sim", ...) -- and at most one of each
-runs: its CAN ports are bus topics, and a second device on vehicle/can0 would be
-two devices answering as one. With both simulators running, the tools ask which
-(app_call reaches either by name).
+runs: a second one would be two of the same device answering as one. Different
+boards run together, on one bus as in a car; every tool then takes `board` to say
+which one is meant.
 """
 
 from __future__ import annotations
 
+import functools
+import inspect
 import json
+from contextvars import ContextVar
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
 from .client import AgentError
-from .supervisor import LaunchError
-
-SIMULATORS = ("pdm32_sim", "m150_sim", "bd992_sim", "grayhill3k_sim", "blackbox_sim")
+from .supervisor import SIMULATORS, LaunchError
 
 # The server's _call, _fail and the running apps, set by register(): this module is imported by it, not the other
 # way round.
 _server: dict[str, Any] = {}
 
 
+# The simulator the current call names, if it does (with_board).
+_board: ContextVar[str | None] = ContextVar("sim_board", default=None)
+
+
 def target() -> str:
-    """The simulator the tools act on: the one running."""
+    """The simulator the tools act on: the one named, else the one running."""
+    named = _board.get()
+    if named is not None:
+        app = named if named.endswith("_sim") else f"{named}_sim"
+        if app not in SIMULATORS:
+            raise LaunchError(f"No board '{named}'. Known: {', '.join(a.removesuffix('_sim') for a in SIMULATORS)}")
+        return app
     running = [app for app in _server["running"]() if app in SIMULATORS]
     if not running:
         raise LaunchError(
@@ -41,8 +52,7 @@ def target() -> str:
         )
     if len(running) > 1:
         raise LaunchError(
-            f"Both {' and '.join(sorted(running))} are running; the sim_* tools need one. "
-            "Quit one, or use app_call(app=..., method=...)."
+            f"{' and '.join(sorted(running))} are running; pass board= to say which one you mean."
         )
     return running[0]
 
@@ -343,6 +353,27 @@ TOOLS = (
 )
 
 
+def with_board(tool):
+    """`tool` with one more parameter, `board`: which simulator it acts on. Added here rather than written into each
+    tool, so that none can be without it."""
+
+    @functools.wraps(tool)
+    def wrapped(*args: Any, board: str | None = None, **kwargs: Any) -> str:
+        token = _board.set(board)
+        try:
+            return tool(*args, **kwargs)
+        finally:
+            _board.reset(token)
+
+    description = "Which simulator, when more than one runs: " + ", ".join(a.removesuffix("_sim") for a in SIMULATORS)
+    annotation = Annotated[str | None, Field(description=description)]
+    signature = inspect.signature(tool, eval_str=True)
+    board = inspect.Parameter("board", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=annotation)
+    wrapped.__signature__ = signature.replace(parameters=[*signature.parameters.values(), board])
+    wrapped.__annotations__ = {**inspect.get_annotations(tool, eval_str=True), "board": annotation}
+    return wrapped
+
+
 def register(mcp, call, fail, running) -> None:
     """Adds the sim_* tools to `mcp`. `call(app, method, params)`, `fail(exc)` and `running()` (the apps running)
     are the server's."""
@@ -350,4 +381,4 @@ def register(mcp, call, fail, running) -> None:
     _server["fail"] = fail
     _server["running"] = running
     for tool in TOOLS:
-        mcp.tool()(tool)
+        mcp.tool()(with_board(tool))

@@ -82,6 +82,10 @@ class AppSpec:
     pickable: bool = True
 
 
+# Every simulated board is this one executable, which runs one of them per process: `sim serve BOARD`. Each is an app of
+# its own here, so different boards run side by side.
+SIM_BINARY = "sims/app/sim"
+
 APPS: dict[str, AppSpec] = {
     "dashboard": AppSpec(
         binaries=("apps/dashboard/dashboard",),
@@ -132,7 +136,7 @@ APPS: dict[str, AppSpec] = {
         default_args=("--simulate",),
     ),
     "pdm32_sim": AppSpec(
-        binaries=("sims/boards/pdm32/pdm32_sim",),
+        binaries=(SIM_BINARY,),
         # It answers JSON-RPC on --mcp, but with simulator methods (sim_* tools,
         # app_call), not ui_/input_ ones; it has no widgets.
         controllable=True,
@@ -142,10 +146,10 @@ APPS: dict[str, AppSpec] = {
         # extra_args=["--firmware", path]. A scenario sets up loads and inputs:
         # extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"].
         # Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve",),
+        default_args=("serve", "pdm32"),
     ),
     "m150_sim": AppSpec(
-        binaries=("sims/boards/m150/m150_sim",),
+        binaries=(SIM_BINARY,),
         # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
         controllable=True,
         pickable=False,
@@ -153,20 +157,20 @@ APPS: dict[str, AppSpec] = {
         # Needs a flash image built outside the tree: M150_IMAGE in the server's environment, or
         # extra_args=["--image", path]; ["--symbols", "kernel.elf,app.elf"] for names. Add "--stepped" for time
         # that moves only on sim_run / sim_step.
-        default_args=("serve",),
+        default_args=("serve", "m150"),
     ),
     "bd992_sim": AppSpec(
-        binaries=("sims/boards/bd992/bd992_sim",),
+        binaries=(SIM_BINARY,),
         # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
         controllable=True,
         pickable=False,
         ready_marker="AGENT_READY",
         # Needs the vendor's .timg, kept outside the tree: BD992_TIMG in the server's environment, or
         # extra_args=["--timg", path]. Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve",),
+        default_args=("serve", "bd992"),
     ),
     "grayhill3k_sim": AppSpec(
-        binaries=("sims/boards/grayhill3k/grayhill3k_sim",),
+        binaries=(SIM_BINARY,),
         # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
         controllable=True,
         pickable=False,
@@ -174,19 +178,22 @@ APPS: dict[str, AppSpec] = {
         # Needs the images read off a keypad, kept outside the tree: GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM in the
         # server's environment, or extra_args=["--flash", path, "--eeprom", path]; ["--variant", "12"] for another
         # board than the 15-key one. Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve",),
+        default_args=("serve", "grayhill3k"),
     ),
     "blackbox_sim": AppSpec(
-        binaries=("sims/boards/blackbox/blackbox_sim",),
+        binaries=(SIM_BINARY,),
         # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
         controllable=True,
         pickable=False,
         ready_marker="AGENT_READY",
         # Needs the flash read off a unit, kept outside the tree: BLACKBOX_DUMP in the server's environment, or
         # extra_args=["--dump", directory]. Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve",),
+        default_args=("serve", "blackbox"),
     ),
 }
+
+
+SIMULATORS: tuple[str, ...] = tuple(name for name, spec in APPS.items() if spec.binaries == (SIM_BINARY,))
 
 
 def spec_for(app: AppName) -> AppSpec:
@@ -273,7 +280,7 @@ def binary_for(app: AppName) -> pathlib.Path:
 
     raise LaunchError(
         f"No {app} binary found. Looked in: {', '.join(str(c) for c in candidates)}. "
-        f"Build it first: cmake --build {build} --target {app}"
+        f"Build it first: cmake --build {build} --target {candidates[0].name}"
     )
 
 

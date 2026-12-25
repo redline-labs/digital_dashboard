@@ -1,4 +1,4 @@
-// `m150_sim serve` in-process, on a real zenoh session and an image built outside the tree: the application's 0x123
+// `sim serve m150` in-process, on a real zenoh session and an image built outside the tree: the application's 0x123
 // arrives on CAN1's rx topic every 10 ms, an LTC frame published on its tx topic reaches the application and changes
 // what it sends, and the methods answer from the running simulation. Skips without M150_IMAGE or a zenoh session.
 #include <unistd.h>

@@ -1,4 +1,4 @@
-// `blackbox_sim serve` in-process, on a real zenoh session, in real time: the box's frames arrive on its rx topic at the rate the
+// `sim serve blackbox` in-process, on a real zenoh session, in real time: the box's frames arrive on its rx topic at the rate the
 // real one sends them, and a target published on its tx topic is received. Skips without BLACKBOX_DUMP or a zenoh session.
 #include <unistd.h>
 

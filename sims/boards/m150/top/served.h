@@ -1,5 +1,5 @@
 // The simulated M150 as host/server.h serves it: the board, its debug target and session (host/debug), and what
-// `m150_sim serve`'s config may say: three CAN ports, CAN1 (FlexCAN A) on can0 by default and CAN2/CAN3 (FlexCAN B,
+// `sim serve m150`'s config may say: three CAN ports, CAN1 (FlexCAN A) on can0 by default and CAN2/CAN3 (FlexCAN B,
 // C) off until named; the image, its symbol files and the engine.
 //
 // Which FlexCAN drives which connector pair is not known; A, B, C are taken as CAN1, CAN2, CAN3.

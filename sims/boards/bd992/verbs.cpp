@@ -1,4 +1,4 @@
-#include "verbs.h"
+#include "bd992/verbs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -241,7 +241,7 @@ int runRun(::cli::Context& context) {
     const std::string timg = firmware_path(context.stringOr("timg", ""), flash);
     const auto engine = bd992::parse_engine(context.stringOr("engine", "jit"));
     if ((timg.empty() && flash.empty()) || !engine) {
-        std::fprintf(stderr, "bd992_sim run: %s\n", timg.empty() ? "no .timg" : "engine: not interp, block or jit");
+        std::fprintf(stderr, "sim run bd992: %s\n", timg.empty() ? "no .timg" : "engine: not interp, block or jit");
         return ::cli::kUsage;
     }
     bd992::BoardConfig config;

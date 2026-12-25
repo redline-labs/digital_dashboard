@@ -1,4 +1,4 @@
-#include "verbs.h"
+#include "m150/verbs.h"
 
 #include <chrono>
 #include <cstdio>
@@ -124,7 +124,7 @@ int runRun(::cli::Context& context) {
     const std::string image = image_or_env(context.stringOr("image", ""));
     const auto engine = ::sim::m150::parse_engine(context.stringOr("engine", "jit"));
     if (image.empty() || !engine) {
-        std::fprintf(stderr, "m150_sim run: %s\n", image.empty() ? "no image" : "engine: not interp, block or jit");
+        std::fprintf(stderr, "sim run m150: %s\n", image.empty() ? "no image" : "engine: not interp, block or jit");
         return ::cli::kUsage;
     }
     e200::MachineConfig cfg;

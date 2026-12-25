@@ -1,5 +1,5 @@
 # The Turbosmart Black Box (TS-0305-1001, an electronic wastegate controller), emulated: its XC2331D
-# (sims/soc/xc2300d), the settings EEPROM, the analog, PWM and serial inputs, `blackbox_sim run` and `blackbox_sim serve`
+# (sims/soc/xc2300d), the settings EEPROM, the analog, PWM and serial inputs, and its verbs
 # (docs/sims/blackbox.md).
 #
 # No target code is in the tree: the flash it runs is read off a unit and kept outside.
@@ -16,8 +16,9 @@ target_link_libraries(blackbox_board PUBLIC xc2300d sim_spi_eeprom)
 add_library(blackbox_top STATIC top/served.cpp top/target.cpp)
 target_link_libraries(blackbox_top PUBLIC blackbox_board sim_host)
 
-add_executable(blackbox_sim main.cpp verbs.cpp)
-target_link_libraries(blackbox_sim PRIVATE blackbox_top core cli node_health zenoh_pub_sub)
+# Its part of the `sim` executable (sims/app).
+add_library(blackbox_verbs STATIC verbs.cpp)
+target_link_libraries(blackbox_verbs PUBLIC blackbox_top core cli node_health zenoh_pub_sub)
 
 # The board with small programs written in the tests: no image needed.
 add_executable(blackbox_test_board tests/test_board.cpp)

@@ -1,4 +1,4 @@
-// `pdm32_sim serve` in-process, on a real zenoh session and the real firmware: the PDM's data stream arrives on the
+// `sim serve pdm32` in-process, on a real zenoh session and the real firmware: the PDM's data stream arrives on the
 // rx topic at its configured rate, a frame published on the tx topic reaches the PDM, and the agent methods answer
 // from the simulation's thread while it runs in real time. Skips without the firmware image or a zenoh session.
 #include <unistd.h>

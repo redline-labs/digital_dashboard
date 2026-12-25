@@ -49,7 +49,8 @@ select, form, set_fields, reset, submit (returns a call_id), result, history.
 map_server is a supervised NODE: launch it, read it with app_logs, quit it, and
 nothing else -- it is headless and has no control socket.
 
-SIMULATORS stand in for hardware. pdm32_sim runs MoTeC's PDM32 firmware on an
+SIMULATORS stand in for hardware. Different boards run together (one of each):
+the sim_* tools then need board="pdm32" to say which. pdm32_sim runs MoTeC's PDM32 firmware on an
 emulated MCU and puts its CAN on the bus exactly where can_bridge would put a
 real PDM's (vehicle/can0/rx, /tx), so motec_pdm, scope and the dashboard cannot
 tell the difference. It needs the firmware image (PDM_FIRMWARE_HEX, or

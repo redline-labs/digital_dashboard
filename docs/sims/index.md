@@ -16,6 +16,19 @@ Simulators run on a workstation and never ship, like `tools/`. The firmware they
 run belongs to the device's maker and is never in the tree: each simulator's page
 says where it looks for it.
 
+They are one executable, `build/sims/app/sim`, which runs one board per process:
+
+```
+sim list                    the boards
+sim serve pdm32 [options]   the board on the bus, its CAN on zenoh
+sim run pdm32 [options]     the board for a while, from the command line
+sim serve pdm32 --help      that board's options
+```
+
+On the bus, in health topics and to an agent's `app_launch`, a board goes by the
+name in the table (`pdm32_sim`). Different boards can run at the same time; the
+MCP `sim_*` tools then take `board` to say which one is meant.
+
 | Simulator | Stands in for | Needs | Page |
 |---|---|---|---|
 | `pdm32_sim` | A MoTeC PDM32 power distribution module on a CAN bus, as `can_bridge` would put a real one on `vehicle/can0`. | the PDM32 application image from PDM Manager | [pdm32_sim](pdm32.html) |

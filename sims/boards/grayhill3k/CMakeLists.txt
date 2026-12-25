@@ -1,5 +1,5 @@
 # The Grayhill 3K CANopen keypad, emulated: its ATmega32C1 (sims/soc/atmega32c1), the keys and the indicators on its
-# board, `grayhill3k_sim run` and `grayhill3k_sim serve` (docs/sims/grayhill3k.md).
+# board, and its verbs (docs/sims/grayhill3k.md).
 #
 # No target code is in the tree: the images it runs are read off a keypad (tools/grayhill_flash_dump) and kept outside.
 #
@@ -15,8 +15,9 @@ target_link_libraries(grayhill3k_board PUBLIC atmega32c1)
 add_library(grayhill3k_top STATIC top/served.cpp top/target.cpp)
 target_link_libraries(grayhill3k_top PUBLIC grayhill3k_board sim_host)
 
-add_executable(grayhill3k_sim main.cpp verbs.cpp)
-target_link_libraries(grayhill3k_sim PRIVATE grayhill3k_top core cli node_health zenoh_pub_sub)
+# Its part of the `sim` executable (sims/app).
+add_library(grayhill3k_verbs STATIC verbs.cpp)
+target_link_libraries(grayhill3k_verbs PUBLIC grayhill3k_top core cli node_health zenoh_pub_sub)
 
 # The board with small programs assembled in the tests: no image needed.
 add_executable(grayhill3k_test_board tests/test_board.cpp)

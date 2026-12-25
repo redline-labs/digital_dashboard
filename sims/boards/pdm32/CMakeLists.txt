@@ -60,11 +60,9 @@ target_link_libraries(pdm32_sim_core
         core
 )
 
-add_executable(pdm32_sim
-    main.cpp
-    verbs.cpp
-)
-target_link_libraries(pdm32_sim PRIVATE pdm32_sim_core sim_host core cli node_health zenoh_pub_sub)
+# Its part of the `sim` executable (sims/app).
+add_library(pdm32_verbs STATIC verbs.cpp)
+target_link_libraries(pdm32_verbs PUBLIC pdm32_sim_core sim_host core cli node_health zenoh_pub_sub)
 
 # ---------------------------------------------------------------------- tests
 
@@ -107,7 +105,7 @@ if(Python3_FOUND)
     set_tests_properties(pdm32_test_layers PROPERTIES LABELS "pdm32;unit")
 endif()
 
-# The sim_* MCP tools against this build's pdm32_sim, through the supervisor
+# The sim_* MCP tools against this build's `sim`, through the supervisor
 # (tools/mcp_dashboard/tests), and the other boards' simulators. Needs uv; each skips
 # without its image.
 find_program(UV_PROGRAM uv)
@@ -116,7 +114,7 @@ if(UV_PROGRAM)
         COMMAND ${UV_PROGRAM} run --with pytest pytest -q tests
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tools/mcp_dashboard)
     set_tests_properties(pdm32_test_mcp PROPERTIES LABELS "pdm32;slow"
-        ENVIRONMENT "REDLINE_BUILD_DIR=${CMAKE_BINARY_DIR};${_pdm32_firmware_env};PUB_SUB_NO_DISCOVERY=1;M150_IMAGE=${M150_IMAGE};M150_SYMBOLS=${M150_SYMBOLS};GRAYHILL3K_FLASH=${GRAYHILL3K_FLASH};GRAYHILL3K_EEPROM=${GRAYHILL3K_EEPROM}")
+        ENVIRONMENT "REDLINE_BUILD_DIR=${CMAKE_BINARY_DIR};${_pdm32_firmware_env};PUB_SUB_NO_DISCOVERY=1;M150_IMAGE=${M150_IMAGE};M150_SYMBOLS=${M150_SYMBOLS};GRAYHILL3K_FLASH=${GRAYHILL3K_FLASH};GRAYHILL3K_EEPROM=${GRAYHILL3K_EEPROM};BLACKBOX_DUMP=${BLACKBOX_DUMP}")
 endif()
 
 # The engines on the real firmware. A measurement, not a test.

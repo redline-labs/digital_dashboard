@@ -12,7 +12,7 @@ nav_order: 3
 electronic wastegate controller) on an emulated Infineon XC2331D
 ([c166](c166.html), [xc2300d](xc2300d.html)), with its settings EEPROM, its
 analog and PWM inputs and the serial port behind its USB connector.
-`blackbox_sim serve` puts its CAN on zenoh where `can_bridge` would put a real
+`sim serve blackbox` puts its CAN on zenoh where `can_bridge` would put a real
 unit's.
 
 It needs the flash read off a unit. That belongs to the device's maker and is
@@ -25,7 +25,7 @@ position stays where an agent puts it.
 
 ```bash
 export BLACKBOX_DUMP=/path/to/dump    # flash_C00000.bin, flash_C10000.bin, ...
-build/sims/boards/blackbox/blackbox_sim serve
+build/sims/app/sim serve blackbox
 ```
 
 | Verb | What it does |

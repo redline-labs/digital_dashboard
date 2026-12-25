@@ -15,7 +15,7 @@ import pytest
 
 from redline_mcp import server as srv
 from redline_mcp import sim_tools as sim
-from redline_mcp.supervisor import LaunchError, binary_for
+from redline_mcp.supervisor import APPS, SIMULATORS, LaunchError, binary_for
 
 FIRMWARE = os.environ.get("PDM_FIRMWARE_HEX") or os.path.expanduser("~/src/motec/MoTeC/PDM Manager/1.9/pdm.hex")
 
@@ -345,3 +345,30 @@ def test_blackbox_frames_inputs_and_the_debugger(blackbox_stepped):
     before = j(sim.sim_registers())
     assert j(sim.sim_step(count=2))["reason"] == "step"
     assert j(sim.sim_registers()) != before
+
+
+# ---------------------------------------------------------------------------- two boards at once
+
+
+@needs_grayhill3k
+@needs_blackbox
+def test_two_boards_run_together_and_board_says_which(grayhill3k_stepped, blackbox_stepped):
+    run, registers, status = (sim.with_board(t) for t in (sim.sim_run, sim.sim_registers, sim.sim_status))
+    # Neither is meant unless it is named.
+    assert "pass board=" in status()
+    before = {b: j(status(board=b))["t"] for b in ("grayhill3k", "blackbox")}
+    j(run(seconds=0.25, board="blackbox"))
+    j(run(seconds=0.5, board="grayhill3k"))
+    assert "psw" in j(registers(board="blackbox"))
+    assert "r31" in j(registers(board="grayhill3k_sim"))
+    # Each kept its own time, and naming one did not outlast the call.
+    assert abs(j(status(board="blackbox"))["t"] - before["blackbox"] - 0.25) < 0.01
+    assert abs(j(status(board="grayhill3k"))["t"] - before["grayhill3k"] - 0.5) < 0.01
+    assert "pass board=" in status()
+    assert "No board 'nope'" in status(board="nope")
+
+
+def test_every_simulator_is_the_one_executable():
+    assert {"pdm32_sim", "blackbox_sim"} <= set(SIMULATORS)
+    for app in SIMULATORS:
+        assert APPS[app].default_args == ("serve", app.removesuffix("_sim"))

@@ -63,7 +63,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("timg", type=Path)
     ap.add_argument("--count", type=int, default=200_000, help="instructions to compare")
-    ap.add_argument("--sim", type=Path, default=Path("build/sims/boards/bd992/bd992_sim"))
+    ap.add_argument("--sim", type=Path, default=Path("build/sims/app/sim"))
     ap.add_argument("--qemu", default="qemu-system-arm")
     ap.add_argument("--timeout", type=float, default=120.0, help="seconds QEMU is given")
     ap.add_argument("--keep", type=Path, help="keep the work files in this directory")
@@ -83,7 +83,7 @@ def main() -> int:
     (work / "fsbl.bin").write_bytes(flash[source : source + length])
 
     subprocess.run(
-        [str(args.sim), "run", str(args.timg), "--trace", str(work / "sim.trace"), "--trace-count", str(args.count)],
+        [str(args.sim), "run", "bd992", str(args.timg), "--trace", str(work / "sim.trace"), "--trace-count", str(args.count)],
         check=True,
         stdout=subprocess.DEVNULL,
     )

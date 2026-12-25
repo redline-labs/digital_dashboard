@@ -9,6 +9,7 @@
 #   devices/ the parts on a PCB: a flash, a sensor
 #   host/    the serve loop, the zenoh bridge and the debugger every board shares
 #   boards/  a whole product: its SoC, the parts on the PCB, and what is wired to them
+#   app/     `sim`, the one executable: a table of the boards
 add_subdirectory(common)
 add_subdirectory(cpu/hc08)
 add_subdirectory(cpu/e200)
@@ -32,3 +33,4 @@ add_subdirectory(boards/m150)
 add_subdirectory(boards/grayhill3k)
 add_subdirectory(boards/bd992)
 add_subdirectory(boards/blackbox)
+add_subdirectory(app)

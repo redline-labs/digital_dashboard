@@ -1,4 +1,4 @@
-// `grayhill3k_sim serve` in-process, on a real zenoh session: the keypad's frames arrive on its rx topic, an NMT start
+// `sim serve grayhill3k` in-process, on a real zenoh session: the keypad's frames arrive on its rx topic, an NMT start
 // published on its tx topic makes it operational, and a key pressed through the agent methods comes out as a button
 // report, in real time. Skips without GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM or a zenoh session.
 #include <unistd.h>

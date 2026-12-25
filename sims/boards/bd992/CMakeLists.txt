@@ -1,5 +1,5 @@
 # The Trimble BD992 (a GNSS receiver on a Zynq-7010), emulated: the board (sims/soc/zynq7000 on sims/cpu/armv7, the
-# flash, the parts on its I2C bus, the programmable logic as far as the firmware needs it) and `bd992_sim run`.
+# flash, the parts on its I2C bus, the programmable logic as far as the firmware needs it) and its verbs.
 #
 # No firmware is in the tree: the .timg it runs is the vendor's, kept outside it (BD992_TIMG).
 #
@@ -15,8 +15,9 @@ target_link_libraries(bd992_sim_board PUBLIC zynq7000 sim_spi_nor sim_ns16550 si
 add_library(bd992_sim_top STATIC top/served.cpp top/target.cpp)
 target_link_libraries(bd992_sim_top PUBLIC bd992_sim_board sim_host sim_host_net)
 
-add_executable(bd992_sim main.cpp verbs.cpp)
-target_link_libraries(bd992_sim PRIVATE bd992_sim_top core cli node_health zenoh_pub_sub)
+# Its part of the `sim` executable (sims/app).
+add_library(bd992_verbs STATIC verbs.cpp)
+target_link_libraries(bd992_verbs PUBLIC bd992_sim_top core cli node_health zenoh_pub_sub)
 
 add_executable(bd992_sim_test_board tests/test_board.cpp)
 target_link_libraries(bd992_sim_test_board PRIVATE bd992_sim_board sim_timg_synthetic mctest)

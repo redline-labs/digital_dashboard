@@ -10,7 +10,7 @@ nav_order: 1
 
 `pdm32_sim` runs a MoTeC PDM32's application firmware on an emulated
 MC68HC908GZ60, with the PDM's 32 output switches, 23 inputs, the loads on its
-connector, and its CAN port. `pdm32_sim serve` puts that CAN port on zenoh
+connector, and its CAN port. `sim serve pdm32` puts that CAN port on zenoh
 exactly where `can_bridge` would put a real PDM's bus, so
 [motec_pdm](../nodes/index.html), scope, the dashboard and `inspect` see a PDM
 and cannot tell that it is not one.
@@ -22,7 +22,7 @@ It needs the PDM32 application image (`pdm.hex`) that ships with PDM Manager
 
 ```bash
 export PDM_FIRMWARE_HEX="$HOME/src/motec/MoTeC/PDM Manager/1.9/pdm.hex"
-build/sims/boards/pdm32/pdm32_sim serve --scenario sims/boards/pdm32/scenarios/short_output.json
+build/sims/app/sim serve pdm32 --scenario sims/boards/pdm32/scenarios/short_output.json
 ```
 
 The PDM boots, reads its configuration, and starts its data stream: messages
@@ -86,7 +86,7 @@ turns an output on, the output is then shorted, and the firmware reports the
 fault on its stream.
 
 ```bash
-build/sims/boards/pdm32/pdm32_sim run sims/boards/pdm32/scenarios/short_output.json
+build/sims/app/sim run pdm32 sims/boards/pdm32/scenarios/short_output.json
 ```
 
 ## What is real and what is not

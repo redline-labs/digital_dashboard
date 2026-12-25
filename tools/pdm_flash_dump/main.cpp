@@ -3,7 +3,7 @@
 //   pdm_flash_dump dump --channel pcan:0 --out dumps/unit/            a unit on an adapter here
 //   pdm_flash_dump dump --channel socketcan:can0 --out dumps/unit/    the same through Linux SocketCAN
 //   pdm_flash_dump dump --channel zenoh:vehicle/can0 --out dumps/x/   a bus bridged onto zenoh: can_bridge on a
-//                                                                     vehicle, or pdm32_sim serve
+//                                                                     vehicle, or sim serve pdm32
 //   pdm_flash_dump cal-header dumps/unit/current_cal.bin > sims/boards/pdm32/config/current_cal_dumped.h
 //
 // The PDM runs at 1 Mbit/s unless its hardware-revision byte says otherwise; --bitrate sets an adapter that is not

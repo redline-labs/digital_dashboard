@@ -39,7 +39,7 @@ target_compile_definitions(pdm_flash_dump_test_cal_header PRIVATE
     CURRENT_CAL_HEADER="${CMAKE_SOURCE_DIR}/sims/boards/pdm32/config/current_cal_dumped.h")
 add_project_test(TARGET pdm_flash_dump_test_cal_header LABELS pdm_flash_dump unit)
 
-# A whole dump against pdm32_sim serve over zenoh:. Skips without the firmware.
+# A whole dump against sim serve pdm32 over zenoh:. Skips without the firmware.
 add_executable(pdm_flash_dump_test_sim tests/test_sim.cpp)
 target_link_libraries(pdm_flash_dump_test_sim PRIVATE pdm_flash_dump_lib pdm32_sim_core sim_host can_zenoh spdlog::spdlog)
 target_compile_definitions(pdm_flash_dump_test_sim PRIVATE PDM32_SCENARIO_DIR="${CMAKE_SOURCE_DIR}/sims/boards/pdm32/scenarios")

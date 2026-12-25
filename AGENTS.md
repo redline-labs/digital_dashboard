@@ -528,16 +528,18 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     plumbing; a board plugs in as a ServedBoard. debug/ is
                     the debugger every simulator shares, over a DebugTarget
   boards/           a whole product, its firmware run on its SoC:
-    pdm32/          a MoTeC PDM32 (on soc/gz60), pdm32_sim
-                    serve|run|images|disasm -- docs/sims/pdm32.md
+    pdm32/          a MoTeC PDM32 (on soc/gz60), sim
+                    serve|run|images|disasm pdm32 -- docs/sims/pdm32.md
     m150/           a MoTeC M150 (an MPC5554 on cpu/e200 and soc/mpc55xx, an
-                    image built outside the tree), m150_sim serve|run --
+                    image built outside the tree), sim serve|run m150 --
                     docs/sims/m150.md
     grayhill3k/     a Grayhill 3K CANopen keypad (on soc/atmega32c1),
-                    grayhill3k_sim serve|run -- docs/sims/grayhill3k.md
+                    sim serve|run grayhill3k -- docs/sims/grayhill3k.md
     blackbox/       a Turbosmart Black Box wastegate controller (on
-                    soc/xc2300d), blackbox_sim serve|run --
+                    soc/xc2300d), sim serve|run blackbox --
                     docs/sims/blackbox.md
+  app/              `sim`, the one executable: sim serve|run BOARD, one board
+                    per process; its table of boards is boards.h
   tools/            check_layers.py (each board's include direction)
 nodes/              single-purpose executables that bridge hardware to zenoh,
                     plus map_server (a file rather than hardware) and the two

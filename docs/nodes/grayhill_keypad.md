@@ -90,7 +90,7 @@ keypad's own firmware on an emulated CPU, and not against a keypad.
 
 The reconfigure tool's stub transport runs the whole plan against a simulated
 keypad and needs no bus at all. For a rehearsal on the real firmware, run it
-over zenoh against `grayhill3k_sim serve --eeprom-out FILE`, which saves what
+over zenoh against `sim serve grayhill3k --eeprom-out FILE`, which saves what
 the keypad ends up with.
 
 The runtime node runs against [grayhill3k_sim](../sims/grayhill3k.html), which

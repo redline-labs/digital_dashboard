@@ -1,4 +1,4 @@
-// The simulated PDM as host/server.h serves it: its session as a ServedBoard, and what `pdm32_sim serve`'s config
+// The simulated PDM as host/server.h serves it: its session as a ServedBoard, and what `sim serve pdm32`'s config
 // may say (one CAN port, "CAN", on can0 by default; scenario, firmware and engine).
 #pragma once
 

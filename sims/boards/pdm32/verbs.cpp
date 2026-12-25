@@ -1,4 +1,4 @@
-// pdm32_sim serve | run | images | disasm.
+// sim serve|run|images|disasm pdm32.
 //
 //   serve [-c CONFIG] [--mcp[=SOCK]] [--scenario S.json] [--firmware HEX] [--engine E] [--stepped] [--allow-write]
 //       the PDM on the bus (server.h); with --mcp, prints "AGENT_READY <socket> <pid>" once it is serving
@@ -7,7 +7,7 @@
 //   images SCENARIO.json --out DIR
 //       writes the scenario's synthetic flash blocks (config.bin, current_cal.bin, factory.bin) for inspection
 //   disasm [--firmware HEX] [--at ADDR] [--count N]
-#include "verbs.h"
+#include "pdm32/verbs.h"
 
 #include <cstdio>
 #include <filesystem>

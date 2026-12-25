@@ -1,6 +1,6 @@
 # The MoTeC M150 (an M1 "ecu120"), emulated: its MPC55xx on an e200 core, the
 # board and what is wired to its connectors: the board (the MPC5554, external
-# RAM, the topology), `m150_sim run` and `m150_sim serve` (docs/sims/m150.md).
+# RAM, the topology), and its verbs (docs/sims/m150.md).
 #
 # No target code is in the tree: the image it runs -- a kernel and an M1
 # application -- is built and kept outside it, like the PDM's firmware.
@@ -25,8 +25,9 @@ target_link_libraries(m150_board PUBLIC m150_topology mpc55xx)
 add_library(m150_top STATIC top/served.cpp top/target.cpp)
 target_link_libraries(m150_top PUBLIC m150_board sim_host)
 
-add_executable(m150_sim main.cpp verbs.cpp)
-target_link_libraries(m150_sim PRIVATE m150_top core cli node_health zenoh_pub_sub)
+# Its part of the `sim` executable (sims/app).
+add_library(m150_verbs STATIC verbs.cpp)
+target_link_libraries(m150_verbs PUBLIC m150_top core cli node_health zenoh_pub_sub)
 
 add_executable(m150_test_topology tests/test_topology.cpp)
 target_link_libraries(m150_test_topology PRIVATE m150_topology mctest)

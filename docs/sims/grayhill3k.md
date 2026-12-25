@@ -11,7 +11,7 @@ nav_order: 3
 `grayhill3k_sim` runs the firmware of a Grayhill 3K CANopen keypad on an
 emulated ATmega32C1 ([avr](avr.html), [atmega32c1](atmega32c1.html)), with the
 keys, the indicators and the backlight wired to it as on the board.
-`grayhill3k_sim serve` puts its CAN on zenoh where `can_bridge` would put a real
+`sim serve grayhill3k` puts its CAN on zenoh where `can_bridge` would put a real
 keypad's, so [grayhill_keypad](../nodes/grayhill_keypad.html) runs against it
 unchanged.
 
@@ -24,7 +24,7 @@ reads them off a keypad over CAN.
 ```bash
 export GRAYHILL3K_FLASH=/path/to/flash.bin
 export GRAYHILL3K_EEPROM=/path/to/eeprom.bin
-build/sims/boards/grayhill3k/grayhill3k_sim serve
+build/sims/app/sim serve grayhill3k
 ```
 
 | Verb | What it does |
