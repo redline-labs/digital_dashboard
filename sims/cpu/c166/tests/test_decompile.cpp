@@ -17,8 +17,14 @@ constexpr uint32_t kAt = 0xC0'1000;
 constexpr std::array<decompile::Range, 1> kRegisters{{{0xF000, 0xF1FF}}};
 constexpr decompile::Language kLanguage = c166::keil_language("test", kRegisters);
 
-// The function at kAt, without its white space.
-std::string c_of(const std::vector<uint16_t>& words, const std::map<uint32_t, std::string>& names = {}) {
+std::string without_space(std::string text) {
+    std::erase_if(text, [](char c) { return c == ' ' || c == '\n'; });
+    return text;
+}
+
+// The function at kAt, with what `declare` says first.
+template <class F>
+decompile::Function function_of(const std::vector<uint16_t>& words, F&& declare) {
     c166::Program program(kLanguage, {.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt},
                           [&words](uint32_t address, uint8_t& value) {
                               const uint32_t k = address - kAt;
@@ -29,12 +35,28 @@ std::string c_of(const std::vector<uint16_t>& words, const std::map<uint32_t, st
                               return true;
                           });
     decompile::Decompiler decompiler(program);
-    for (const auto& [address, name] : names) {
-        decompiler.name_function(address, name);
+    declare(decompiler);
+    decompile::Function first = decompiler.decompile(kAt);
+    CHECK_EQ(decompiler.decompile(kAt).c, first.c);  // it leaves nothing behind
+    first.c = without_space(first.c);
+    return first;
+}
+std::string c_of(const std::vector<uint16_t>& words, const std::map<uint32_t, std::string>& names = {}) {
+    return function_of(words, [&names](decompile::Decompiler& d) {
+               for (const auto& [address, name] : names) {
+                   d.declare_function(address, name);
+               }
+           }).c;
+}
+// What `f` says when it refuses, or "" if it does not.
+template <class F>
+std::string refusal(F&& f) {
+    try {
+        f();
+    } catch (const std::runtime_error& e) {
+        return e.what();
     }
-    std::string text = decompiler.decompile(kAt);
-    std::erase_if(text, [](char c) { return c == ' ' || c == '\n'; });
-    return text;
+    return "";
 }
 void says(const std::string& c, const std::string& what) {
     mctest::check(c.contains(what), "\"" + what + "\" in " + c);
@@ -119,12 +141,102 @@ TEST(a_bit_tested_and_cleared) {
     says(c, "param_1&0xfff7");
 }
 
+TEST(a_pointer_half_in_the_last_register_and_half_on_the_stack) {
+    // MOV R5, [R0]; EXTP R5, #1; MOV R4, [R12]; RETS
+    const std::string c = function_of({0x50A8, 0x45DC, 0x4CA8, 0x00DB}, [](decompile::Decompiler& d) {
+                              d.declare_function(kAt, "f", "uint16_t f(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t *p)");
+                          }).c;
+    says(c, "p;}");
+    CHECK(!c.contains("in_") && !c.contains("CONCAT"));
+}
+
+TEST(arguments_on_the_stack) {
+    // MOV R4, [R0]; ADD R4, [R0 + #2] by way of R5; and [R0 + #4], a long's upper half at #6 left alone; RETS
+    const std::string c = function_of({0x40A8, 0x50D4, 0x0002, 0x4500, 0x50D4, 0x0004, 0x4500, 0x00DB}, [](decompile::Decompiler& d) {
+                              d.declare_function(kAt, "f", "uint16_t f(uint16_t a, uint16_t b, uint16_t c, uint16_t d, "
+                                                           "uint16_t e, uint16_t x, uint16_t y, uint32_t z)");
+                          }).c;
+    says(c, "x");
+    says(c, "+y");
+    says(c, "int16_t)z");
+    CHECK(!c.contains("register0x") && !c.contains("in_stack"));
+}
+
+TEST(a_far_pointer_that_is_a_constant_is_an_address) {
+    // MOV R8, #C2Ah; MOV R9, #3; CALLS helper; RETS
+    const std::vector<uint16_t> words{0xF8E6, 0x0C2A, 0x39E0, 0xC0DA, 0x2000, 0x00DB};
+    const auto helper = [](decompile::Decompiler& d) { d.declare_function(0xC0'2000, "helper", "void helper(uint16_t *p)"); };
+    const decompile::Function f = function_of(words, helper);
+    says(f.c, "helper(&uRam0000cc2a)");
+    const decompile::Reference address{decompile::Reference::Kind::Address, 0xC0'1006, 0xCC2A};
+    CHECK(std::ranges::any_of(f.references, [&](const auto& r) { return r.kind == address.kind && r.to == address.to; }));
+    says(function_of(words, [&](decompile::Decompiler& d) {
+             helper(d);
+             d.declare_data(0xCC2A, "speed", "uint16_t");
+         }).c, "helper(&speed)");
+}
+
+TEST(a_far_pointer_whose_offset_moves_still_points_into_its_struct) {
+    // EXTP R9, #1; MOV R5, [R8]; MOV 8866h, R5; ADD R8, #2; MOV R6, #64h; EXTP R9, #1; MOV [R8], R6; RETS
+    const std::string c = function_of({0x49DC, 0x58A8, 0xF5F6, 0x8866, 0x8208, 0xF6E6, 0x0064, 0x49DC, 0x68B8, 0x00DB},
+                                      [](decompile::Decompiler& d) {
+                                          d.add_types({{"pair_t", "struct pair_t { uint16_t low; uint16_t high; };"}});
+                                          d.declare_function(kAt, "f", "void f(pair_t *p)");
+                                      }).c;
+    says(c, "->high=100;");
+}
+
+TEST(what_was_decompiled_before_makes_no_difference) {
+    // helper(30C2Ah), as above; and at 1010h, MOV 8C2Ah, R8; RETS
+    const std::vector<uint16_t> words{0xF8E6, 0x0C2A, 0x39E0, 0xC0DA, 0x2000, 0x00DB, 0, 0, 0xF8F6, 0x8C2A, 0x00DB};
+    const auto helper = [](decompile::Decompiler& d) { d.declare_function(0xC0'2000, "helper", "void helper(uint32_t *p)"); };
+    const std::string alone = function_of(words, helper).c;
+    CHECK_EQ(function_of(words, [&](decompile::Decompiler& d) {
+                 helper(d);
+                 d.decompile(kAt + 0x10);  // to it, there is a word at CC2Ah
+             }).c, alone);
+}
+
+TEST(a_librarys_arguments_are_where_the_library_has_them) {
+    // MOV R4, R8; MOV R5, R9; MOV R6, R10; MOV R7, R11; CALLS subtract; RETS
+    const std::string c = function_of({0x48F0, 0x59F0, 0x6AF0, 0x7BF0, 0xC0DA, 0x2000, 0x00DB}, [](decompile::Decompiler& d) {
+                              d.declare_function(0xC0'2000, "subtract", "library float subtract(float a, float b)");
+                              d.declare_function(kAt, "f", "float f(float a, float b)");
+                          }).c;
+    says(c, "=subtract(a,b);");
+}
+
+TEST(types_in_any_order_and_a_field_by_its_name) {
+    // MOV R4, 885Eh; RETS
+    const std::string c = function_of({0xF4F2, 0x885E, 0x00DB}, [](decompile::Decompiler& d) {
+                              d.add_types({{"both_t", "struct both_t { pair_t one; pair_t two; };"},
+                                           {"pair_t", "struct pair_t { uint16_t low; uint16_t high; };"}});
+                              CHECK_EQ(d.size_of("both_t"), 8U);
+                              d.declare_data(0xC85C, "both", "both_t");
+                          }).c;
+    says(c, "both.one.high");
+}
+
+TEST(what_cannot_be_declared_says_why) {
+    function_of({0x00DB}, [](decompile::Decompiler& d) {
+        CHECK(refusal([&] { d.add_types({{"a_t", "struct a_t { missing_t x; };"}}); }).contains("a_t"));
+        CHECK(refusal([&] { d.add_types({{"a_t", "struct b_t { uint16_t x; };"}}); }).contains("something else"));
+        CHECK(refusal([&] { d.declare_function(0xC0'2000, "g", "void g(missing_t x)"); }) != "");
+        d.declare_data(0xC85C, "first", "uint16_t[4]");
+        CHECK(refusal([&] { d.declare_data(0xC860, "second", "uint16_t"); }).contains("overlap first"));
+        for (const char* const place : {"", "register", "register:8", "register:8@:2", "hash:12:2", "ram:8:2", "stack:8:0", "stack:x:2"}) {
+            CHECK(refusal([&] { d.name_local(kAt, place, "n", ""); }).contains("not a local variable's place"));
+        }
+        CHECK(refusal([&] { d.name_local(kAt, "register:8:2", "n", "uint32_t"); }).contains("4 bytes"));
+    });
+}
+
 TEST(no_code_is_an_error_and_not_a_crash) {
     c166::Program program(kLanguage, {}, [](uint32_t, uint8_t&) { return false; });
     decompile::Decompiler decompiler(program);
     std::string c;
     try {
-        c = decompiler.decompile(0x1000);
+        c = decompiler.decompile(0x1000).c;
     } catch (const std::runtime_error&) {
         return;
     }

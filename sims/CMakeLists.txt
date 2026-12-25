@@ -8,11 +8,14 @@
 #   peripherals/ IP more than one SoC or fabric carries: a 16550
 #   devices/ the parts on a PCB: a flash, a sensor
 #   decompile/ C from a core's code: Ghidra's decompiler, told about the core by the core
+#   annotations/ what has been worked out about a firmware: names, types, comments, and who said so
 #   host/    the serve loop, the zenoh bridge and the debugger every board shares
+#   study/   both of those, for an agent and the command line: `sim study BOARD`
 #   boards/  a whole product: its SoC, the parts on the PCB, and what is wired to them
 #   app/     `sim`, the one executable: a table of the boards
 add_subdirectory(common)
 add_subdirectory(decompile)
+add_subdirectory(annotations)
 add_subdirectory(cpu/hc08)
 add_subdirectory(cpu/e200)
 add_subdirectory(cpu/armv7)
@@ -30,6 +33,7 @@ add_subdirectory(devices/i2c_regs)
 add_subdirectory(devices/eth_phy)
 add_subdirectory(firmware/timg)
 add_subdirectory(host)
+add_subdirectory(study)
 add_subdirectory(boards/pdm32)
 add_subdirectory(boards/m150)
 add_subdirectory(boards/grayhill3k)

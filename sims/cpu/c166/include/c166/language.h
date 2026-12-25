@@ -1,8 +1,8 @@
 // The C166 and Keil's conventions on it, for the decompiler (sims/decompile). The registers are where lift.h has them.
 //
 // Keil C166: words in R8 to R12, a long or a far pointer in two that follow each other (low half first), the rest on the
-// user stack, which is R0; results in RL4, R4 or R5:R4. R13 to R15 are the caller's. PUSH, POP and calls use the system
-// stack, SP.
+// user stack, which is R0 (a long can have its low half in R12 and the high one there); results in RL4, R4 or R5:R4. R13 to R15 are the caller's. PUSH, POP and calls use the system
+// stack, SP. The library that does arithmetic for the compiler takes its operands elsewhere: a convention of its own.
 #pragma once
 
 #include <array>
@@ -76,6 +76,17 @@ inline constexpr std::array<decompile::RegisterPair, 4> kLongArguments{
 inline constexpr std::array kPreserved{"r0"sv, "r13"sv, "r14"sv, "r15"sv, "SP"sv, "CP"sv, "DPP0"sv, "DPP1"sv, "DPP2"sv, "DPP3"sv};
 inline constexpr std::array kClobbered{"r1"sv, "r2"sv, "r3"sv, "r4"sv, "r5"sv, "r6"sv, "r7"sv, "MDH"sv, "MDL"sv, "MDC"sv,
                                        "N"sv, "C"sv, "V"sv, "Z"sv, "E"sv, "extpage"sv};
+
+// Keil's run-time library (arithmetic on longs and floats): operands in R5:R4 and R7:R6
+inline constexpr std::array kLibraryArguments{"r4"sv, "r6"sv};
+inline constexpr std::array<decompile::RegisterPair, 2> kLibraryLongArguments{{{"r5", "r4"}, {"r7", "r6"}}};
+
+inline constexpr std::array<decompile::Convention, 2> kConventions{{
+    {.name = "keil", .arguments = kArguments, .long_arguments = kLongArguments, .stack_words = 8, .result = "r4", .long_result = {"r5", "r4"},
+     .preserved = kPreserved, .clobbered = kClobbered},
+    {.name = "library", .arguments = kLibraryArguments, .long_arguments = kLibraryLongArguments, .result = "r4",
+     .long_result = {"r5", "r4"}, .preserved = kPreserved, .clobbered = kClobbered},
+}};
 }  // namespace language
 
 // `volatile_ranges`: where the chip has registers.
@@ -87,16 +98,12 @@ constexpr decompile::Language keil_language(std::string_view name, std::span<con
             .volatile_ranges = volatile_ranges,
             .segment = language::kUserOperations[kSegmentOp],
             .expand_segment = language::expand_segment,
+            .near_page = "DPP2",
             .program_counter = "IP",
             .stack_pointer = "r0",
             .system_stack = "SP",
             .return_address = "retaddr",
-            .arguments = language::kArguments,
-            .long_arguments = language::kLongArguments,
-            .result = "r4",
-            .long_result = {"r5", "r4"},
-            .preserved = language::kPreserved,
-            .clobbered = language::kClobbered};
+            .conventions = language::kConventions};
 }
 static_assert(decompile::names_registers_only(keil_language("", {})));
 

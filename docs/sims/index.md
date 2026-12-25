@@ -23,6 +23,7 @@ sim list                    the boards
 sim serve pdm32 [options]   the board on the bus, its CAN on zenoh
 sim run pdm32 [options]     the board for a while, from the command line
 sim serve pdm32 --help      that board's options
+sim study blackbox          its firmware as C, and what is known about it
 ```
 
 On the bus, in health topics and to an agent's `app_launch`, a board goes by the
@@ -36,6 +37,10 @@ MCP `sim_*` tools then take `board` to say which one is meant.
 | `grayhill3k_sim` | A Grayhill 3K CANopen keypad running its own firmware, its CAN on zenoh as `can_bridge` would put a real one's. Keys are pressed and indicators read back through the agent tools. | the keypad's flash and EEPROM images | [grayhill3k_sim](grayhill3k.html) |
 | `blackbox_sim` | A Turbosmart Black Box electronic wastegate controller running its own firmware, its CAN on zenoh as `can_bridge` would put a real one's. No motor or wastegate is modelled. | a dump of a unit's flash | [blackbox_sim](blackbox.html) |
 | `bd992_sim` | A Trimble BD992 GNSS receiver running its own firmware on an emulated Zynq-7010, its CAN on zenoh. Work in progress: CAN works, but there are no satellites. | the receiver's firmware (`.timg`) | [bd992_sim](bd992.html) |
+
+[sim study](study.html) is for working out what a firmware does: its functions as
+C, and the names, types and comments an agent or a person gives them. Only
+`blackbox` has it so far.
 
 ## Building blocks
 
@@ -53,6 +58,8 @@ variant is a new type.
 | `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD; a machine of one to four cores on a little-endian bus, run in slices; interpreter, block and (on AArch64 hosts) JIT engines. | none yet |
 | `avr` | `sims/cpu/avr` | An 8-bit AVR core: instruction set, machine, disassembler, assembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [avr](avr.html) |
 | `c166` | `sims/cpu/c166` | The C166S V2 core (XC2000): instruction set, machine with the interrupt nodes and the PEC, disassembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [c166](c166.html) |
+| `sim_decompile` | `sims/decompile` | C from a core's code: Ghidra's decompiler, unmodified, told about the core by constexpr tables and P-code. C166 only so far. | [sim study](study.html) |
+| `sim_annotations`, `sim_study` | `sims/annotations`, `sims/study` | What is known about a firmware, in SQLite with its history; and the methods that apply it to the C. | [sim study](study.html) |
 | `gz60` | `sims/soc/gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |
 | `atmega32c1` | `sims/soc/atmega32c1` | The ATmega32C1's modules around the AVR core: ports, timers, CAN, EEPROM, watchdog. | [atmega32c1](atmega32c1.html) |
 | `xc2300d` | `sims/soc/xc2300d` | The XC2331D's modules around the C166 core: ports, timers, capture, PWM, ADC, USIC, MultiCAN. | [xc2300d](xc2300d.html) |

@@ -13,13 +13,13 @@ int runServe(::cli::Context& context);
 void addRunOptions(cxxopts::Options& options);
 int runRun(::cli::Context& context);
 
-void addDecompileOptions(cxxopts::Options& options);
-int runDecompile(::cli::Context& context);
+void addStudyOptions(cxxopts::Options& options);
+int runStudy(::cli::Context& context);
 
 inline constexpr std::array<::cli::Verb, 3> kVerbs{{
     {"serve blackbox", "Run the box on the bus, its CAN on zenoh, for agents and nodes", addServeOptions, runServe},
     {"run blackbox", "Run the box for a while and print its CAN frames", addRunOptions, runRun},
-    {"decompile blackbox", "C from the firmware's functions", addDecompileOptions, runDecompile},
+    {"study blackbox", "The firmware as C, and what is known about it: names, types, comments", addStudyOptions, runStudy},
 }};
 
 }  // namespace blackbox::cli

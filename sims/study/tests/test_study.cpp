@@ -1,0 +1,373 @@
+// The study's methods, asked as an agent asks them, over a small C166 program assembled here.
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+#include <unistd.h>
+
+#include "agent_control/dispatcher.h"
+#include "annotations/store.h"
+#include "c166/language.h"
+#include "c166/program.h"
+#include "mctest/test.h"
+#include "study/methods.h"
+#include "study/study.h"
+
+using namespace sim;
+using study::json;
+
+namespace {
+
+constexpr std::array<decompile::Range, 1> kRegisters{{{0xF000, 0xF1FF}}};
+constexpr decompile::Language kLanguage = c166::keil_language("test", kRegisters);
+
+constexpr uint32_t kTask = 0xC0'1000;    // called by nothing
+constexpr uint32_t kHelper = 0xC0'1020;  // by the task
+constexpr uint32_t kChoice = 0xC0'1040;  // by nothing that is known
+constexpr uint32_t kPasses = 0xC0'1080;  // likewise
+constexpr uint32_t kTick = 0xC0'10A0;    // by the hardware
+const std::map<uint32_t, std::vector<uint16_t>> kCode{
+    // MOV R8, 885Ch; CALLS helper; MOV 8866h, R4; RETS
+    {kTask, {0xF8F2, 0x885C, 0xC0DA, 0x1020, 0xF4F6, 0x8866, 0x00DB}},
+    // MOV R4, F0C0h; ADD R4, R8; RETS
+    {kHelper, {0xF4F2, 0xF0C0, 0x4800, 0x00DB}},
+    // if (R8 < 4) jump into a table of four at 1050h; each returns another number
+    {kChoice, {0xF846, 0x0004, 0x119D, 0x48F0, 0x145C, 0xF406, 0x1050, 0x049C, 0x030D, 0x040D, 0x050D,
+               0x060D, 0x54E0, 0x00DB, 0x34E0, 0x00DB, 0x74E0, 0x00DB, 0x24E0, 0x00DB, 0x94E0, 0x00DB}},
+    // MOV R8, #C2Ah; MOV R9, #3; CALLS helper; RETS
+    {kPasses, {0xF8E6, 0x0C2A, 0x39E0, 0xC0DA, 0x1020, 0x00DB}},
+    // PUSH R4; MOV R4, F0C0h; MOV 8866h, R4; POP R4; RETS
+    {kTick, {0xF4EC, 0xF4F2, 0xF0C0, 0xF4F6, 0x8866, 0xF4FC, 0x00DB}},
+};
+bool read(uint32_t address, uint8_t& value) {
+    auto it = kCode.upper_bound(address);
+    if (it == kCode.begin()) {
+        return false;
+    }
+    --it;
+    const uint32_t k = address - it->first;
+    if (k / 2 >= it->second.size()) {
+        return false;
+    }
+    value = uint8_t(it->second[k / 2] >> (8 * (k & 1)));
+    return true;
+}
+
+const annotations::Firmware kFirmware{"box", std::string(64, 'a')};
+
+struct Scratch {
+    std::filesystem::path directory;
+    Scratch() {
+        std::string pattern = (std::filesystem::temp_directory_path() / "study-XXXXXX").string();
+        directory = mkdtemp(pattern.data());
+    }
+    ~Scratch() {
+        std::filesystem::remove_all(directory);
+    }
+    Scratch(const Scratch&) = delete;
+    Scratch& operator=(const Scratch&) = delete;
+};
+
+// One agent's: a process of its own, as far as the file can tell.
+struct Session {
+    c166::Program program{kLanguage, {.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt}, read};
+    annotations::Store store;
+    study::Study study;
+    agent_control::Dispatcher dispatcher{"test"};
+
+    explicit Session(const std::filesystem::path& file, std::vector<uint32_t> roots = {kTask})
+        : store(file, kFirmware), study(program, std::move(roots), store) {
+        study::register_methods(dispatcher, study);
+    }
+    json reply(const std::string& method, const json& params) {
+        return json::parse(dispatcher.handleLine(
+            json{{"jsonrpc", "2.0"}, {"id", 1}, {"method", method}, {"params", params}}.dump()));
+    }
+    json operator()(const std::string& method, const json& params = json::object()) {
+        const json r = reply(method, params);
+        if (!r.contains("result")) {
+            mctest::check(false, method + ": " + r.dump());
+            return json::object();
+        }
+        return r["result"];
+    }
+    std::string refusal(const std::string& method, const json& params) {
+        const json r = reply(method, params);
+        return r.contains("error") ? r["error"].value("message", "?") : "";
+    }
+    // one edit, or a list of them
+    static json batch(const json& edits) {
+        return {{"author", "tester"}, {"edits", edits.is_array() ? edits : json::array({edits})}};
+    }
+    json annotate(const json& edits) {
+        return (*this)("annotate", batch(edits));
+    }
+    std::string refused(const json& edits) {
+        return refusal("annotate", batch(edits));
+    }
+    std::string c(const std::string& at) {
+        return (*this)("function", {{"at", at}}).value("c", "");
+    }
+};
+struct Fixture : Scratch, Session {
+    Fixture() : Session(directory / "a.db") {}
+    std::string file(const char* name) const {
+        return (directory / name).string();
+    }
+};
+
+void says(const std::string& text, const std::string& what) {
+    mctest::check(text.contains(what), "\"" + what + "\" in " + text);
+}
+void silent(const std::string& text, const std::string& what) {
+    mctest::check(!text.contains(what), "no \"" + what + "\" in " + text);
+}
+std::string slurp(const std::string& path) {
+    std::ifstream in(path);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+const json kNameHelper{{"kind", "function"}, {"at", "C01020"}, {"name", "scaled"}, {"prototype", "uint16_t scaled(uint16_t offset)"}};
+const json kNameInput{{"kind", "data"}, {"at", "C85C"}, {"name", "input"}, {"type", "uint16_t"}};
+
+}  // namespace
+
+TEST(functions_are_found_from_what_calls_them) {
+    Fixture s;
+    const json status = s("status");
+    CHECK_EQ(status["functions"]["found"], 2);
+    CHECK_EQ(status["functions"]["named"], 0);
+    const json f = s("function", {{"at", "C01020"}, {"disassembly", true}});
+    CHECK_EQ(f["called_by"].size(), 1U);
+    CHECK_EQ(f["called_by"][0]["at"], "C01000");
+    says(f["disassembly"], "C01024  ADD R4, R8");
+    // an annotation leads to one that nothing calls
+    s.annotate({{{"kind", "function"}, {"at", "C01040"}, {"name", "choice"}}});
+    CHECK_EQ(s("status")["functions"]["found"], 3);
+}
+
+TEST(what_the_hardware_calls_returns_nothing) {
+    const Scratch scratch;
+    Session told(scratch.directory / "a.db", {kTick});
+    says(told.c("C010A0"), "void func_0x00c010a0(void)");
+    Session not_told(scratch.directory / "a.db");
+    says(not_told.c("C010A0"), "in_r4");  // it is a guess otherwise
+}
+
+TEST(a_prototype_changes_what_its_callers_refer_to) {
+    Fixture s;
+    s.annotate({{"kind", "function"}, {"at", "C01080"}, {"name", "passes"}});
+    CHECK_EQ(s("xrefs", {{"at", "CC2A"}})["count"], 0);  // two numbers, so far
+    s.annotate({{"kind", "function"}, {"at", "C01020"}, {"prototype", "uint16_t f(uint16_t *p)"}});
+    CHECK_EQ(s("xrefs", {{"at", "CC2A"}})["count"], 1);
+}
+
+TEST(a_name_and_a_prototype_show_wherever_it_is_used) {
+    Fixture s;
+    const json done = s.annotate({kNameHelper, kNameInput});
+    CHECK_EQ(done["change"], 1);
+    CHECK_EQ(done["edits"], 4);
+    says(s.c("scaled"), "uint16_t scaled(uint16_t offset)");
+    const json task = s("function", {{"at", "C01000"}});
+    says(task["c"], "scaled(input)");
+    CHECK_EQ(task["calls"][0]["name"], "scaled");
+    CHECK_EQ(task["data"][0]["name"], "input");
+    CHECK_EQ(task["data"][0]["use"], json::array({"read"}));
+    // the word it has no name for is found by the one the C shows
+    CHECK_EQ(s("xrefs", {{"at", "uRam0000c866"}})["at"], "00C866");
+}
+
+TEST(undo_puts_it_back) {
+    Fixture s;
+    const std::string before = s.c("C01000");
+    s.annotate({kNameHelper, kNameInput});
+    CHECK(s.c("C01000") != before);
+    s("undo", {{"change", 1}, {"author", "tester"}});
+    CHECK_EQ(s.c("C01000"), before);
+    CHECK_EQ(s("history")["changes"].size(), 2U);
+    CHECK_EQ(s("history")["changes"][0]["undoes"], 1);
+}
+
+TEST(one_bad_edit_and_nothing_is_changed) {
+    Fixture s;
+    const std::string before = s.c("C01000");
+    const auto with = [](const json& bad) { return json::array({kNameHelper, bad}); };
+    says(s.refused(with({{"kind", "data"}, {"at", "C85C"}, {"type", "missing_t"}})), "missing_t");
+    says(s.refused(with({{"kind", "function"}, {"at", "C01000"}, {"prototype", "void f(,)"}})), "C01000");
+    says(s.refused(with({{"kind", "function"}, {"at", "C02000"}, {"name", "nowhere"}})), "no instruction");
+    says(s.refused(with({{"kind", "data"}, {"at", "C85C"}, {"nmae", "x"}})), "nmae");
+    says(s.refused(with({{"kind", "data"}, {"at", "C85C"}})), "says nothing");
+    says(s.refused(with({{"kind", "thing"}, {"at", "C85C"}, {"name", "x"}})), "thing");
+    says(s.refused(with({{"kind", "data"}, {"at", "nonsense"}, {"name", "x"}})), "nonsense");
+    says(s.refused(with(5)), "object");
+    // what overlaps
+    says(s.refused({{{"kind", "data"}, {"at", "C85C"}, {"name", "table"}, {"type", "uint16_t[6]"}},
+                    {{"kind", "data"}, {"at", "C866"}, {"name", "last"}, {"type", "uint16_t"}}}), "overlap");
+    CHECK_EQ(s("status")["change"], 0);
+    CHECK_EQ(s.c("C01000"), before);
+}
+
+TEST(what_is_confirmed_is_not_replaced_by_a_guess) {
+    Fixture s;
+    json confirmed = kNameInput;
+    confirmed["status"] = "confirmed";
+    CHECK(!s.refused({confirmed}).empty());  // from what?
+    confirmed["evidence"] = "it follows the pin";
+    s.annotate({confirmed});
+    const json other{{"kind", "data"}, {"at", "C85C"}, {"name", "output"}};
+    says(s.refused({other}), "confirmed");
+    says(s.c("C01000"), "input");
+}
+
+TEST(a_local_variable_by_the_name_the_c_shows) {
+    Fixture s;
+    s.annotate({kNameHelper});
+    const json locals = s("function", {{"at", "scaled"}})["locals"];
+    const auto local = std::ranges::find_if(locals, [](const json& l) { return !l.contains("parameter"); });
+    CHECK(local != locals.end());
+    const std::string shown = (*local)["name"];
+    const std::string place = (*local)["place"];
+
+    json edit{{"kind", "local"}, {"function", "scaled"}, {"at", shown}, {"name", "reading"}, {"type", "int16_t"}};
+    CHECK(!s.annotate({edit}).contains("not_found"));
+    says(s.c("scaled"), "int16_t reading;");
+    silent(s.c("scaled"), shown + ";");
+    // and now by that one
+    edit["at"] = "reading";
+    edit["name"] = "sample";
+    edit.erase("type");
+    s.annotate({edit});
+    says(s.c("scaled"), "int16_t sample;");
+    s("undo", {{"change", 3}, {"author", "tester"}});
+    says(s.c("scaled"), "int16_t reading;");
+
+    says(s.refused({{{"kind", "local"}, {"function", "scaled"}, {"at", "offset"}, {"name", "x"}}}), "parameter");
+    says(s.refused({{{"kind", "local"}, {"function", "scaled"}, {"at", "nobody"}, {"name", "x"}}}), "nobody");
+}
+
+TEST(a_local_variable_that_is_not_there_is_reported_and_kept) {
+    Fixture s;
+    const json lost{{"kind", "local"}, {"function", "C01020"}, {"at", "register:C@C01024:2"}, {"name", "ghost"}};
+    const json done = s.annotate({lost});
+    CHECK_EQ(done.value("not_found", json::array()), json::array({{{"function", "C01020"}, {"place", "register:C@C01024:2"}}}));
+    CHECK_EQ(s("status")["locals"], 1);
+    CHECK_EQ(s("function", {{"at", "C01020"}})["not_found"].size(), 1U);
+    const json problems = s("worklist", {{"what", "problems"}});
+    CHECK_EQ(problems["items"][0]["at"], "C01020");
+}
+
+TEST(comments_types_and_what_is_volatile) {
+    Fixture s;
+    // the struct in it is defined after it
+    s.annotate({{{"kind", "type"}, {"at", "all_t"}, {"definition", "struct all_t { pair_t first; uint16_t gap[3]; uint16_t result; };"}},
+                {{"kind", "type"}, {"at", "pair_t"}, {"definition", "struct pair_t { uint16_t low; uint16_t high; };"}},
+                {{"kind", "data"}, {"at", "C85C"}, {"name", "all"}, {"type", "all_t"}},
+                {{"kind", "function"}, {"at", "C01000"}, {"comment", "Runs every tick."}},
+                {{"kind", "comment"}, {"function", "C01000"}, {"at", "C01008"}, {"text", "kept for the report"}}});
+    const std::string c = s.c("C01000");
+    says(c, "all.first.low");
+    says(c, "all.result =");
+    says(c, "Runs every tick.");
+    says(c, "kept for the report");
+    const json types = s("types", {{"name", "pair_t"}});
+    CHECK_EQ(types["types"][0]["bytes"], 4);
+    CHECK_EQ(types["types"][0]["used_by"], json::array({"all_t"}));
+    // both ends of the struct
+    CHECK_EQ(s("xrefs", {{"at", "all"}})["count"], 2);
+    says(s.refused({{{"kind", "type"}, {"at", "pair_t"}, {"definition", nullptr}}}), "pair_t");  // it is used
+
+    // two stores to a volatile word are both there
+    Fixture v;
+    v.annotate({{{"kind", "data"}, {"at", "C866"}, {"name", "flag"}, {"type", "uint16_t"}, {"volatile", true}}});
+    CHECK_EQ(v("xrefs", {{"at", "flag"}})["references"][0]["kind"], "write");
+}
+
+TEST(a_switch_that_is_told_where_it_goes) {
+    Fixture s;
+    says(s.c("C01040"), "return 2;");
+    s.annotate({{{"kind", "switch"}, {"function", "C01040"}, {"at", "C0104E"}, {"targets", "C01050,C01052"}}});
+    const std::string c = s.c("C01040");
+    says(c, "switch");
+    silent(c, "return 2;");
+    CHECK(!s.refused({{{"kind", "switch"}, {"function", "C01040"}, {"at", "C0104E"}, {"targets", "here"}}}).empty());
+}
+
+TEST(what_is_left_to_do) {
+    Fixture s;
+    CHECK_EQ(s("worklist")["left"], 2);
+    CHECK_EQ(s("worklist")["items"][0]["at"], "C01020");  // it is used more
+    CHECK_EQ(s("worklist", {{"limit", 1}})["items"].size(), 1U);
+    const json data = s("worklist", {{"what", "data"}});
+    CHECK_EQ(data["left"], 3);  // C85C, C866 and the register
+    s.annotate({kNameInput});
+    CHECK_EQ(s("worklist", {{"what", "data"}})["left"], 2);
+    json done = kNameHelper;
+    done["status"] = "confirmed";
+    done["evidence"] = "the manual";
+    s.annotate({done});
+    CHECK_EQ(s("worklist")["left"], 1);
+}
+
+TEST(search_looks_in_what_is_said_and_in_the_c) {
+    Fixture s;
+    json named = kNameInput;
+    named["evidence"] = "Compared with the PEDAL trace";
+    s.annotate({named});
+    CHECK_EQ(s("search", {{"query", "pedal"}})["found"][0]["name"], "input");
+    CHECK_EQ(s("search", {{"query", "INPUT"}, {"in_c", true}})["found"][0]["at"], "C01000");
+    CHECK_EQ(s("search", {{"query", "no such thing"}, {"in_c", true}})["count"], 0);
+}
+
+TEST(what_is_misspelt_is_refused) {
+    Fixture s;
+    says(s.refusal("worklist", {{"waht", "data"}}), "waht");
+    CHECK_EQ(s.refusal("worklist", {{"_timeout_ms", 1000}}), "");  // the client's own
+    says(s.refusal("worklist", {{"what", "everything"}}), "functions, data or problems");
+    says(s.refusal("function", json::object()), "at");
+    says(s.refusal("function", {{"at", 5.5}}), "at");
+    says(s.refusal("function", {{"at", "C01020"}, {"disassembly", "yes"}}), "disassembly");
+    says(s.refusal("annotate", {{"author", "tester"}, {"edits", "all"}}), "edits");
+    says(s.refusal("annotate", {{"edits", json::array({kNameInput})}}), "author");
+    CHECK(!s.refusal("undo", {{"change", 9}, {"author", "tester"}}).empty());
+    CHECK(!s.refusal("import", {{"path", s.file("missing")}, {"author", "tester"}}).empty());
+}
+
+TEST(another_process_changes_the_file) {
+    Fixture s;
+    Session other(s.directory / "a.db");
+    silent(s.c("C01000"), "scaled");
+    other.annotate({kNameHelper});
+    says(s.c("C01000"), "scaled(");
+    s.annotate({kNameInput});  // on top of the other's
+    says(other.c("C01000"), "scaled(input)");
+    CHECK_EQ(other("status")["change"], 2);
+}
+
+TEST(out_as_text_and_in_again) {
+    Fixture s;
+    s.annotate({kNameHelper, kNameInput});
+    s("export", {{"path", s.file("a.jsonl")}});
+    Fixture t;
+    t("import", {{"path", s.file("a.jsonl")}, {"author", "tester"}});
+    CHECK_EQ(t.c("C01000"), s.c("C01000"));
+    t("export", {{"path", t.file("b.jsonl")}});
+    CHECK_EQ(slurp(t.file("b.jsonl")), slurp(s.file("a.jsonl")));
+}
+
+TEST(names_for_the_debugger) {
+    Fixture s;
+    s.annotate({kNameHelper, kNameInput});
+    s("symbols", {{"path", s.file("symbols.json")}});
+    const json symbols = json::parse(slurp(s.file("symbols.json")))["symbols"];
+    CHECK_EQ(symbols.size(), 2U);
+    CHECK_EQ(symbols[0]["name"], "input");
+    CHECK_EQ(symbols[0]["size"], 2);
+    CHECK_EQ(symbols[1]["name"], "scaled");
+    CHECK_EQ(symbols[1]["address"], kHelper);
+    CHECK_EQ(symbols[1]["size"], 8);
+    CHECK_EQ(symbols[1]["kind"], "function");
+}

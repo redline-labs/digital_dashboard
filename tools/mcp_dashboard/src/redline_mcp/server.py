@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver import Image, MCPServer
 from pydantic import Field
 
-from . import sim_tools
+from . import re_tools, sim_tools
 from .client import AgentError
 from .supervisor import AppName, LaunchError, Supervisor
 
@@ -22,7 +22,7 @@ APP_FIELD = Field(
     description=(
         "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim', 'm150_sim', 'bd992_sim', "
         "'grayhill3k_sim' or 'blackbox_sim' (the simulator, for app_logs/app_call/app_methods). Optional when only one app is "
-        "running; a simulator is never the default. There is at most one instance of each type."
+        "running ('blackbox_study' too); a simulator is never the default. There is at most one instance of each type."
     ),
 )
 
@@ -91,6 +91,16 @@ XC2331D) on vehicle/can0. It needs the flash read off one (BLACKBOX_DUMP, or
 extra_args ["--dump", directory]). sim_inputs lists what is on its analog and PWM
 inputs; app_call input.set {input: "supply.v", value: 13.8} changes one, and
 serial / serial.send are the port behind its USB connector, as hex.
+
+WORKING OUT A FIRMWARE. app_launch(app="blackbox_study") serves the Black Box's
+code as C, with all that is known of it applied, to the re_* tools (it needs the
+same BLACKBOX_DUMP). re_worklist says what is left; re_function shows a function,
+who uses it and what it uses; re_annotate names and types things, all of a batch
+or none; re_undo takes a change back. Say on what evidence. To make sure of a
+guess, run blackbox_sim beside it: app_call(app="blackbox_study",
+method="symbols", params={"path": p}) writes the names, and the simulator takes
+them with extra_args ["--symbols", p], so sim_break and sim_backtrace know them.
+app_call methods export / import are the store as text, to compare and merge.
 
 Launch a node when what you are looking at depends on it. A map widget with no
 map_server behind it draws its background and says "No reply from map_server",
@@ -1730,6 +1740,9 @@ def app_methods(app: Annotated[AppName | None, APP_FIELD] = None) -> str:
 
 # ------------------------------------------------------------------ simulators
 
-sim_tools.register(
-    mcp, _call, _fail, lambda: [a["app"] for a in supervisor.list() if a["running"]]
-)
+def _running() -> list[str]:
+    return [a["app"] for a in supervisor.list() if a["running"]]
+
+
+sim_tools.register(mcp, _call, _fail, _running)
+re_tools.register(mcp, _call, _fail, _running)

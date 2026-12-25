@@ -40,6 +40,7 @@ from .client import AgentClient
 AppName = Literal[
     "dashboard", "editor", "scope", "switchboard", "map_server", "bd992_mock", "carplay_sim", "pdm32_sim",
     "m150_sim", "bd992_sim", "grayhill3k_sim", "blackbox_sim",
+    "blackbox_study",
 ]
 
 
@@ -190,10 +191,25 @@ APPS: dict[str, AppSpec] = {
         # extra_args=["--dump", directory]. Add "--stepped" for time that moves only on sim_run / sim_step.
         default_args=("serve", "blackbox"),
     ),
+    "blackbox_study": AppSpec(
+        binaries=(SIM_BINARY,),
+        # The firmware as C and what is known of it, not a device: the re_* tools, app_call. Nothing runs.
+        controllable=True,
+        pickable=False,
+        ready_marker="AGENT_READY",
+        # Needs the dump, as blackbox_sim does. extra_args=["--store", path] keeps the annotations somewhere else than
+        # in the user's data directory.
+        default_args=("study", "blackbox"),
+    ),
 }
 
 
-SIMULATORS: tuple[str, ...] = tuple(name for name, spec in APPS.items() if spec.binaries == (SIM_BINARY,))
+def _verb(verb: str) -> tuple[str, ...]:
+    return tuple(n for n, spec in APPS.items() if spec.binaries == (SIM_BINARY,) and spec.default_args[0] == verb)
+
+
+SIMULATORS: tuple[str, ...] = _verb("serve")
+STUDIES: tuple[str, ...] = _verb("study")
 
 
 def spec_for(app: AppName) -> AppSpec:

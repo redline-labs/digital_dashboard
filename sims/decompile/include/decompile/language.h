@@ -27,6 +27,20 @@ struct RegisterPair {
     std::string_view low;
 };
 
+// Where a function takes its arguments and leaves its result, and what it may change.
+struct Convention {
+    std::string_view name;  // as a prototype gives it: "library float f(float a)"
+    std::span<const std::string_view> arguments;
+    std::span<const RegisterPair> long_arguments;
+    // How many words of the stack follow the last register as if they were registers too, so that a long can have its low
+    // half there and its high half on the stack. Zero if such a long is all on the stack.
+    uint8_t stack_words = 0;
+    std::string_view result;
+    RegisterPair long_result;
+    std::span<const std::string_view> preserved;
+    std::span<const std::string_view> clobbered;
+};
+
 // Little-endian, integers and near pointers of 16 bits, longs and pointers of 32.
 struct Language {
     std::string_view name;
@@ -39,19 +53,16 @@ struct Language {
     // The user operation that makes an address of a page and an offset, both words, and what it is in P-code.
     std::string_view segment;
     pcode::Varnode (*expand_segment)(pcode::Block&, pcode::Varnode page, pcode::Varnode offset);
+    // The register with a near pointer's page. With one named, half a far pointer is still a pointer to its struct.
+    std::string_view near_page;
 
     std::string_view program_counter;
     std::string_view stack_pointer;   // where the compiler keeps variables
     std::string_view system_stack;    // where it saves registers, if that is another
     std::string_view return_address;
 
-    // the calling convention
-    std::span<const std::string_view> arguments;
-    std::span<const RegisterPair> long_arguments;
-    std::string_view result;
-    RegisterPair long_result;
-    std::span<const std::string_view> preserved;
-    std::span<const std::string_view> clobbered;
+    // the calling conventions; the first is that of a function of which nothing is said
+    std::span<const Convention> conventions;
 };
 
 // A register the convention names has to be one, once.
@@ -71,8 +82,14 @@ constexpr bool names_registers_only(const Language& l) {
         }
         return true;
     };
-    for (const RegisterPair& p : l.long_arguments) {
-        if (!known(p.high) || !known(p.low)) {
+    for (const Convention& c : l.conventions) {
+        for (const RegisterPair& p : c.long_arguments) {
+            if (!known(p.high) || !known(p.low)) {
+                return false;
+            }
+        }
+        if (!all_known(c.arguments) || !all_known(c.preserved) || !all_known(c.clobbered) || !known(c.result) ||
+            !known(c.long_result.high) || !known(c.long_result.low)) {
             return false;
         }
     }
@@ -81,9 +98,9 @@ constexpr bool names_registers_only(const Language& l) {
             return false;
         }
     }
-    return all_known(l.arguments) && all_known(l.preserved) && all_known(l.clobbered) && known(l.result) &&
-           known(l.long_result.high) && known(l.long_result.low) && known(l.program_counter) &&
-           known(l.stack_pointer) && known(l.system_stack) && known(l.return_address);
+    return !l.conventions.empty() && known(l.program_counter) && known(l.near_page) &&
+           known(l.stack_pointer) && known(l.system_stack) &&
+           known(l.return_address);
 }
 
 }  // namespace sim::decompile

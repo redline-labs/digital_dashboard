@@ -1,0 +1,150 @@
+---
+title: sim study
+parent: Simulators
+nav_order: 3.5
+---
+
+# sim study
+
+## Overview
+
+`sim study BOARD` shows a board's firmware as C and keeps what is found out about
+it: names, types, prototypes, comments. It is made for an agent, which works
+through the firmware with the MCP `re_*` tools; every method is on the command
+line too.
+
+The C comes from Ghidra's decompiler, built in unmodified. What the instructions
+mean comes from the simulator's own definitions ([c166](c166.html)), so there is
+no Ghidra processor module, no SLEIGH and no project. Nothing runs here: to see
+what the firmware does, run the board's simulator beside it.
+
+So far one board has it: [blackbox](blackbox.html).
+
+## Running it
+
+```bash
+export BLACKBOX_DUMP=/path/to/dump
+sim=build/sims/app/sim
+
+$sim study blackbox                       # the methods
+$sim study blackbox worklist              # what is left to find out
+$sim study blackbox function C00200       # a function as C; --json for the rest
+$sim study blackbox xrefs '{"at": "C85C", "limit": 20}'
+```
+
+After the method comes its parameters as JSON, or one word: what to look at, or
+for.
+
+| Option | Meaning |
+|---|---|
+| `--store FILE` | Where the annotations are kept, below. |
+| `--mcp[=SOCKET]` | Answers the same methods on a control socket until it is stopped. |
+| `--json` | `function` prints everything it knows, not only the C. |
+
+## From an agent
+
+```
+app_launch(app="blackbox_study")
+```
+
+| Tool | Method | |
+|---|---|---|
+| `re_worklist` | `worklist` | Functions without a name, a prototype or a confirmation, or data without a name or a type, the most used first; or `problems`, the decompiler's warnings and the names that found no place. |
+| `re_function` | `function` | The C, what is said of the function and on what evidence, what it calls and who calls it, its data, its local variables, and its instructions if asked. |
+| `re_annotate` | `annotate` | A batch of edits, below. |
+| `re_undo`, `re_history` | `undo`, `history` | Taking a change back; who said what, when and why. |
+| `re_search` | `search` | In names, types, comments and evidence, or in the C of every function. |
+| `re_xrefs` | `xrefs` | Every call, read, write and use of an address, by instruction. |
+| `re_types`, `re_status` | `types`, `status` | The structs and enums and what is of them; how far it is. |
+| `app_call` | `export`, `import`, `symbols` | Files, below. |
+
+A place is given as an address in hex, a name, or what the C calls something
+without a name (`func_0x00c00200`, `uRam0000c85c`).
+
+## Annotating
+
+An edit names a kind of thing, where it is, and what to say of it:
+
+| Kind | `at` | Fields |
+|---|---|---|
+| `function` | address or name | `name`, `prototype`, `comment` |
+| `data` | address or name | `name`, `type`, `comment`, `volatile` |
+| `type` | the name it defines | `definition`, `comment` |
+| `local` | its name in the C, with `function` | `name`, `type` |
+| `comment` | an instruction, with `function` | `text` |
+| `switch` | the jump, with `function` | `targets`, when the decompiler cannot find the table |
+
+```json
+{"author": "me", "reason": "the ADC driver", "edits": [
+  {"kind": "type", "at": "reading_t", "definition": "struct reading_t { uint16_t raw; uint16_t mv; };"},
+  {"kind": "data", "at": "C85C", "name": "supply", "type": "reading_t"},
+  {"kind": "function", "at": "C01020", "name": "to_mv", "prototype": "uint16_t to_mv(uint16_t raw)",
+   "status": "confirmed", "evidence": "follows the pin in the simulator"}]}
+```
+
+- **All or nothing.** A batch is tried on the decompiler before it is kept. A type
+  that does not parse, or data that overlaps other data, refuses the whole batch
+  and says which edit it was.
+- **Inferred or confirmed.** What is read out of the code is `inferred`, the
+  default. `confirmed` needs `evidence`, and is not changed again without
+  `replace_confirmed`.
+- **Undo** puts back what a change replaced, as a change of its own. It refuses if
+  something else has been put there since.
+- **Local variables** are found again by where the decompiler keeps them. A new
+  prototype can move that. One that is not found is kept and reported as
+  `not_found`, and listed under `problems`. Parameters are named by the prototype.
+
+Types are `uint8_t` to `int64_t`, `float`, and what `type` edits define. A struct
+cannot point to itself: write `void *`.
+
+Mark a word that an interrupt handler changes as `volatile`. Without it, a loop
+that waits for one is taken to be endless, and what follows it is left out.
+
+A prototype can start with the name of a calling convention, where a compiler's
+run-time library has its own: `library float subtract(float a, float b)`.
+
+## Where it is kept
+
+In an SQLite file for each firmware, named by the board and a hash of its code:
+`annotations/BOARD-HASH.db` in the user's data directory
+(`$REDLINE_DATA_DIR`, or `~/.local/share/redline`). It is never in the repository:
+what is said about a vendor's firmware belongs with that firmware. A file is
+refused for any other firmware than its own. Several processes can use one file
+at once.
+
+`export` writes everything but the history as text, one line of JSON for each
+thing, in order, to keep under version control and to merge. `import` reads that as
+one change.
+
+`symbols` writes the names for the debugger. The simulator then knows them in
+breakpoints, backtraces and disassembly:
+
+```bash
+$sim study blackbox symbols names.json
+$sim serve blackbox --symbols names.json
+```
+
+## Behaviour worth knowing
+
+A function's C depends on the firmware and the annotations, not on what was
+decompiled before it.
+
+Functions are found from the vector table, from calls, and from the annotations. One
+that is only called through a pointer has to be annotated to be seen.
+
+The first question that needs every function (`worklist`, `xrefs`, who calls
+what) decompiles them all: about 2 s for the Black Box's 324. So does the first
+one after a change to a type, a prototype or data; a name or a comment for a
+function costs nothing.
+
+Where a function reaches an instruction that is not described, the C says
+`halt_unimplemented()`.
+
+## Tests
+
+| Target | Proves |
+| --- | --- |
+| `sim_annotations_test_store` | Changes, undo, refusals, text in and out, damaged and foreign files. |
+| `sim_study_test_study` | Every method over a small program assembled in the test. |
+| `c166_test_decompile` | The decompiler with types, prototypes and conventions applied. |
+| `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present. |

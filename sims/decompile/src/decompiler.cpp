@@ -1,8 +1,11 @@
 #include "decompile/decompiler.h"
 
+#include <algorithm>
 #include <initializer_list>
+#include <charconv>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -11,10 +14,15 @@
 
 #include "architecture.hh"
 #include "capability.hh"
+#include "comment.hh"
+#include "dynamic.hh"
 #include "funcdata.hh"
+#include "grammar.hh"
+#include "jumptable.hh"
 #include "loadimage.hh"
 #include "pcodeinject.hh"
 #include "translate.hh"
+#include "varmap.hh"
 
 namespace sim::decompile {
 
@@ -108,7 +116,48 @@ std::unique_ptr<ghidra::Element> processor_spec(const Language& l) {
     child(body, "input", {{"name", "page"}, {"size", "2"}});
     child(body, "input", {{"name", "offset"}, {"size", "2"}});
     child(body, "output", {{"name", "address"}, {"size", "4"}});
+    register_child(child(s, "constresolve"), l.near_page);
     return spec;
+}
+
+void prototype_model(ghidra::Element* parent, const Convention& c) {
+    auto* const convention = child(parent, "prototype", {{"name", str(c.name)}, {"extrapop", "0"}, {"stackshift", "0"}});
+    const auto word = [](ghidra::Element* list, std::string_view name) {
+        register_child(child(list, "pentry", {{"minsize", "1"}, {"maxsize", "2"}}), name);
+    };
+    const auto join = [](ghidra::Element* list, const std::string& high, const std::string& low) {
+        child(child(list, "pentry", {{"minsize", "3"}, {"maxsize", "4"}}), "addr",
+              {{"space", "join"}, {"piece1", high}, {"piece2", low}});
+    };
+    const auto pair = [&join](ghidra::Element* list, const RegisterPair& p) { join(list, str(p.high), str(p.low)); };
+    auto* const input = child(convention, "input");
+    for (const std::string_view name : c.arguments) {
+        word(input, name);
+    }
+    for (const RegisterPair& p : c.long_arguments) {
+        pair(input, p);
+    }
+    std::string before = c.stack_words == 0 ? "" : str(c.arguments.back());
+    for (int k = 0; k < c.stack_words; k++) {
+        const std::string offset = std::to_string(2 * k);
+        const std::string here = "stack:" + offset + ":2";
+        child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "2"}}), "addr", {{"offset", offset}, {"space", "stack"}});
+        join(input, here, before);
+        before = here;
+    }
+    child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "500"}, {"align", "2"}}), "addr",
+          {{"offset", std::to_string(2 * c.stack_words)}, {"space", "stack"}});
+    auto* const output = child(convention, "output");
+    word(output, c.result);
+    pair(output, c.long_result);
+    auto* const unaffected = child(convention, "unaffected");
+    for (const std::string_view name : c.preserved) {
+        register_child(unaffected, name);
+    }
+    auto* const killed = child(convention, "killedbycall");
+    for (const std::string_view name : c.clobbered) {
+        register_child(killed, name);
+    }
 }
 
 std::unique_ptr<ghidra::Element> compiler_spec(const Language& l) {
@@ -126,39 +175,16 @@ std::unique_ptr<ghidra::Element> compiler_spec(const Language& l) {
         child(alignments, "entry", {{"size", std::to_string(size)}, {"alignment", size == 1 ? "1" : "2"}});
     }
 
+    child(spec.get(), "enum", {{"size", "2"}, {"signed", "false"}});
+
     child(child(spec.get(), "global"), "range", {{"space", kRam}});
     child(spec.get(), "stackpointer", {{"register", str(l.stack_pointer)}, {"space", kRam}, {"growth", "negative"}});
     child(spec.get(), "spacebase", {{"name", "sysstack"}, {"register", str(l.system_stack)}, {"space", kRam}});
     register_child(child(spec.get(), "returnaddress"), l.return_address);
 
-    auto* const convention = child(child(spec.get(), "default_proto"), "prototype",
-                                   {{"name", "standard"}, {"extrapop", "0"}, {"stackshift", "0"}});
-    const auto word = [](ghidra::Element* list, std::string_view name) {
-        register_child(child(list, "pentry", {{"minsize", "1"}, {"maxsize", "2"}}), name);
-    };
-    const auto pair = [](ghidra::Element* list, const RegisterPair& p) {
-        child(child(list, "pentry", {{"minsize", "3"}, {"maxsize", "4"}}), "addr",
-              {{"space", "join"}, {"piece1", str(p.high)}, {"piece2", str(p.low)}});
-    };
-    auto* const input = child(convention, "input");
-    for (const std::string_view name : l.arguments) {
-        word(input, name);
-    }
-    for (const RegisterPair& p : l.long_arguments) {
-        pair(input, p);
-    }
-    child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "500"}, {"align", "2"}}), "addr",
-          {{"offset", "0"}, {"space", "stack"}});
-    auto* const output = child(convention, "output");
-    word(output, l.result);
-    pair(output, l.long_result);
-    auto* const unaffected = child(convention, "unaffected");
-    for (const std::string_view name : l.preserved) {
-        register_child(unaffected, name);
-    }
-    auto* const killed = child(convention, "killedbycall");
-    for (const std::string_view name : l.clobbered) {
-        register_child(killed, name);
+    for (const Convention& c : l.conventions) {
+        ghidra::Element* const parent = &c == l.conventions.data() ? child(spec.get(), "default_proto") : spec.get();
+        prototype_model(parent, c);
     }
     return spec;
 }
@@ -274,8 +300,10 @@ class Translator : public ghidra::Translate {
     ghidra::int4 oneInstruction(ghidra::PcodeEmit& to, const ghidra::Address& at) const override {
         const Program::Instruction in = fetch(at);
         if (!in.meaning) {
+            fetched[uint32_t(at.getOffset())] = in.length;
             throw ghidra::UnimplError("not described: " + in.text, ghidra::int4(in.length));
         }
+        fetched[uint32_t(at.getOffset())] = in.length;
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
         ghidra::AddrSpace* const registers = getSpaceByName(kRegister);
         emit(*in.meaning, to, at, getConstantSpace(), ram, [&](const pcode::Varnode& v) {
@@ -295,6 +323,9 @@ class Translator : public ghidra::Translate {
         to.dump(at, in.text.substr(0, space), space == std::string::npos ? "" : in.text.substr(space + 1));
         return ghidra::int4(in.length);
     }
+
+    // The instructions that were asked for, and their lengths: flow is followed once, at the start of an analysis.
+    mutable std::map<uint32_t, uint32_t> fetched;
 
    private:
     Program::Instruction fetch(const ghidra::Address& at) const {
@@ -393,6 +424,8 @@ class Machine : public ghidra::Architecture {
    public:
     explicit Machine(Program& program) : program_(program) { archid = str(program.language().name); }
 
+    std::map<uint32_t, uint32_t>& fetched() { return static_cast<const Translator&>(*translate).fetched; }
+
     void printWarning(const std::string& message) const override { SPDLOG_WARN("decompiler: {}", message); }
 
    private:
@@ -456,6 +489,122 @@ void initialize_library() {
 
 }  // namespace
 
+namespace {
+
+// Where a local variable is, as Local::place spells it.
+struct Place {
+    std::string space;  // "hash": `offset` is the hash
+    uint64_t offset = 0;
+    std::optional<uint32_t> at;
+    int size = 0;
+};
+
+std::string to_text(const Place& p) {
+    std::ostringstream os;
+    os << p.space << ':' << std::hex << std::uppercase << p.offset;
+    if (p.at) {
+        os << '@' << *p.at;
+    }
+    os << ':' << p.size;
+    return os.str();
+}
+
+Place parse_place(const std::string& text) {
+    Place p;
+    const auto bad = [&text] { return std::runtime_error("\"" + text + "\" is not a local variable's place"); };
+    const auto number = [&](size_t from, size_t to) {
+        uint64_t v = 0;
+        const auto [end, error] = std::from_chars(text.data() + from, text.data() + to, v, 16);
+        if (error != std::errc{} || end != text.data() + to) {
+            throw bad();
+        }
+        return v;
+    };
+    const size_t first = text.find(':');
+    const size_t last = text.rfind(':');
+    if (first == std::string::npos || last == first) {
+        throw bad();
+    }
+    const size_t at = std::min(text.find('@', first), last);
+    p.space = text.substr(0, first);
+    p.offset = number(first + 1, at);
+    if (at != last) {
+        p.at = uint32_t(number(at + 1, last));
+    }
+    p.size = int(number(last + 1, text.size()));
+    if (p.size < 1 || (p.space != "register" && p.space != "stack" && p.space != "hash") || (p.space == "hash" && !p.at)) {
+        throw bad();
+    }
+    return p;
+}
+
+struct Named {  // a local variable, by name_local
+    Place place;
+    std::string text;
+    std::string name;
+    ghidra::Datatype* type;
+};
+
+// What a constant used as a pointer points to: a far one is a page and an offset, not an address.
+std::optional<ghidra::Address> resolved(const ghidra::PcodeOp& op, uint64_t pointer, int size) {
+    ghidra::Architecture& g = *op.getParent()->getFuncdata()->getArch();
+    ghidra::uintb whole = 0;
+    const ghidra::Address to = g.resolveConstant(g.getDefaultDataSpace(), pointer, size, op.getAddr(), whole);
+    return to.isInvalid() ? std::nullopt : std::optional(to);
+}
+
+// A pointer that is a constant, not one of the globals' addresses already: what it points to.
+std::optional<ghidra::Address> pointed_to(const ghidra::PcodeOp& op, int slot) {
+    const ghidra::Varnode* const v = op.getIn(slot);
+    if (!v->isConstant() || v->getSize() != 4 || v->getOffset() == 0 || op.code() == ghidra::CPUI_PTRSUB ||
+        v->getHigh()->getType()->getMetatype() != ghidra::TYPE_PTR) {
+        return std::nullopt;
+    }
+    return resolved(op, v->getOffset(), v->getSize());
+}
+
+ghidra::Symbol* symbol_of(const ghidra::Varnode* v) {
+    return v->isAnnotation() || (v->isFree() && !v->isConstant()) ? nullptr : v->getHigh()->getSymbol();
+}
+
+// What an operation refers to in memory. Marker operations only join what others did.
+void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra::AddrSpace* ram, std::set<Reference>& out) {
+    using Kind = Reference::Kind;
+    if (op.isMarker() || op.isReturnCopy()) {
+        return;
+    }
+    const auto at = uint32_t(op.getAddr().getOffset());
+    const auto add = [&](Kind kind, uint64_t to) { out.insert({kind, at, uint32_t(to)}); };
+    if (op.code() == ghidra::CPUI_CALL) {
+        add(Kind::Call, f.getCallSpecs(&op)->getEntryAddress().getOffset());
+    }
+    for (int k = 0; k < op.numInput(); k++) {
+        const ghidra::Varnode* const v = op.getIn(k);
+        if (v->isAnnotation()) {
+            if (op.code() == ghidra::CPUI_CALLOTHER && v->getSpace() == ram) {  // read_volatile, write_volatile
+                add(op.getOut() != nullptr ? Kind::Read : Kind::Write, v->getOffset());
+            }
+        } else if (v->getSpace() == ram) {
+            add(Kind::Read, v->getOffset());
+        } else if (const auto to = pointed_to(op, k)) {
+            add(Kind::Address, to->getOffset());
+        }
+    }
+    if (op.code() == ghidra::CPUI_PTRSUB && op.getIn(0)->isConstant()) {  // &something, of the globals
+        const ghidra::PcodeOp* const user = op.getOut()->loneDescend();
+        const bool load = user != nullptr && user->code() == ghidra::CPUI_LOAD;
+        const bool store = user != nullptr && user->code() == ghidra::CPUI_STORE && user->getIn(1) == op.getOut();
+        if (const auto to = resolved(op, op.getIn(1)->getOffset(), op.getIn(0)->getSize())) {
+            add(load ? Kind::Read : store ? Kind::Write : Kind::Address, to->getOffset());
+        }
+    }
+    if (const ghidra::Varnode* const v = op.getOut(); v != nullptr && v->getSpace() == ram) {
+        add(Kind::Write, v->getOffset());
+    }
+}
+
+}  // namespace
+
 struct Decompiler::Impl {
     explicit Impl(Program& program) : machine(program) {
         processor = processor_spec(program.language());
@@ -467,18 +616,147 @@ struct Decompiler::Impl {
         machine.setPrintLanguage("c-language");
     }
     ghidra::Address at(uint32_t address) const { return {machine.getDefaultCodeSpace(), address}; }
-    ghidra::Funcdata* function(uint32_t address, const std::string& name) {
-        ghidra::Scope* const scope = machine.symboltab->getGlobalScope();
-        if (ghidra::Funcdata* const known = scope->findFunction(at(address))) {
-            return known;
+    ghidra::Scope& globals() const { return *machine.symboltab->getGlobalScope(); }
+    ghidra::Funcdata& function(uint32_t address, std::string name = {}) {
+        if (ghidra::Funcdata* const known = globals().findFunction(at(address))) {
+            return *known;
         }
-        return scope->addFunction(at(address), name)->getFunction();
+        if (name.empty()) {
+            machine.nameFunction(at(address), name);
+        }
+        return *globals().addFunction(at(address), name)->getFunction();
     }
+    ghidra::Datatype* type(const std::string& text) {
+        // as a parameter would be declared: an array's size goes behind the name
+        const size_t bracket = std::min(text.find('['), text.size());
+        std::istringstream in(text.substr(0, bracket) + " x" + text.substr(bracket));
+        std::string name;
+        return ghidra::parse_type(in, name, &machine);
+    }
+
+    ghidra::Varnode* find(ghidra::Funcdata& f, const Place& p);
+    Place place_of(ghidra::Funcdata& f, ghidra::Symbol& symbol, ghidra::Varnode* v) const;
+    // The variables that analysis found, with the names given to them.
+    void locals(ghidra::Funcdata& f, uint32_t address, Function& out);
+    void analyse(ghidra::Funcdata& f);
+    // Symbols for what constants point to and nobody declared, as there would be had it been used directly.
+    bool add_pointed_to(ghidra::Funcdata& f);
+    // Leaves only what was declared, so that no function's C depends on which others were decompiled before it.
+    void forget(ghidra::Funcdata& f);
 
     std::unique_ptr<ghidra::Element> processor;
     std::unique_ptr<ghidra::Element> compiler;
     Machine machine;
+    std::map<uint32_t, std::vector<Named>> named;  // by function
+    std::set<const ghidra::Symbol*> declared;      // data
 };
+
+void Decompiler::Impl::analyse(ghidra::Funcdata& f) {
+    ghidra::Action* const action = machine.allacts.getCurrent();
+    action->reset(f);
+    if (action->perform(f) < 0) {
+        throw std::runtime_error("decompiling: it stopped half way");
+    }
+}
+
+bool Decompiler::Impl::add_pointed_to(ghidra::Funcdata& f) {
+    std::map<ghidra::Address, ghidra::Datatype*> wanted;
+    for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
+        for (int k = 0; k < (*it)->numInput(); k++) {
+            if (const auto to = pointed_to(**it, k)) {
+                const auto& pointer = static_cast<const ghidra::TypePointer&>(*(*it)->getIn(k)->getHigh()->getType());
+                wanted.try_emplace(*to, pointer.getPtrTo());
+            }
+        }
+    }
+    bool added = false;
+    for (const auto& [to, type] : wanted) {
+        const bool sized = type->getSize() > 0 && type->getMetatype() != ghidra::TYPE_VOID && type->getMetatype() != ghidra::TYPE_CODE;
+        ghidra::Datatype* const one = machine.types->getBase(1, ghidra::TYPE_UNKNOWN);
+        ghidra::Datatype* const t = sized && globals().findOverlap(to, type->getSize()) == nullptr ? type : one;
+        if (globals().findOverlap(to, t->getSize()) == nullptr) {
+            ghidra::int4 index = 0;
+            const std::string name = globals().buildVariableName(to, ghidra::Address(), t, index,
+                                                                     ghidra::Varnode::addrtied | ghidra::Varnode::persist);
+            globals().addSymbol(name, t, to, ghidra::Address());
+            added = true;
+        }
+    }
+    return added;
+}
+
+void Decompiler::Impl::forget(ghidra::Funcdata& f) {
+    machine.clearAnalysis(&f);
+    std::set<ghidra::Symbol*> found;
+    for (auto it = globals().begin(); it != globals().end(); ++it) {
+        ghidra::Symbol* const symbol = (*it)->getSymbol();
+        if (dynamic_cast<ghidra::FunctionSymbol*>(symbol) == nullptr && !declared.contains(symbol)) {
+            found.insert(symbol);
+        }
+    }
+    for (ghidra::Symbol* const symbol : found) {
+        globals().removeSymbol(symbol);
+    }
+}
+
+ghidra::Varnode* Decompiler::Impl::find(ghidra::Funcdata& f, const Place& p) {
+    if (p.space == "hash") {
+        ghidra::DynamicHash hash;
+        return hash.findVarnode(&f, at(*p.at), p.offset);
+    }
+    const ghidra::Address where(machine.getSpaceByName(p.space), p.offset);
+    if (!p.at) {
+        const auto first = f.beginLoc(p.size, where);
+        return first != f.endLoc(p.size, where) && !(*first)->isFree() ? *first : nullptr;
+    }
+    // what the function starts with is set, to Ghidra, just before its first instruction
+    return at(*p.at) == f.getAddress() + -1 ? f.findVarnodeInput(p.size, where) : f.findVarnodeWritten(p.size, where, at(*p.at));
+}
+
+Place Decompiler::Impl::place_of(ghidra::Funcdata& f, ghidra::Symbol& symbol, ghidra::Varnode* v) const {
+    if (const ghidra::SymbolEntry* const entry = symbol.numEntries() > 0 ? symbol.getMapEntry(0) : nullptr;
+        entry != nullptr && !entry->isDynamic() && !entry->isConflict()) {
+        const auto& mapped = static_cast<const ghidra::MapEntry&>(*entry);
+        const std::string& space = mapped.getAddr().getSpace()->getName();
+        if (space == "register" || space == "stack") {
+            const ghidra::Address use = entry->getFirstUseAddress();
+            return {space, mapped.getAddr().getOffset(),
+                    use.isInvalid() ? std::nullopt : std::optional(uint32_t(use.getOffset())), entry->getSize()};
+        }
+    }
+    ghidra::DynamicHash hash;
+    hash.uniqueHash(v, &f);
+    return {"hash", hash.getHash(), uint32_t(hash.getAddress().getOffset()), v->getSize()};
+}
+
+void Decompiler::Impl::locals(ghidra::Funcdata& f, uint32_t address, Function& out) {
+    for (const Named& n : named[address]) {
+        ghidra::Varnode* const v = find(f, n.place);
+        ghidra::Symbol* const symbol = v != nullptr ? symbol_of(v) : nullptr;
+        if (symbol == nullptr || symbol->getScope() != f.getScopeLocal() || (n.type != nullptr && symbol->getType() != n.type)) {
+            out.not_found.push_back(n.text);
+        } else if (!n.name.empty() && symbol->getName() != n.name) {
+            f.getScopeLocal()->renameSymbol(symbol, f.getScopeLocal()->makeNameUnique(n.name));
+        }
+    }
+    std::map<ghidra::Symbol*, ghidra::Varnode*> found;
+    for (auto it = f.beginLoc(); it != f.endLoc(); ++it) {
+        ghidra::Symbol* const symbol = symbol_of(*it);
+        if (symbol != nullptr && symbol->getScope() == f.getScopeLocal() && !(*it)->isConstant()) {
+            found.try_emplace(symbol, *it);
+        }
+    }
+    for (const auto& [symbol, v] : found) {
+        std::ostringstream type;
+        symbol->getType()->printRaw(type);
+        const bool parameter = symbol->getCategory() == ghidra::Symbol::function_parameter;
+        const Place place = place_of(f, *symbol, v);
+        if (place.space != "hash" || place.offset != 0) {  // (a hash of 0: there is no telling it from others)
+            out.locals.push_back({symbol->getName(), type.str(), to_text(place), parameter});
+        }
+    }
+    std::ranges::sort(out.locals, {}, &Local::name);
+}
 
 Decompiler::Decompiler(Program& program) {
     initialize_library();
@@ -486,28 +764,155 @@ Decompiler::Decompiler(Program& program) {
 }
 Decompiler::~Decompiler() = default;
 
-void Decompiler::name_function(uint32_t address, const std::string& name) {
-    guarded("naming a function", [&] { impl_->function(address, name); });
+void Decompiler::add_types(std::vector<std::pair<std::string, std::string>> definitions) {
+    // One that uses another has to come after it: go round until nothing more can be added.
+    while (!definitions.empty()) {
+        std::string first_problem;
+        const size_t removed = std::erase_if(definitions, [&](const auto& definition) {
+            const auto& [name, text] = definition;
+            try {
+                guarded(("type " + name).c_str(), [&] {
+                    std::istringstream in(text);
+                    ghidra::parse_C(&impl_->machine, in);
+                });
+            } catch (const std::runtime_error& e) {
+                if (first_problem.empty()) {
+                    first_problem = e.what();
+                }
+                return false;
+            }
+            if (impl_->machine.types->findByName(name) == nullptr) {
+                throw std::runtime_error("type " + name + ": its definition defines something else");
+            }
+            return true;
+        });
+        if (removed == 0) {
+            throw std::runtime_error(first_problem);
+        }
+    }
 }
 
-std::string Decompiler::decompile(uint32_t address) {
+void Decompiler::declare_function(uint32_t address, const std::string& name, const std::string& prototype) {
+    guarded("declaring a function", [&] {
+        ghidra::Funcdata& f = impl_->function(address, name);
+        if (prototype.empty()) {
+            return;
+        }
+        std::string text = prototype;
+        if (text.find(';') == std::string::npos) {
+            text += ';';
+        }
+        std::istringstream in(text);
+        ghidra::PrototypePieces pieces;
+        ghidra::parse_protopieces(pieces, in, &impl_->machine);
+        f.getFuncProto().setPieces(pieces);
+        if (f.getFuncProto().hasInputErrors()) {
+            throw std::runtime_error("no place in the convention for its arguments");
+        }
+    });
+}
+
+uint32_t Decompiler::size_of(const std::string& type) {
+    return guarded(("type " + type).c_str(), [&] { return uint32_t(impl_->type(type)->getSize()); });
+}
+
+void Decompiler::declare_data(uint32_t address, const std::string& name, const std::string& type) {
+    guarded(("declaring " + name).c_str(), [&] {
+        ghidra::Datatype* const t = impl_->type(type.empty() ? "undefined2" : type);
+        ghidra::Scope& scope = impl_->globals();
+        if (const ghidra::MapEntry* const other = scope.findOverlap(impl_->at(address), t->getSize())) {
+            throw std::runtime_error("its " + std::to_string(t->getSize()) + " bytes overlap " + other->getSymbol()->getName());
+        }
+        const uint32_t inherited = impl_->machine.symboltab->getProperty(impl_->at(address));
+        ghidra::Symbol* const symbol = scope.addSymbol(name, t, impl_->at(address), ghidra::Address())->getSymbol();
+        const uint32_t type_lock = type.empty() ? 0 : uint32_t{ghidra::Varnode::typelock};
+        scope.setAttribute(symbol, inherited | ghidra::Varnode::namelock | type_lock);
+        impl_->declared.insert(symbol);
+    });
+}
+
+void Decompiler::declare_volatile(Range range) {
+    impl_->machine.symboltab->setPropertyRange(
+        ghidra::Varnode::volatil, ghidra::Range(impl_->machine.getDefaultCodeSpace(), range.first, range.last));
+}
+
+void Decompiler::comment(uint32_t function, uint32_t at, const std::string& text) {
+    const uint32_t kind = function == at ? ghidra::Comment::header : ghidra::Comment::user2;
+    impl_->machine.commentdb->addComment(kind, impl_->at(function), impl_->at(at), text);
+}
+
+void Decompiler::override_switch(uint32_t function, uint32_t at, const std::vector<uint32_t>& targets) {
+    guarded("overriding a switch", [&] {
+        std::vector<ghidra::Address> table;
+        for (const uint32_t target : targets) {
+            table.push_back(impl_->at(target));
+        }
+        impl_->function(function).installJumpTable(impl_->at(at))->setOverride(table, ghidra::Address(), 0, 0);
+    });
+}
+
+void Decompiler::name_local(uint32_t function, const std::string& place, const std::string& name, const std::string& type) {
+    guarded("a local variable", [&] {
+        const Place p = parse_place(place);
+        ghidra::Datatype* const t = type.empty() ? nullptr : impl_->type(type);
+        if (t != nullptr) {
+            if (t->getSize() != p.size) {
+                throw std::runtime_error(type + " is " + std::to_string(t->getSize()) + " bytes, and " + place + " " +
+                                         std::to_string(p.size));
+            }
+            // A type has to be there before the analysis, a name can come after it.
+            ghidra::ScopeLocal& scope = *impl_->function(function).getScopeLocal();
+            const std::string symbol_name = name.empty() ? scope.buildUndefinedName() : name;
+            const ghidra::Address use = p.at ? impl_->at(*p.at) : ghidra::Address();
+            ghidra::Symbol* const symbol =
+                p.space == "hash" ? scope.addDynamicSymbol(symbol_name, t, use, p.offset)
+                                  : scope.addSymbol(symbol_name, t, {impl_->machine.getSpaceByName(p.space), p.offset}, use)->getSymbol();
+            const uint32_t name_lock = name.empty() ? 0 : uint32_t{ghidra::Varnode::namelock};
+            scope.setAttribute(symbol, ghidra::Varnode::typelock | name_lock);
+        }
+        impl_->named[function].push_back({p, place, name, t});
+    });
+}
+
+Function Decompiler::decompile(uint32_t address) {
     return guarded("decompiling", [&] {
         Machine& m = impl_->machine;
-        std::string name;
-        m.nameFunction(impl_->at(address), name);
-        ghidra::Funcdata* const f = impl_->function(address, name);
-        if (f->isProcStarted()) {
-            m.clearAnalysis(f);
+        ghidra::Funcdata& f = impl_->function(address);
+        const auto leave = [&](void*) { impl_->forget(f); };
+        const std::unique_ptr<Machine, decltype(leave)> leaving(&m, leave);
+        m.fetched().clear();
+        impl_->analyse(f);
+        if (impl_->add_pointed_to(f)) {
+            m.clearAnalysis(&f);
+            impl_->analyse(f);
         }
-        ghidra::Action* const action = m.allacts.getCurrent();
-        action->reset(*f);
-        if (action->perform(*f) < 0) {
-            throw std::runtime_error("decompiling: it stopped half way");
+        Function out;
+        impl_->locals(f, address, out);
+
+        std::set<Reference> references;
+        for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
+            add_references(f, **it, m.getDefaultCodeSpace(), references);
         }
+        out.references.assign(references.begin(), references.end());
+        // (not from its blocks: the decompiler joins and moves them)
+        for (const auto& [at, length] : m.fetched()) {
+            if (!out.code.empty() && out.code.back().last + 1 == at) {
+                out.code.back().last = at + length - 1;
+            } else {
+                out.code.push_back({at, at + length - 1});
+            }
+        }
+        for (auto it = m.commentdb->beginComment(f.getAddress()); it != m.commentdb->endComment(f.getAddress()); ++it) {
+            if (((*it)->getType() & (ghidra::Comment::warning | ghidra::Comment::warningheader)) != 0) {
+                out.warnings.push_back((*it)->getText());
+            }
+        }
+
         std::ostringstream os;
         m.print->setOutputStream(&os);
-        m.print->docFunction(f);
-        return os.str();
+        m.print->docFunction(&f);
+        out.c = os.str();
+        return out;
     });
 }
 

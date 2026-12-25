@@ -1,0 +1,102 @@
+// Working out what a firmware does: its functions as C, with what has been found out about them applied, and a way to say
+// more. The decompiler (sims/decompile) knows no names and the store (sims/annotations) no code; this is both.
+//
+// Its methods take and return JSON, for an agent (study/methods.h) and the command line (study/run.h) alike.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "annotations/store.h"
+#include "decompile/decompiler.h"
+
+namespace sim::study {
+
+using json = nlohmann::json;
+
+class Study {
+   public:
+    // `roots`: functions that no code calls, as its vectors name them. What they call is found from there. Throws
+    // std::runtime_error when the store holds something the decompiler does not take.
+    Study(decompile::Program& program, std::vector<uint32_t> roots, annotations::Store& store);
+    ~Study();
+
+    json status(const json& params = {});
+    // {at, disassembly?}: a function as C, and what it uses and is used by
+    json function(const json& params);
+    // {author, reason?, edits: [...]}: all of them, or none
+    json annotate(const json& params);
+    json undo(const json& params);
+    json history(const json& params);
+    // {what: functions | data | problems, limit?}: what is left to find out, the most used first
+    json worklist(const json& params);
+    json search(const json& params);
+    json types(const json& params);
+    json xrefs(const json& params);
+    json export_text(const json& params);
+    json import_text(const json& params);
+    // For the debugger: a table of symbols as `sim serve --symbols` reads it.
+    json symbols(const json& params);
+
+   private:
+    using Annotations = std::vector<annotations::Annotation>;
+    struct Analysis {
+        std::vector<decompile::Reference> references;
+        std::vector<decompile::Range> code;
+        std::vector<std::string> warnings;
+        std::vector<std::string> not_found;
+        std::string error;  // it could not be decompiled
+    };
+    struct Thing {  // a named place in memory
+        uint32_t address = 0;
+        uint32_t size = 1;
+        annotations::Kind kind{};
+        std::string name;
+    };
+    using Place = std::pair<annotations::Kind, std::string>;
+    using Fields = std::map<std::string, const annotations::Annotation*, std::less<>>;
+
+    std::unique_ptr<decompile::Decompiler> declare(const Annotations& all) const;
+    std::string check(const Annotations& all);  // for the store: and keeps the decompiler it made
+    void adopt(Annotations all);
+    void refresh();  // another process may have changed the store
+    void forget(const annotations::Change& change);
+
+    decompile::Function decompile(uint32_t address);
+    const Analysis& analyse(uint32_t address);
+    void analyse_all();
+
+    const Fields* fields_of(annotations::Kind kind, const std::string& key) const;
+    std::string value_of(annotations::Kind kind, const std::string& key, std::string_view field) const;
+    const Thing* thing_at(uint32_t address) const;  // the one that contains it
+    std::string name_of(uint32_t address) const;    // "" if there is none
+    std::optional<uint32_t> resolve(const std::string& text) const;
+    uint32_t address_param(const json& params, const char* name) const;
+    json describe(uint32_t address) const;
+    json fields_json(annotations::Kind kind, const std::string& key) const;
+    std::vector<annotations::Edit> parse_edit(const json& edit);
+    json applied(int64_t change);
+
+    decompile::Program& program_;
+    const std::vector<uint32_t> roots_;
+    annotations::Store& store_;
+
+    int64_t version_ = 0;
+    Annotations all_;
+    std::map<Place, Fields> index_;  // into all_
+    std::map<uint32_t, Thing> things_;
+    std::map<std::string, uint32_t, std::less<>> by_name_;
+    std::unique_ptr<decompile::Decompiler> decompiler_;
+    std::unique_ptr<decompile::Decompiler> checked_;  // of a change that is about to be committed
+
+    std::map<uint32_t, Analysis> analyses_;
+    bool complete_ = false;  // every function that can be found is in analyses_
+};
+
+}  // namespace sim::study

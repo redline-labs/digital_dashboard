@@ -158,7 +158,11 @@ struct PcodeDomain {
         const uint32_t within = offset & (size - 1);
         const bool negative = within >= size - 0x100;  // (no table is there: these are the registers)
         const auto base = resolved(offset);
-        if (!base || negative || (context.ext == ExtKind::None && offset < 0x4000)) {
+        if (context.ext == ExtKind::None && (negative || offset < 0x4000)) {
+            // the sum first, as the CPU does it: only so does the decompiler know a variable on the user stack
+            return near(step(reg<2>(r), offset));
+        }
+        if (!base || negative) {
             return {out.make(OpCode::IntAdd, 4,
                              {near(reg<2>(r)).v, pcode::constant(negative ? within - size : within, 4)})};
         }

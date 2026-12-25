@@ -153,6 +153,8 @@ discovery seeing only live traffic, and what `accepted: false` and
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
   `pdm_flash_dump` reads off a unit (`*.hex`, `*.s19`, `dumps/` are ignored).
+  Nor do annotations of it: `sim study` keeps those in the user's data
+  directory, and its tests assemble their own program.
   Tests that need an image skip without it (`PDM_FIRMWARE_HEX`,
   `GRAYHILL3K_FLASH`, `BLACKBOX_DUMP`). A hardware
   description is structure, not code: `sims/boards/m150/board/topology/m150.cpp`
@@ -530,7 +532,12 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     atmega32c1, xc2300d (XC2331D)
   decompile/        C from a core's code: Ghidra's decompiler (vendored
                     unmodified, no SLEIGH), fed P-code and constexpr tables
-                    by the core. C166 only so far: sim decompile blackbox
+                    by the core. C166 only so far
+  annotations/      what has been worked out about a firmware (names, types,
+                    comments, with who, why and undo), in SQLite outside the
+                    tree; knows no core
+  study/            both of those for an agent and the command line: sim study
+                    blackbox, the re_* MCP tools -- docs/sims/study.md
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
                     plumbing; a board plugs in as a ServedBoard. debug/ is
@@ -544,7 +551,7 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
     grayhill3k/     a Grayhill 3K CANopen keypad (on soc/atmega32c1),
                     sim serve|run grayhill3k -- docs/sims/grayhill3k.md
     blackbox/       a Turbosmart Black Box wastegate controller (on
-                    soc/xc2300d), sim serve|run blackbox --
+                    soc/xc2300d), sim serve|run|study blackbox --
                     docs/sims/blackbox.md
   app/              `sim`, the one executable: sim serve|run BOARD, one board
                     per process; its table of boards is boards.h

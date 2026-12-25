@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <map>
+#include <vector>
 
 #include "c166/lift.h"
 #include "decompile/decompiler.h"
@@ -30,5 +31,8 @@ class Program final : public decompile::Program {
     const Read read_;
     std::map<uint32_t, LiftContext> covered_;  // instructions behind an EXT that was seen
 };
+
+// Where the vector table at `table` jumps to, each once: the functions that the hardware calls.
+std::vector<uint32_t> vector_targets(const Program& program, uint32_t table);
 
 }  // namespace sim::c166

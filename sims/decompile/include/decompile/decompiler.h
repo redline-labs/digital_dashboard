@@ -6,6 +6,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "common/pcode.h"
 #include "decompile/language.h"
@@ -29,7 +31,35 @@ class Program {
     virtual Instruction instruction(uint32_t address) = 0;
 };
 
-// One thread at a time.
+// Something a function does to an address: `from` is the instruction.
+struct Reference {
+    enum class Kind : uint8_t { Call, Read, Write, Address };
+    Kind kind{};
+    uint32_t from = 0;
+    uint32_t to = 0;
+    auto operator<=>(const Reference&) const = default;
+};
+
+struct Local {
+    std::string name;
+    std::string type;
+    // Where the decompiler keeps it, which finds it again later: "register:8@C00210:2" (space, offset, the instruction
+    // that sets it, size), "stack:FFFA:2", or for one without storage "hash:1F00000012AB@C00210:2".
+    std::string place;
+    bool parameter = false;  // named and typed by the prototype
+};
+
+struct Function {
+    std::string c;
+    std::vector<Local> locals;
+    std::vector<Reference> references;   // in order, each once
+    std::vector<Range> code;             // its instructions, in order
+    std::vector<std::string> warnings;   // the decompiler's own
+    std::vector<std::string> not_found;  // places given to name_local that are not there now
+};
+
+// What is known of the program is said first (types before what uses them), then functions are decompiled. Every call
+// throws std::runtime_error, saying why, when it cannot do what it is asked. One thread at a time.
 class Decompiler {
    public:
     explicit Decompiler(Program& program);
@@ -37,10 +67,29 @@ class Decompiler {
     Decompiler(const Decompiler&) = delete;
     Decompiler& operator=(const Decompiler&) = delete;
 
-    void name_function(uint32_t address, const std::string& name);
+    // Structs, unions, enums and typedefs in C, one in each, by the name it defines; in any order. A struct cannot
+    // contain a pointer to itself: write void *.
+    void add_types(std::vector<std::pair<std::string, std::string>> definitions);
 
-    // The function at `address`, as C. Throws std::runtime_error if the decompiler gives up on it.
-    std::string decompile(uint32_t address);
+    // Either may be empty. The prototype is C, and may say a convention: "library float f(float a, float b)". The name
+    // in it does not count.
+    void declare_function(uint32_t address, const std::string& name, const std::string& prototype = "");
+    // `type` is C ("uint16_t[12]"); empty: a word of which nothing is known.
+    void declare_data(uint32_t address, const std::string& name, const std::string& type);
+    // Its size in bytes, for a type as declare_data takes it.
+    uint32_t size_of(const std::string& type);
+    // Interrupts or the hardware change it. Before the data there is declared.
+    void declare_volatile(Range range);
+
+    // At the head of the function if `at` is its address.
+    void comment(uint32_t function, uint32_t at, const std::string& text);
+    // Where a jump goes whose table the decompiler cannot find.
+    void override_switch(uint32_t function, uint32_t at, const std::vector<uint32_t>& targets);
+    // `place` as in Local. Either name or type may be empty.
+    void name_local(uint32_t function, const std::string& place, const std::string& name, const std::string& type);
+
+    // The function at `address`.
+    Function decompile(uint32_t address);
 
    private:
     struct Impl;

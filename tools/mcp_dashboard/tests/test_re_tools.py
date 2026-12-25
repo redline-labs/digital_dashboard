@@ -1,0 +1,105 @@
+"""The re_* tools against a real blackbox_study, through the supervisor as an agent reaches it.
+
+Skipped unless `sim` is built and BLACKBOX_DUMP names a unit's flash dump, which is not in the tree. What the firmware's
+functions are called is not said here either: the tests find their subjects by asking. The store is a scratch one.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from redline_mcp import re_tools as re
+from redline_mcp import server as srv
+from redline_mcp import sim_tools as sim
+from redline_mcp.supervisor import APPS, SIMULATORS, STUDIES, LaunchError, binary_for
+
+DUMP = os.environ.get("BLACKBOX_DUMP", "")
+
+
+def _built() -> bool:
+    try:
+        binary_for("blackbox_study")
+    except LaunchError:
+        return False
+    return True
+
+
+needs_study = pytest.mark.skipif(
+    not _built() or not DUMP or not Path(DUMP).is_dir(), reason="sim not built, or no BLACKBOX_DUMP"
+)
+
+
+@pytest.fixture
+def study(tmp_path):
+    srv.supervisor.launch("blackbox_study", extra_args=["--dump", DUMP, "--store", str(tmp_path / "a.db")])
+    yield
+    srv.supervisor.quit("blackbox_study")
+
+
+def j(text: str):
+    return json.loads(text)
+
+
+def test_a_study_is_not_a_simulator():
+    assert "blackbox_study" in STUDIES
+    assert not set(STUDIES) & set(SIMULATORS)
+    assert not APPS["blackbox_study"].pickable
+
+
+def test_no_study_is_said_plainly():
+    srv.supervisor.shutdown()
+    assert re.re_status().startswith("LaunchError: No study is running")
+
+
+@needs_study
+def test_name_type_and_undo(study):
+    first = j(re.re_worklist(limit=1))["items"][0]["at"]
+    before = re.re_function(first)
+    assert "\\n" not in before.split("{")[0]  # C, not a JSON string
+    done = j(
+        re.re_annotate(
+            [{"kind": "function", "at": first, "name": "most_used", "comment": "Called a great deal."}], author="test"
+        )
+    )
+    after = re.re_function("most_used", disassembly=True)
+    assert "most_used(" in after and "Called a great deal." in after and "RETS" in after
+    assert j(re.re_search("great deal"))["found"][0]["name"] == "most_used"
+    assert j(re.re_xrefs("most_used"))["count"] > 1
+    j(re.re_undo(done["change"], author="test"))
+    assert re.re_function(first) == before
+    assert len(j(re.re_history(at=first, kind="function"))["changes"]) == 2
+
+
+@needs_study
+def test_a_batch_with_a_mistake_changes_nothing(study):
+    at = j(re.re_worklist(limit=1))["items"][0]["at"]
+    said = re.re_annotate(
+        [{"kind": "function", "at": at, "name": "good"}, {"kind": "type", "at": "bad_t", "definition": "struct {"}],
+        author="test",
+    )
+    assert "bad_t" in said and not said.startswith("{")
+    assert j(re.re_status())["change"] == 0
+    assert j(re.re_types())["types"] == []
+
+
+@needs_study
+def test_its_names_are_the_simulators(study, tmp_path):
+    at = j(re.re_worklist(limit=1))["items"][0]["at"]
+    j(re.re_annotate([{"kind": "function", "at": at, "name": "most_used"}], author="test"))
+    table = str(tmp_path / "names.json")
+    j(srv.app_call(app="blackbox_study", method="symbols", params={"path": table}))
+    srv.supervisor.launch(
+        "blackbox_sim",
+        extra_args=["--stepped", "--dump", DUMP, "--symbols", table,
+                    "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
+    )
+    try:
+        assert "id" in j(sim.sim_break(function="most_used"))
+        stop = j(sim.sim_run(seconds=1.0))
+        assert stop["reason"] == "break" and stop["where"] == "most_used"
+    finally:
+        srv.supervisor.quit("blackbox_sim")

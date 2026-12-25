@@ -32,13 +32,7 @@ build/sims/app/sim serve blackbox
 |---|---|
 | `serve` | Runs the box in real time with its CAN on the bus, and answers agent calls with `--mcp`. |
 | `run [DUMP]` | Runs it for `--seconds` (default 2) as fast as the emulator can. Frames go to stdout in candump format, the log to stderr. `--candump-in FILE` sends a log's frames to the box, the first at 0.3 s. |
-| `decompile ADDRESS...` | The functions at these flash addresses (hex) as C. `--dump DIR` as below; `--names FILE` names functions, one line each: address, one other character, name. `--volatile ADDRESSES`: below. |
-
-`decompile` uses Ghidra's decompiler on the simulator's own definition of the
-instructions. Where a function reaches one that is not described (a MAC, or PSW
-read as a word), the C says `halt_unimplemented()`. Give words in memory that an
-interrupt handler changes to `--volatile`, comma-separated: without it, a loop
-that waits for one is taken to be endless and what follows it is left out.
+| `study [METHOD [PARAMS]]` | The firmware as C, and what is known about it: names, types, comments. See [sim study](study.html). |
 
 `serve`'s options (`run` takes the first four):
 
