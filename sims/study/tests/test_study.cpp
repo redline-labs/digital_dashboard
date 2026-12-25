@@ -23,7 +23,9 @@ using study::json;
 namespace {
 
 constexpr std::array<decompile::Range, 1> kRegisters{{{0xF000, 0xF1FF}}};
-constexpr decompile::Language kLanguage = c166::keil_language("test", kRegisters);
+constexpr c166::LiftContext kPages{.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt};
+constexpr auto kPagePointers = c166::page_pointers(kPages);
+constexpr decompile::Language kLanguage = c166::keil_language("test", kRegisters, kPagePointers);
 
 constexpr uint32_t kTask = 0xC0'1000;    // called by nothing
 constexpr uint32_t kHelper = 0xC0'1020;  // by the task
@@ -35,6 +37,10 @@ constexpr uint32_t kRing = 0xC0'10D0;     // by itself
 constexpr uint32_t kThrough = 0xC0'10E0;  // by nothing that is known, and what it calls is in a register
 constexpr uint32_t kHidden = 0xC0'1100;   // by that, in the simulator
 constexpr uint32_t kPushed = 0xC0'1120;   // likewise, by returning to it
+constexpr uint32_t kCounts = 0xC0'1130;   // by nothing that is known; it has R7 outlast a call
+constexpr uint32_t kLoses = 0xC0'1140;    // likewise
+constexpr uint32_t kBetween = 0xC0'1150;  // by that
+constexpr uint32_t kChanges = 0xC0'1160;  // by the one between
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
     // MOV R8, 885Ch; CALLS helper; MOV 8866h, R4; RETS
     {kTask, {0xF8F2, 0x885C, 0xC0DA, 0x1020, 0xF4F6, 0x8866, 0x00DB}},
@@ -53,6 +59,11 @@ const std::map<uint32_t, std::vector<uint16_t>> kCode{
     {kThrough, {0x08AB, 0x49A8, 0xFAEC, 0xFBEC, 0x00DB}},
     {kHidden, {0x14E0, 0x00CB}},  // MOV R4, #1; RET
     {kPushed, {0x24E0, 0x00DB}},  // MOV R4, #2; RETS
+    // MOV R7, R8; CALLS helper; MOV R4, R7; RETS
+    {kCounts, {0x78F0, 0xC0DA, 0x1020, 0x47F0, 0x00DB}},
+    {kLoses, {0x78F0, 0xC0DA, 0x1150, 0x47F0, 0x00DB}},
+    {kBetween, {0xC0DA, 0x1160, 0x00DB}},
+    {kChanges, {0x17E0, 0x00DB}},  // MOV R7, #1; RETS
     // PUSH R4; MOV R4, F0C0h; MOV 8866h, R4; POP R4; RETS
     {kTick, {0xF4EC, 0xF4F2, 0xF0C0, 0xF4F6, 0x8866, 0xF4FC, 0x00DB}},
 };
@@ -87,7 +98,7 @@ struct Scratch {
 
 // One agent's: a process of its own, as far as the file can tell.
 struct Session {
-    c166::Program program{kLanguage, {.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt}, read};
+    c166::Program program{kLanguage, kPages, read};
     annotations::Store store;
     study::Study study;
     agent_control::Dispatcher dispatcher{"test"};
@@ -192,6 +203,18 @@ TEST(a_function_that_calls_itself) {
     const std::string c = s.c("ring");
     says(c, "param_1 + -1");
     CHECK_EQ(s.c("ring"), c);
+}
+
+TEST(what_a_register_holds_after_a_call) {
+    Fixture s;
+    s.annotate({{{"kind", "function"}, {"at", "C01130"}, {"name", "counts"}}, {{"kind", "function"}, {"at", "C01140"}, {"name", "loses"}}});
+    says(s.c("counts"), "return param_1;");
+    says(s.c("loses"), "extraout_r7");  // for what is called by what it calls
+    // what a function is said to take says nothing about what it leaves alone
+    s.annotate({{"kind", "function"}, {"at", "C01150"}, {"prototype", "void between(void)"}});
+    says(s.c("loses"), "extraout_r7");
+    s.annotate({{"kind", "function"}, {"at", "C01020"}, {"prototype", "uint16_t helper(uint16_t a)"}});
+    says(s.c("counts"), "return param_1;");
 }
 
 // What the simulator would have written: the task and the helper ran, the helper's result was never negative.
@@ -321,6 +344,17 @@ TEST(a_name_and_a_prototype_show_wherever_it_is_used) {
     CHECK_EQ(task["data"][0]["use"], json::array({"read"}));
     // the word it has no name for is found by the one the C shows
     CHECK_EQ(s("xrefs", {{"at", "uRam0000c866"}})["at"], "00C866");
+}
+
+TEST(the_history_of_one_thing_leaves_out_the_rest_of_its_changes) {
+    Fixture s;
+    s.annotate({kNameHelper, kNameInput});
+    CHECK_EQ(s("history")["changes"][0]["edits"].size(), 4U);
+    CHECK(!s("history")["changes"][0].contains("other_edits"));
+    const json of_one = s("history", {{"at", "input"}})["changes"][0];
+    CHECK_EQ(of_one["edits"].size(), 2U);
+    CHECK_EQ(of_one["edits"][0]["key"], "00C85C");
+    CHECK_EQ(of_one["other_edits"], 2);
 }
 
 TEST(undo_puts_it_back) {

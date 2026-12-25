@@ -17,6 +17,11 @@ struct Register {
     uint8_t size;
 };
 
+struct RegisterValue {
+    std::string_view name;
+    uint16_t value;
+};
+
 struct Range {  // of addresses, both ends included
     uint32_t first;
     uint32_t last;
@@ -55,6 +60,8 @@ struct Language {
     pcode::Varnode (*expand_segment)(pcode::Block&, pcode::Varnode page, pcode::Varnode offset);
     // The register with a near pointer's page. With one named, half a far pointer is still a pointer to its struct.
     std::string_view near_page;
+    // What registers hold wherever a function starts
+    std::span<const RegisterValue> at_entry;
 
     std::string_view program_counter;
     std::string_view stack_pointer;   // where the compiler keeps variables
@@ -94,6 +101,11 @@ constexpr bool names_registers_only(const Language& l) {
         }
     }
     for (const Register& r : l.registers) {
+        if (!known(r.name)) {
+            return false;
+        }
+    }
+    for (const RegisterValue& r : l.at_entry) {
         if (!known(r.name)) {
             return false;
         }

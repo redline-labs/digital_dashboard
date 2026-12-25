@@ -59,6 +59,7 @@ class Study {
         std::vector<std::string> warnings;
         std::vector<std::string> not_found;
         std::vector<std::string> parameters;  // found in its code
+        std::vector<std::string> kept;        // registers that it leaves alone; once settled, those it calls as well
         std::string error;                    // it could not be decompiled
         bool settled = false;  // done with what the functions it calls were found to take
     };

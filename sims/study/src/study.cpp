@@ -84,9 +84,13 @@ bool in_function(Kind kind) {
     return kind == Kind::Local || kind == Kind::Comment || kind == Kind::Switch;
 }
 
-json change_json(const Change& c) {
+// Of one thing alone if `kind` says so: an import is a change of thousands of edits.
+json change_json(const Change& c, std::optional<Kind> kind, const std::string& key) {
     json steps = json::array();
     for (const Change::Step& s : c.steps) {
+        if (kind && (s.kind != *kind || s.key != key)) {
+            continue;
+        }
         json step{{"kind", annotations::kind_name(s.kind)}, {"key", s.key}, {"field", s.field},
                   {"before", s.before ? json(*s.before) : json()}, {"after", s.after ? json(*s.after) : json()}};
         if (s.after) {
@@ -100,6 +104,9 @@ json change_json(const Change& c) {
     const std::chrono::sys_time<std::chrono::seconds> at{std::chrono::seconds(c.at_ns / 1'000'000'000)};
     json out{{"change", c.id}, {"at", std::format("{:%FT%TZ}", at)}, {"author", c.author}, {"reason", c.reason},
              {"edits", std::move(steps)}};
+    if (const size_t others = c.steps.size() - out["edits"].size(); others != 0) {
+        out["other_edits"] = others;
+    }
     if (c.undoes) {
         out["undoes"] = *c.undoes;
     }
@@ -248,10 +255,13 @@ bool Study::has_prototype(uint32_t address) const {
 }
 
 void Study::expect(uint32_t address, const Analysis& a) {
-    // (one with an error or a warning may not have been seen whole)
-    if (a.error.empty() && a.warnings.empty() && !has_prototype(address)) {
+    if (!a.error.empty() || !a.warnings.empty()) {
+        return;  // it may not have been seen whole
+    }
+    if (!has_prototype(address)) {
         decompiler_->expect_parameters(address, a.parameters);
     }
+    decompiler_->expect_kept(address, a.kept);
 }
 
 void Study::forget(const Change& change) {
@@ -260,10 +270,10 @@ void Study::forget(const Change& change) {
         if (in_function(s.kind)) {
             const uint32_t function = split_key(s.key).first;
             if (s.kind != Kind::Comment) {
-                if (says_nothing || has_prototype(function)) {
+                if (says_nothing || (s.kind == Kind::Local && has_prototype(function))) {
                     analyses_.erase(function);
                 } else {
-                    analyses_.clear();  // it may be found to take something else, which is for its callers
+                    analyses_.clear();  // it may be found to take or change something else, which is for its callers
                 }
                 complete_ = false;
             }
@@ -385,7 +395,7 @@ Study::Analysis Study::analysis_of(uint32_t address) {
     try {
         decompile::Function f = decompile(address);
         a = {std::move(f.references), std::move(f.code), std::move(f.warnings), std::move(f.not_found),
-             std::move(f.parameters), "", false};
+             std::move(f.parameters), std::move(f.kept), "", false};
     } catch (const std::runtime_error& e) {
         a.error = e.what();
     }
@@ -434,7 +444,7 @@ void Study::analyse_all() {
 }
 
 // Once more, those that are called before those that call them, so that a caller knows what a function without a
-// prototype takes. Where functions call each other in a ring, it starts at the lowest address.
+// prototype takes, and which registers any function leaves alone. Where functions call each other in a ring, it starts at the lowest address.
 void Study::settle() {
     std::vector<std::pair<uint32_t, bool>> stack;  // a function, and whether what it calls is done
     std::set<uint32_t> seen;
@@ -460,11 +470,20 @@ void Study::settle() {
                 }
                 continue;
             }
-            if (std::ranges::any_of(calls, [this](uint32_t to) { return !has_prototype(to); })) {
-                it->second = analysis_of(address);  // in its place: the outer loop is in this map
+            Analysis& a = it->second;
+            if (!calls.empty()) {
+                a = analysis_of(address);  // in its place: the outer loop is in this map
             }
-            it->second.settled = true;
-            expect(address, it->second);
+            for (const uint32_t to : calls) {
+                const auto called = analyses_.find(to);
+                const bool known = called != analyses_.end() && called->second.settled && called->second.error.empty() &&
+                                   called->second.warnings.empty();
+                std::erase_if(a.kept, [&](const std::string& name) {
+                    return !known || !std::ranges::contains(called->second.kept, name);
+                });
+            }
+            a.settled = true;
+            expect(address, a);
         }
     }
 }
@@ -971,7 +990,7 @@ json Study::history(const json& params) {
     }
     json out = json::array();
     for (const Change& c : store_.history(limit_of(params, 20), kind, key)) {
-        out.push_back(change_json(c));
+        out.push_back(change_json(c, kind, key));
     }
     return {{"changes", std::move(out)}};
 }

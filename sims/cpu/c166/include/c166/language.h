@@ -89,8 +89,14 @@ inline constexpr std::array<decompile::Convention, 2> kConventions{{
 }};
 }  // namespace language
 
+// The page pointers, for `at_entry`: the compiler takes them to be what the start-up code set.
+constexpr std::array<decompile::RegisterValue, 4> page_pointers(const LiftContext& context) {
+    return {{{"DPP0", context.dpp[0]}, {"DPP1", context.dpp[1]}, {"DPP2", context.dpp[2]}, {"DPP3", context.dpp[3]}}};
+}
+
 // `volatile_ranges`: where the chip has registers.
-constexpr decompile::Language keil_language(std::string_view name, std::span<const decompile::Range> volatile_ranges) {
+constexpr decompile::Language keil_language(std::string_view name, std::span<const decompile::Range> volatile_ranges,
+                                            std::span<const decompile::RegisterValue> at_entry = {}) {
     return {.name = name,
             .alignment = 2,
             .registers = language::kRegisters,
@@ -99,6 +105,7 @@ constexpr decompile::Language keil_language(std::string_view name, std::span<con
             .segment = language::kUserOperations[kSegmentOp],
             .expand_segment = language::expand_segment,
             .near_page = "DPP2",
+            .at_entry = at_entry,
             .program_counter = "IP",
             .stack_pointer = "r0",
             .system_stack = "SP",

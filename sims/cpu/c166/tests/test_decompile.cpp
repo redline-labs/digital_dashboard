@@ -15,7 +15,9 @@ namespace {
 
 constexpr uint32_t kAt = 0xC0'1000;
 constexpr std::array<decompile::Range, 1> kRegisters{{{0xF000, 0xF1FF}}};
-constexpr decompile::Language kLanguage = c166::keil_language("test", kRegisters);
+constexpr c166::LiftContext kPages{.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt};
+constexpr auto kPagePointers = c166::page_pointers(kPages);
+constexpr decompile::Language kLanguage = c166::keil_language("test", kRegisters, kPagePointers);
 
 std::string without_space(std::string text) {
     std::erase_if(text, [](char c) { return c == ' ' || c == '\n'; });
@@ -25,7 +27,7 @@ std::string without_space(std::string text) {
 // The function at kAt, with what `declare` says first.
 template <class F>
 decompile::Function function_of(const std::vector<uint16_t>& words, F&& declare) {
-    c166::Program program(kLanguage, {.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt},
+    c166::Program program(kLanguage, kPages,
                           [&words](uint32_t address, uint8_t& value) {
                               const uint32_t k = address - kAt;
                               if (address < kAt || k / 2 >= words.size()) {
@@ -244,6 +246,42 @@ TEST(what_a_function_is_expected_to_take_is_for_its_callers) {
         d.declare_function(kCallee, "callee", "void callee(void)");
         says(refusal([&] { d.expect_parameters(kCallee, {"uint16_t"}); }), "has a prototype");
     });
+}
+
+TEST(what_a_call_leaves_alone) {
+    // MOV R7, R8; CALLS callee; MOV R4, R7; RETS; callee: MOV R4, R9; MOVB RL5, #1; RETS
+    const std::vector<uint16_t> words{0x78F0, 0xC0DA, 0x100A, 0x47F0, 0x00DB, 0x49F0, 0x1AE1, 0x00DB};
+    constexpr uint32_t kCallee = kAt + 10;
+    const auto declare = [&](decompile::Decompiler& d) {
+        d.declare_function(kCallee, "callee");
+        const decompile::Function callee = d.decompile(kCallee);
+        CHECK(std::ranges::contains(callee.kept, "r7") && std::ranges::contains(callee.kept, "r9"));
+        CHECK(!std::ranges::contains(callee.kept, "r4") && !std::ranges::contains(callee.kept, "r5"));  // a byte of it
+        d.expect_kept(kCallee, callee.kept);
+        CHECK_EQ(d.decompile(kCallee).c, callee.c);  // to itself, r9 is a parameter as before
+        CHECK_EQ(d.decompile(kCallee).c, callee.c);
+    };
+    says(function_of(words, [](decompile::Decompiler&) {}).c, "extraout_r7");
+    says(function_of(words, declare).c, "returnparam_1;");
+    says(function_of(words, [&](decompile::Decompiler& d) {
+             declare(d);
+             d.expect_kept(kCallee, {});  // the last counts
+         }).c, "extraout_r7");
+    says(function_of(words, [&](decompile::Decompiler& d) {
+             declare(d);
+             d.declare_function(kCallee, "", "void callee(void)");
+         }).c, "returnparam_1;");
+    // CALLI cc_UC, [R8]; RETS
+    CHECK(function_of({0x08AB, 0x00DB}, [](decompile::Decompiler&) {}).kept.empty());
+}
+
+TEST(the_page_pointers_are_known_and_a_number_is_no_address) {
+    says(c_of({0xF4F2, 0xFE04, 0x00DB}), "return3;");  // MOV R4, DPP2; RETS
+    // MOV R4, #FE70h; MOV 8C2Ah, R4; RETS
+    says(function_of({0xF4E6, 0xFE70, 0xF4F6, 0x8C2A, 0x00DB}, [](decompile::Decompiler& d) {
+             d.declare_data(0xCC2A, "setting", "int16_t");
+             d.declare_data(0xFE70, "a_register", "uint16_t");
+         }).c, "setting=-400;");
 }
 
 TEST(types_in_any_order_and_a_field_by_its_name) {

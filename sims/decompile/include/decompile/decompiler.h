@@ -55,6 +55,9 @@ struct Function {
     std::vector<Reference> references;   // in order, each once
     std::vector<Range> code;             // its instructions, in order
     std::vector<std::string> parameters;  // their types, as expect_parameters takes them
+    // Registers that a call may change by the convention, and that no instruction here does (the calls' own are not looked
+    // at). Empty if it calls through a pointer.
+    std::vector<std::string> kept;
     std::vector<std::string> warnings;   // the decompiler's own
     std::vector<std::string> not_found;  // places given to name_local that are not there now
 };
@@ -78,6 +81,9 @@ class Decompiler {
     // What a function without a prototype was found to take, for the C of those that call it: an argument that a caller
     // only hands on is not to be seen in its own code. The function itself is still analysed as if nothing was known.
     void expect_parameters(uint32_t address, const std::vector<std::string>& types);
+    // Registers that the function and all it calls leave alone, though the convention lets them change: a compiler that
+    // knew this has its callers count on it. Also only for those.
+    void expect_kept(uint32_t address, const std::vector<std::string>& registers);
     // `type` is C ("uint16_t[12]"); empty: a word of which nothing is known.
     void declare_data(uint32_t address, const std::string& name, const std::string& type);
     // Its size in bytes, for a type as declare_data takes it.

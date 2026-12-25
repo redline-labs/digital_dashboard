@@ -135,7 +135,7 @@ def re_history(
     kind: Kind | None = None,
     limit: Annotated[int, Field(ge=1, le=1000)] = 20,
 ) -> str:
-    """Who said what about the firmware, when and why, the newest first."""
+    """Who said what about the firmware, when and why, the newest first. With `at`, only what was said of that thing."""
     return answer("history", {"at": at, "kind": kind, "limit": limit})
 
 

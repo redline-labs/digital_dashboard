@@ -20,9 +20,10 @@ constexpr const char* kApp = "blackbox_study";
 
 // The register areas of segment 0 (the CPU's own low ones are registers to the decompiler), and segment 20h.
 constexpr std::array<decompile::Range, 3> kRegisterAreas{{{0xE000, 0xF5FF}, {0xFE14, 0xFFFF}, {0x20'0000, 0x20'FFFF}}};
-constexpr decompile::Language kLanguage = c166::keil_language("XC2331D, Keil C166", kRegisterAreas);
 // The page pointers, as this firmware's start-up sets them
 constexpr c166::LiftContext kPages{.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt};
+constexpr auto kPagePointers = c166::page_pointers(kPages);
+constexpr decompile::Language kLanguage = c166::keil_language("XC2331D, Keil C166", kRegisterAreas, kPagePointers);
 
 }  // namespace
 

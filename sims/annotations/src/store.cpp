@@ -312,7 +312,12 @@ int64_t Store::write(std::span<const Edit> edits, const std::string& author, con
         if (same && (!value || (e.evidence.empty() && !undoes) || e.evidence == *evidence)) {
             continue;
         }
-        if (value && !same && status_of(*status) == Status::Confirmed && !e.replace_confirmed) {
+        const bool confirmed = value && status_of(*status) == Status::Confirmed && !e.replace_confirmed;
+        // Repeating a confirmed name beside something new is not taking the confirmation back.
+        if (confirmed && value == e.value && e.status == Status::Inferred) {
+            continue;
+        }
+        if (confirmed && !same) {
             throw Error(place(e) + " is confirmed as \"" + *value + "\"" + (evidence->empty() ? "" : " (" + *evidence + ")") +
                         ": to change it all the same, set replace_confirmed");
         }

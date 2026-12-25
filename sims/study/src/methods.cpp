@@ -50,7 +50,7 @@ constexpr std::array<Row, 15> kMethods{{
     {"xrefs", &Study::xrefs, MethodKind::kReadOnly, "at", kXrefs,
      "{at, limit=200}: every call, read, write and use of the address of something"},
     {"history", &Study::history, MethodKind::kReadOnly, "at", kHistory,
-     "{at?, kind?, limit=20}: the changes, the newest first"},
+     "{at?, kind?, limit=20}: the changes, the newest first; of one thing, only what they said of it"},
     {"annotate", &Study::annotate, MethodKind::kMutating, "", kAnnotate,
      "{author, reason?, edits: [{kind, at, function?, status?, evidence?, replace_confirmed?, and the fields}]}: applied "
      "whole or not at all. function: name, prototype, comment; data: name, type, comment, volatile; type: definition, "

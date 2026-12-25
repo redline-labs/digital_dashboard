@@ -108,7 +108,7 @@ TEST(a_confirmed_value_is_replaced_only_by_an_edit_that_means_to) {
     CHECK(refusal([&] { apply(s, {name("C00200", "start", Status::Confirmed)}); }).contains("evidence"));
     apply(s, {name("C00200", "start", Status::Confirmed, "the trace")});
     CHECK(refusal([&] { apply(s, {name("C00200", "begin")}); }).contains("the trace"));
-    CHECK(refusal([&] { apply(s, {name("C00200", "start")}); }).contains("confirmed"));  // nor made less certain
+    CHECK_EQ(apply(s, {name("C00200", "start")}), int64_t{0});  // repeating it does not make it less certain
     CHECK(refusal([&] { apply(s, {name("C00200", std::nullopt)}); }).contains("confirmed"));
     Edit on_purpose = name("C00200", "begin");
     on_purpose.replace_confirmed = true;

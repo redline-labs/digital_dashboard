@@ -117,6 +117,12 @@ std::unique_ptr<ghidra::Element> processor_spec(const Language& l) {
     child(body, "input", {{"name", "offset"}, {"size", "2"}});
     child(body, "output", {{"name", "address"}, {"size", "4"}});
     register_child(child(s, "constresolve"), l.near_page);
+    if (!l.at_entry.empty()) {
+        auto* const set = child(child(spec.get(), "context_data"), "tracked_set", {{"space", kRam}});
+        for (const RegisterValue& r : l.at_entry) {
+            child(set, "set", {{"name", str(r.name)}, {"val", std::to_string(r.value)}});
+        }
+    }
     return spec;
 }
 
@@ -200,6 +206,8 @@ struct Fetched {
         uint32_t size = 0;
     };
     std::vector<Access> accesses;
+    std::vector<ghidra::Range> registers;  // that it changes
+    bool calls_a_pointer = false;
 };
 std::vector<Fetched::Access> accesses(const pcode::Block& meaning) {
     std::vector<Fetched::Access> out;
@@ -217,6 +225,15 @@ std::vector<Fetched::Access> accesses(const pcode::Block& meaning) {
     }
     return out;
 }
+
+// Ghidra has this list set by a prototype's XML alone, which can add to it and not take back.
+template <auto kMember>
+struct Reach {
+    friend std::vector<ghidra::EffectRecord>& effects_of(ghidra::FuncProto& prototype) { return prototype.*kMember; }
+};
+template struct Reach<&ghidra::FuncProto::effectlist>;
+std::vector<ghidra::EffectRecord>& effects_of(ghidra::FuncProto& prototype);
+
 class Image : public ghidra::LoadImage {
    public:
     explicit Image(const Program& program) : LoadImage("program"), program_(program) {}
@@ -327,12 +344,19 @@ class Translator : public ghidra::Translate {
     ghidra::int4 oneInstruction(ghidra::PcodeEmit& to, const ghidra::Address& at) const override {
         const Program::Instruction in = fetch(at);
         if (!in.meaning) {
-            fetched[uint32_t(at.getOffset())] = {in.length, {}};
+            fetched[uint32_t(at.getOffset())] = {in.length, {}, {}, false};
             throw ghidra::UnimplError("not described: " + in.text, ghidra::int4(in.length));
         }
-        fetched[uint32_t(at.getOffset())] = {in.length, accesses(*in.meaning)};
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
         ghidra::AddrSpace* const registers = getSpaceByName(kRegister);
+        Fetched& known = fetched[uint32_t(at.getOffset())];
+        known = {in.length, accesses(*in.meaning), {}, false};
+        for (const pcode::Op& op : in.meaning->ops()) {
+            known.calls_a_pointer |= op.code == pcode::OpCode::CallInd;
+            if (op.out.size != 0 && op.out.space == pcode::Space::Register) {
+                known.registers.emplace_back(registers, op.out.offset, op.out.offset + op.out.size - 1);
+            }
+        }
         emit(*in.meaning, to, at, getConstantSpace(), ram, [&](const pcode::Varnode& v) {
             switch (v.space) {
                 case pcode::Space::Const: return in_space(getConstantSpace(), v.offset, v.size);
@@ -664,7 +688,7 @@ void by_instruction(const std::map<uint32_t, Fetched>& code, std::set<Reference>
 }  // namespace
 
 struct Decompiler::Impl {
-    explicit Impl(Program& program) : machine(program) {
+    explicit Impl(Program& program) : language(program.language()), machine(program) {
         processor = processor_spec(program.language());
         compiler = compiler_spec(program.language());
         ghidra::DocumentStorage store;
@@ -672,6 +696,8 @@ struct Decompiler::Impl {
         store.registerTag(compiler.get());
         machine.init(store);
         machine.setPrintLanguage("c-language");
+        // A constant is an address where its type says so. Otherwise -400 is the register at FE70h.
+        machine.infer_pointers = false;
     }
     ghidra::Address at(uint32_t address) const { return {machine.getDefaultCodeSpace(), address}; }
     ghidra::Scope& globals() const { return *machine.symboltab->getGlobalScope(); }
@@ -700,17 +726,21 @@ struct Decompiler::Impl {
     std::vector<std::string> parameters(const ghidra::FuncProto& prototype);
     void expect(ghidra::FuncProto& prototype, const std::vector<std::string>& types);
     static void expect_nothing(ghidra::FuncProto& prototype);
+    void expect_kept(ghidra::FuncProto& prototype, const std::vector<std::string>& registers);
+    std::vector<std::string> kept();
     // Symbols for what constants point to and nobody declared, as there would be had it been used directly.
     bool add_pointed_to(ghidra::Funcdata& f);
     // Leaves only what was declared, so that no function's C depends on which others were decompiled before it.
     void forget(ghidra::Funcdata& f);
 
+    const Language& language;
     std::unique_ptr<ghidra::Element> processor;
     std::unique_ptr<ghidra::Element> compiler;
     Machine machine;
     std::map<uint32_t, std::vector<Named>> named;  // by function
     std::set<const ghidra::Symbol*> declared;      // data
     std::map<uint32_t, std::vector<std::string>> expected;  // expect_parameters
+    std::map<uint32_t, std::vector<std::string>> kept_by;   // expect_kept
 };
 
 void Decompiler::Impl::analyse(ghidra::Funcdata& f) {
@@ -756,6 +786,50 @@ void Decompiler::Impl::expect_nothing(ghidra::FuncProto& prototype) {
     prototype.setInputLock(false);
     prototype.setModelLock(false);
     prototype.clearUnlockedInput();
+}
+
+void Decompiler::Impl::expect_kept(ghidra::FuncProto& prototype, const std::vector<std::string>& registers) {
+    auto& effects = effects_of(prototype);
+    effects.clear();  // those of its model
+    if (registers.empty()) {
+        return;
+    }
+    std::vector<ghidra::EffectRecord> all;
+    for (const std::string& name : registers) {
+        all.emplace_back(machine.translate->getRegister(name), ghidra::EffectRecord::unaffected);
+    }
+    const size_t count = all.size();
+    for (auto it = prototype.effectBegin(); it != prototype.effectEnd(); ++it) {
+        if (std::none_of(all.begin(), all.begin() + ptrdiff_t(count),
+                         [&](const ghidra::EffectRecord& e) { return e.getAddress() == it->getAddress(); })) {
+            all.push_back(*it);
+        }
+    }
+    std::ranges::sort(all, ghidra::EffectRecord::compareByAddress);
+    effects = std::move(all);
+}
+
+std::vector<std::string> Decompiler::Impl::kept() {
+    std::vector<std::string> out;
+    const auto& code = machine.fetched();
+    if (std::ranges::any_of(code, [](const auto& entry) { return entry.second.calls_a_pointer; })) {
+        return out;
+    }
+    const Convention& c = language.conventions.front();
+    for (const auto& names : {c.clobbered, c.arguments}) {
+        for (const std::string_view name : names) {
+            const ghidra::VarnodeData& r = machine.translate->getRegister(str(name));
+            const bool changed = std::ranges::any_of(code, [&r](const auto& entry) {
+                return std::ranges::any_of(entry.second.registers, [&r](const ghidra::Range& w) {
+                    return w.getFirst() < r.offset + r.size && r.offset <= w.getLast();
+                });
+            });
+            if (!changed) {
+                out.push_back(str(name));
+            }
+        }
+    }
+    return out;
 }
 
 bool Decompiler::Impl::add_pointed_to(ghidra::Funcdata& f) {
@@ -924,6 +998,13 @@ void Decompiler::expect_parameters(uint32_t address, const std::vector<std::stri
     });
 }
 
+void Decompiler::expect_kept(uint32_t address, const std::vector<std::string>& registers) {
+    guarded("expecting registers to be kept", [&] {
+        impl_->expect_kept(impl_->function(address).getFuncProto(), registers);
+        impl_->kept_by[address] = registers;
+    });
+}
+
 uint32_t Decompiler::size_of(const std::string& type) {
     return guarded(("type " + type).c_str(), [&] { return uint32_t(impl_->type(type)->getSize()); });
 }
@@ -994,10 +1075,14 @@ Function Decompiler::decompile(uint32_t address) {
         if (expected != impl_->expected.end()) {
             Impl::expect_nothing(f.getFuncProto());
         }
+        impl_->expect_kept(f.getFuncProto(), {});
         const auto leave = [&](void*) {
             impl_->forget(f);
             if (expected != impl_->expected.end()) {
                 impl_->expect(f.getFuncProto(), expected->second);
+            }
+            if (const auto kept = impl_->kept_by.find(address); kept != impl_->kept_by.end()) {
+                impl_->expect_kept(f.getFuncProto(), kept->second);
             }
         };
         const std::unique_ptr<Machine, decltype(leave)> leaving(&m, leave);
@@ -1010,6 +1095,7 @@ Function Decompiler::decompile(uint32_t address) {
         Function out;
         impl_->locals(f, address, out);
         out.parameters = impl_->parameters(f.getFuncProto());
+        out.kept = impl_->kept();
 
         std::set<Reference> references;
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {

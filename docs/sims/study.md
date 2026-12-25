@@ -53,7 +53,7 @@ app_launch(app="blackbox_study")
 | `re_worklist` | `worklist` | Functions without a name, a prototype or a confirmation, or data without a name or a type, the most used first; or `problems`, the decompiler's warnings and the names that found no place; or `never_ran`. |
 | `re_function` | `function` | The C, what is said of the function and on what evidence, what it calls and who calls it, its data, its local variables, and its instructions if asked. |
 | `re_annotate` | `annotate` | A batch of edits, below. |
-| `re_undo`, `re_history` | `undo`, `history` | Taking a change back; who said what, when and why. |
+| `re_undo`, `re_history` | `undo`, `history` | Taking a change back; who said what, when and why, of everything or of one thing. |
 | `re_search` | `search` | In names, types, comments and evidence, or in the C of every function. |
 | `re_xrefs` | `xrefs` | Every call, read, write and use of an address, by instruction. |
 | `re_runs` | `runs`, `runs.add`, `runs.remove` | What was recorded in the simulator, below. |
@@ -89,7 +89,7 @@ An edit names a kind of thing, where it is, and what to say of it:
   and says which edit it was.
 - **Inferred or confirmed.** What is read out of the code is `inferred`, the
   default. `confirmed` needs `evidence`, and is not changed again without
-  `replace_confirmed`.
+  `replace_confirmed`. Repeating a confirmed value leaves it confirmed.
 - **Undo** puts back what a change replaced, as a change of its own. It refuses if
   something else has been put there since.
 - **Local variables** are found again by where the decompiler keeps them. A new
@@ -169,6 +169,13 @@ uses, and so are its callers' calls to it. That is a guess, and it is not made f
 a function with a decompiler warning, which may not have been seen whole: there,
 what a caller passes is what the caller's own code shows. A prototype settles it.
 
+What a register holds after a call is worked out the same way. One that the
+function, and everything it calls, leaves alone still holds its value; after a
+call through a pointer, or of a function with a warning, nothing is assumed.
+
+A number is an address only where its type says so. -400 is also where a register
+of the C166 is, and the C shows the number.
+
 Functions are found from the vector table, from calls, and from the annotations. One
 that is only called through a pointer has to be annotated to be seen, or recorded
 while it is called.
@@ -187,6 +194,6 @@ Where a function reaches an instruction that is not described, the C says
 | --- | --- |
 | `sim_annotations_test_store` | Changes, undo, refusals, text in and out, damaged and foreign files. |
 | `sim_common_test_profile` | A recording as text and back, and what is not one. |
-| `sim_study_test_study` | Every method over a small program assembled in the test. |
-| `c166_test_decompile` | The decompiler with types, prototypes, conventions and expected parameters applied. |
+| `sim_study_test_study` | Every method over a small program assembled in the test, and what a register holds after a call. |
+| `c166_test_decompile` | The decompiler with types, prototypes, conventions, expected parameters, registers a call leaves alone and known page pointers applied. |
 | `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present. |
