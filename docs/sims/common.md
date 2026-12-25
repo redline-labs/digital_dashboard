@@ -29,6 +29,7 @@ and a probe that assembles and runs a tiny host function.
 | `common/can_bus.h` | `CanBus`, `CanNode`, the bus `Tap` and `BusFault`. |
 | `common/snapshot_io.h` | `put_value`/`get_value` for trivially copyable state. |
 | `common/model_gap.h` | `model_gap::warn`: logged once per site, the first time a run touches something the model does not implement. |
+| `common/pcode.h` | P-code, Ghidra's description of an instruction, as constexpr values, and an `Evaluator` that runs it. |
 | `common/mmio.h` | `MmioDevice`, a register window on any CPU's bus (values at offsets; the bus does the byte order), and the `BusHost` it sees: the time, the rate, a way to move its next event earlier. |
 | `common/timed.h` | `Timed`, a device with behaviour in time, and the `Schedule` a machine syncs them by. |
 | `common/jit/code_memory.h`, `common/jit/host_probe.h`, `common/jit/jit_error.h` | (`sim_common_jit`) W^X code memory, the host probe, `JitError`. |

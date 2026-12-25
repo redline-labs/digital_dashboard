@@ -84,13 +84,7 @@ struct Insn {
     uint8_t cycles = 1;   // what it costs: code and data without wait states, the pipeline never stalled
 };
 
-// `pc` is the instruction's own 24-bit address: relative targets are resolved with it.
-Insn decode(uint32_t pc, uint16_t word0, uint16_t word1);
-
 std::string disassemble(const Insn& in, bool ext_regs = false);
-
-// Whether the instruction can go anywhere but to the next one.
-bool transfers_control(Op op);
 
 constexpr uint32_t sfr_address(uint16_t short_address, bool ext_regs) {
     return (ext_regs ? 0xF000u : 0xFE00u) + 2u * short_address;

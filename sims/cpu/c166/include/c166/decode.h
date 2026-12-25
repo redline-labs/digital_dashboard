@@ -1,10 +1,13 @@
+// Decoding, in the header so that a static_assert can start from the words of an instruction.
+#pragma once
+
 #include "c166/isa.h"
 
 namespace sim::c166 {
 
-namespace {
+namespace decoding {
 
-constexpr Op kAlu[8] = {Op::Add, Op::Addc, Op::Sub, Op::Subc, Op::Cmp, Op::Xor, Op::And, Op::Or};
+inline constexpr Op kAlu[8] = {Op::Add, Op::Addc, Op::Sub, Op::Subc, Op::Cmp, Op::Xor, Op::And, Op::Or};
 
 constexpr Operand reg(unsigned r) {
     return {Mode::Reg, uint8_t(r), 0};
@@ -34,7 +37,8 @@ constexpr int extended_condition(unsigned x) {
     return x < 8 ? int(cc::kNusr0 + (x >> 1)) : -1;
 }
 
-Insn decode_fields(uint32_t pc, uint16_t word0, uint16_t word1) {
+// Always inline, like cost(): the interpreter decodes every instruction it runs, and the two as calls cost it 5%.
+[[gnu::always_inline]] constexpr Insn decode_fields(uint32_t pc, uint16_t word0, uint16_t word1) {
     const unsigned op = word0 & 0xFF;
     const unsigned second = word0 >> 8;
     const unsigned n = second >> 4;
@@ -255,7 +259,7 @@ constexpr bool is_register(const Operand& o) {
 }
 
 // The manual's table (chapter 9), for operands that are at hand.
-uint8_t cost(const Insn& in) {
+[[gnu::always_inline]] constexpr uint8_t cost(const Insn& in) {
     switch (in.op) {
         case Op::Div: case Op::Divu: case Op::Divl: case Op::Divlu:
             return 19;  // 4, and 15 more until MDL and MDH can be read, which is what follows
@@ -288,15 +292,17 @@ uint8_t cost(const Insn& in) {
     return 1;
 }
 
-}  // namespace
+}  // namespace decoding
 
-Insn decode(uint32_t pc, uint16_t word0, uint16_t word1) {
-    Insn in = decode_fields(pc, word0, word1);
-    in.cycles = cost(in);
+// `pc` is the instruction's own 24-bit address: relative targets are resolved with it.
+constexpr Insn decode(uint32_t pc, uint16_t word0, uint16_t word1) {
+    Insn in = decoding::decode_fields(pc, word0, word1);
+    in.cycles = decoding::cost(in);
     return in;
 }
 
-bool transfers_control(Op op) {
+// Whether the instruction can go anywhere but to the next one.
+constexpr bool transfers_control(Op op) {
     switch (op) {
         case Op::Illegal: case Op::Mac: case Op::Jmpr: case Op::Jmpa: case Op::Jmpi: case Op::Jmps: case Op::Jb:
         case Op::Jbc: case Op::Jnb: case Op::Jnbs: case Op::Calla: case Op::Calli: case Op::Callr: case Op::Calls:

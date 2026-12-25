@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "c166/semantics.h"
+
 namespace sim::c166::jit {
 
 namespace {
@@ -235,12 +237,6 @@ class Builder {
                : k       ? constant((*k & mask) != 0)
                          : Flag{.kind = FlagKind::Any, .a = v, .mask = mask};
     }
-    // what a MOV sets: C and V stay
-    void move_flags(Ref v) {
-        now_.flags[kFlagN] = sign(v);
-        now_.flags[kFlagZ] = zero(v);
-        now_.flags[kFlagE] = least(v);
-    }
     Ref flag_value(Flag f) {
         if (f.kind == FlagKind::Const) {
             return c16(f.bit);
@@ -248,20 +244,13 @@ class Builder {
         return add(Node{.op = IrOp::FlagValue, .carry = f});
     }
 
-    // a +- b +- carry with every flag. An operation on constants is not folded away: its flags are recipes that name it.
-    Ref arithmetic(IrOp op, Ref a, Ref b, bool with_carry, bool compare) {
-        Flag carry{FlagKind::None};
-        if (with_carry && !(now_.flags[kFlagC].kind == FlagKind::Const && now_.flags[kFlagC].bit == 0)) {
-            carry = now_.flags[kFlagC];
+    // a +- b +- carry. An operation on constants is not folded away: its flags are recipes that name it.
+    Sum<Ref, Flag> arithmetic(IrOp op, Ref a, Ref b, Flag carry, bool compare) {
+        if (carry.kind == FlagKind::Const && carry.bit == 0) {
+            carry = Flag{FlagKind::None};
         }
-        const Flag old_zero = now_.flags[kFlagZ];
         const Ref v = add(Node{.op = op, .size = node(a).size, .compare = compare, .a = a, .b = b, .carry = carry});
-        set_flags({.kind = FlagKind::Sign, .a = v}, {.kind = FlagKind::Carry, .a = v}, {.kind = FlagKind::Overflow, .a = v},
-                  {.kind = FlagKind::Zero, .a = v}, least(b));
-        if (with_carry) {
-            now_.flags[kFlagZ] = chained_zero(old_zero, v);
-        }
-        return v;
+        return {v, {.kind = FlagKind::Carry, .a = v}, {.kind = FlagKind::Overflow, .a = v}};
     }
     // Z after ADDC and SUBC: still set only if it was
     Flag chained_zero(Flag old, Ref v) {
@@ -276,39 +265,16 @@ class Builder {
         return zero(add(Node{.op = IrOp::Or, .a = was_not, .b = wide}));
     }
 
-    // Whether a condition code holds, as one flag.
-    Flag condition(uint8_t code) {
-        const auto& f = now_.flags;
-        const auto user = [](unsigned b) { return Flag{FlagKind::Memory, uint8_t(b)}; };
-        switch (code) {
-            case cc::kUc: return constant(true);
-            case cc::kZ: return f[kFlagZ];
-            case cc::kNz: return inverted(f[kFlagZ]);
-            case cc::kV: return f[kFlagV];
-            case cc::kNv: return inverted(f[kFlagV]);
-            case cc::kN: return f[kFlagN];
-            case cc::kNn: return inverted(f[kFlagN]);
-            case cc::kC: return f[kFlagC];
-            case cc::kNc: return inverted(f[kFlagC]);
-            case cc::kNet: return inverted(either(f[kFlagZ], f[kFlagE]));
-            case cc::kSlt: return less(cc::kSlt);
-            case cc::kSge: return inverted(less(cc::kSlt));
-            case cc::kSle: return less(cc::kSle);
-            case cc::kSgt: return inverted(less(cc::kSle));
-            case cc::kUle: return below_or_same();
-            case cc::kUgt: return inverted(below_or_same());
-            case cc::kNusr0: return inverted(user(6));
-            case cc::kNusr1: return inverted(user(7));
-            case cc::kUsr0: return user(6);
-            case cc::kUsr1: return user(7);
-            default: return constant(false);
-        }
-    }
-    bool from_arithmetic(unsigned flag, FlagKind kind, Ref v) const {
-        const Flag& f = now_.flags[flag];
-        return f.kind == kind && f.a == v && !f.invert;
-    }
+    // As the comparison both follow from, if one does.
     Flag either(Flag x, Flag y) {
+        if (x.kind == FlagKind::Zero && !x.invert && !y.invert && x.a == y.a) {
+            if (y.kind == FlagKind::Carry) {
+                return Flag{.kind = FlagKind::Compare, .bit = cc::kUle, .a = x.a};
+            }
+            if (y.kind == FlagKind::Compare && y.bit == cc::kSlt) {
+                return Flag{.kind = FlagKind::Compare, .bit = cc::kSle, .a = x.a};
+            }
+        }
         if (x.kind == FlagKind::Const) {
             return x.bit != 0 ? x : y;
         }
@@ -319,34 +285,16 @@ class Builder {
         const Ref b = flag_value(y);
         return inverted(zero(add(Node{.op = IrOp::Or, .a = a, .b = b})));
     }
-    // N != V, or that or Z
-    Flag less(uint8_t code) {
-        const auto& f = now_.flags;
-        const Ref v = f[kFlagV].a;
-        const bool with_zero = code == cc::kSle;
-        if (f[kFlagV].kind == FlagKind::Overflow && !f[kFlagV].invert && from_arithmetic(kFlagN, FlagKind::Sign, v) &&
-            (!with_zero || from_arithmetic(kFlagZ, FlagKind::Zero, v))) {
-            return Flag{.kind = FlagKind::Compare, .bit = code, .a = v};
+    Flag differ(Flag x, Flag y) {
+        if (x.kind == FlagKind::Sign && y.kind == FlagKind::Overflow && !x.invert && !y.invert && x.a == y.a) {
+            return Flag{.kind = FlagKind::Compare, .bit = cc::kSlt, .a = x.a};
         }
-        Flag differ;
-        if (f[kFlagV].kind == FlagKind::Const) {
-            differ = f[kFlagV].bit != 0 ? inverted(f[kFlagN]) : f[kFlagN];
-        } else if (from_arithmetic(kFlagV, FlagKind::Overflow, v) && from_arithmetic(kFlagN, FlagKind::Sign, v)) {
-            differ = Flag{.kind = FlagKind::Compare, .bit = cc::kSlt, .a = v};
-        } else {
-            const Ref a = flag_value(f[kFlagN]);
-            const Ref b = flag_value(f[kFlagV]);
-            differ = inverted(zero(add(Node{.op = IrOp::Xor, .a = a, .b = b})));
+        if (y.kind == FlagKind::Const) {
+            return y.bit != 0 ? inverted(x) : x;
         }
-        return with_zero ? either(now_.flags[kFlagZ], differ) : differ;
-    }
-    Flag below_or_same() {
-        const auto& f = now_.flags;
-        const Ref v = f[kFlagC].a;
-        if (f[kFlagC].kind == FlagKind::Carry && !f[kFlagC].invert && from_arithmetic(kFlagZ, FlagKind::Zero, v)) {
-            return Flag{.kind = FlagKind::Compare, .bit = cc::kUle, .a = v};
-        }
-        return either(f[kFlagZ], f[kFlagC]);
+        const Ref a = flag_value(x);
+        const Ref b = flag_value(y);
+        return inverted(zero(add(Node{.op = IrOp::Xor, .a = a, .b = b})));
     }
 
     // ---------------------------------------------------------------------------------- ways out
@@ -622,6 +570,161 @@ class Builder {
         add(n);
     }
 
+    // RET and RETS: guarded, if the path goes on where it was called from.
+    void end_call(const Step& s, uint8_t size) {
+        const Popped p = pop(size);
+        if (s.flow == Flow::Return) {
+            Node g{.op = IrOp::GuardMemory, .size = size, .a = p.root, .imm = p.offset, .aux = s.return_to & mask_of(size)};
+            g.exit = bail();
+            add(g);
+        } else {
+            const Ref to = add(Node{.op = IrOp::Load, .size = size, .a = p.root, .imm = p.offset});
+            end_dynamic(to, size == 2 ? s.pc & 0xFF'0000 : 0, size == 2 ? 0xFFFE : 0xFF'FFFE);
+        }
+    }
+
+    // The domain (semantics.h) in which a value is a node, and a flag the recipe for one.
+    struct Domain {
+        using Value = Ref;
+        using Flag = jit::Flag;
+        Builder& b;
+        const Step& at;
+
+        template <unsigned S>
+        Ref read(const Operand& o) { return b.read(o, S == 1); }
+        template <unsigned S>
+        void write(const Operand& o, Ref v) { b.write(o, S == 1, v); }
+        template <unsigned S>
+        Ref constant(uint32_t v) { return b.constant_value(v, S); }
+        template <unsigned S>
+        Sum<Ref, Flag> add(Ref x, Ref y, Flag carry = {FlagKind::None}) {
+            return b.arithmetic(IrOp::Add, x, y, carry, false);
+        }
+        template <unsigned S>
+        Sum<Ref, Flag> subtract(Ref x, Ref y, Flag carry = {FlagKind::None}) {
+            return b.arithmetic(IrOp::Sub, x, y, carry, false);
+        }
+        template <unsigned S>
+        Sum<Ref, Flag> compare(Ref x, Ref y) { return b.arithmetic(IrOp::Sub, x, y, {FlagKind::None}, true); }
+        template <unsigned S>
+        Ref both_bits(Ref x, Ref y) { return b.logic(IrOp::And, x, y); }
+        template <unsigned S>
+        Ref either_bit(Ref x, Ref y) { return b.logic(IrOp::Or, x, y); }
+        template <unsigned S>
+        Ref one_bit(Ref x, Ref y) { return b.logic(IrOp::Xor, x, y); }
+        template <unsigned S>
+        Ref complement(Ref x) { return b.logic(IrOp::Xor, x, b.constant_value(0xFFFF, S)); }
+        Ref zero_extend(Ref x) { return b.widen(x); }
+        Ref sign_extend(Ref x) { return b.unary(IrOp::SignExtend, 2, x); }
+        Ref step(Ref x, uint32_t by) { return b.plus(x, by); }
+
+        template <Op kOp>
+        Ref shifted(Ref x, unsigned n) {
+            constexpr IrOp kIr = kOp == Op::Shl    ? IrOp::Shl
+                                 : kOp == Op::Shr  ? IrOp::Shr
+                                 : kOp == Op::Ashr ? IrOp::Sar
+                                 : kOp == Op::Rol  ? IrOp::Rol
+                                                   : IrOp::Ror;
+            return b.unary(kIr, 2, x, int32_t(n));
+        }
+        // The bits shifted out stay in the other half, where the flags find them, and a count of zero leaves that half
+        // empty: C and V come out clear without asking.
+        template <Op kOp>
+        Shifted<Ref, Ref> shifted_by(Ref x, const Operand& by) {
+            if constexpr (kOp == Op::Rol || kOp == Op::Ror) {
+                throw std::logic_error("c166 jit: a rotation by a register is the interpreter's");
+            } else {
+                constexpr IrOp kIr = kOp == Op::Shl ? IrOp::WideShl : kOp == Op::Shr ? IrOp::WideShr : IrOp::WideSar;
+                constexpr bool kLeft = kOp == Op::Shl;
+                const Ref wide = kLeft ? b.unary(IrOp::Half0, 4, x)
+                                       : b.add(Node{.op = IrOp::Pair, .size = 4, .a = b.c16(0), .b = x});
+                const Ref out = b.add(Node{.op = kIr, .size = 4, .a = wide, .b = b.read(by, false)});
+                return {b.unary(kLeft ? IrOp::Half0 : IrOp::Half1, 2, out), out};
+            }
+        }
+        Ref multiply(bool is_signed, Ref x, Ref y) {
+            return b.add(Node{.op = IrOp::Mul, .size = 4, .a = x, .b = y, .imm = is_signed ? 1 : 0});
+        }
+        Ref low(Ref p) { return b.unary(IrOp::Half0, 2, p); }
+        Ref high(Ref p) { return b.unary(IrOp::Half1, 2, p); }
+        void set_md(Ref l, Ref h) {
+            b.set_word(kWordMdl, l);
+            b.set_word(kWordMdh, h);
+            b.set_word(kWordMdc, b.md_in_use(b.word(kWordMdc), true));
+        }
+        // One that overflows is left to the interpreter.
+        template <bool kLong, bool kSigned>
+        Divided<Ref, Flag> divide(const Operand& by) {
+            const Ref l = b.word(kWordMdl);
+            Node n{.op = IrOp::Divide, .size = 4, .a = kLong ? b.pair(l, b.word(kWordMdh)) : l, .b = b.read(by, false),
+                   .imm = kSigned ? 1 : 0};
+            n.exit = b.bail();
+            const Ref r = b.add(n);
+            const Ref quotient = low(r);
+            return {quotient, high(r), known(false)};
+        }
+        static Flag defined(Flag, Flag f) { return f; }
+        Ref leading(Ref x) { return b.add(Node{.op = IrOp::Leading, .a = x}); }
+        Ref bit_value(Ref x, unsigned n) { return b.unary(IrOp::Bit, 2, x, int32_t(n)); }
+        Ref read_bit(const Operand& o, unsigned n) { return bit_value(b.read(o, false), n); }
+        Ref with_bit(Ref x, unsigned n, Ref v) { return b.insert_bit(x, n, v); }
+
+        template <unsigned S>
+        Flag zero(Ref v) const { return b.zero(v); }
+        template <unsigned S>
+        Flag sign(Ref v) const { return b.sign(v); }
+        template <unsigned S>
+        Flag least(Ref v) const { return b.least(v); }
+        Flag bit(Ref v, unsigned n) const { return b.bit(v, n); }
+        Flag any(Ref v, uint32_t mask) const { return b.any(v, mask); }
+        static Flag wide(Ref p) { return {.kind = FlagKind::Wide, .a = p}; }
+        static Flag known(bool f) { return jit::constant(f); }
+        static Flag invert(Flag f) { return inverted(f); }
+        // (only ever asked for ADDC's and SUBC's Z)
+        Flag both(Flag old, Flag z) { return b.chained_zero(old, z.a); }
+        Flag either(Flag x, Flag y) { return b.either(x, y); }
+        Flag differ(Flag x, Flag y) { return b.differ(x, y); }
+        Flag n() const { return b.now_.flags[kFlagN]; }
+        Flag c() const { return b.now_.flags[kFlagC]; }
+        Flag v() const { return b.now_.flags[kFlagV]; }
+        Flag z() const { return b.now_.flags[kFlagZ]; }
+        Flag e() const { return b.now_.flags[kFlagE]; }
+        static Flag user(unsigned k) { return {FlagKind::Memory, uint8_t(6 + k)}; }
+        void set_flags(Flag n, Flag c, Flag v, Flag z, Flag e) { b.set_flags(n, c, v, z, e); }
+        void set_nze(Flag n, Flag z, Flag e) { b.set_flags(n, c(), v(), z, e); }
+
+        void branch(const Insn&, Flag taken) { b.branch(at, taken); }
+        // Builder::insn has its own JBC and JNBS.
+        void branch_changing(const Insn&, Flag, Ref) { throw std::logic_error("c166 jit: a branch that changes its bit"); }
+        void jump_far(const Insn&) {}  // the path goes on there
+        void jump_indirect(const Insn&, Flag, Ref to) { b.end_dynamic(to, at.pc & 0xFF'0000, 0xFFFF); }
+        void call_near(const Insn& in, Flag called) {
+            if (at.flow != Flow::NotTaken) {
+                b.branch(at, called);
+                b.push(b.c16(next_pc(at.pc, in)));
+            } else if (called.kind != FlagKind::Const || called.bit != 0) {
+                // a call the path does not make pushes too: it is left to the interpreter
+                const bool expect = called.invert;
+                called.invert = false;
+                Node g{.op = IrOp::Guard, .expect = expect, .carry = called};
+                g.exit = b.bail();
+                b.add(g);
+            }
+        }
+        void call_indirect(const Insn& in, Flag called, Ref to) {
+            b.push(b.c16(next_pc(at.pc, in)));
+            jump_indirect(in, called, to);
+        }
+        void return_near() { b.end_call(at, 2); }
+        void call_far(const Insn& in) { b.push(b.constant_value(next_pc(at.pc, in), 4)); }
+        void return_far() { b.end_call(at, 4); }
+        void push(Ref v) { b.push(v); }
+        Ref pop() {
+            const Popped p = b.pop(2);
+            return b.add(Node{.op = IrOp::Load, .a = p.root, .imm = p.offset});
+        }
+    };
+
     void insn(const Step& s) {
         const Insn& in = s.insn;
         const uint32_t next = next_pc(s.pc, in);
@@ -629,188 +732,15 @@ class Builder {
         const Flag off = constant(false);
         device_ = kNoRef;
 
-        // `a` before `b`, and `b` stepped up before the result is stored
-        const auto two = [&](auto&& make, bool store) {
-            const Target ta = target(in.a, in.byte, Use::Read);
-            const Ref a = read(ta, in.byte);
-            const Ref b = read(in.b, in.byte);
-            const Ref v = make(a, b);
-            if (store) {
-                write(target(in.a, in.byte, Use::Write), in.byte, v);
-            }
-        };
-        const auto arithmetic_op = [&](IrOp op, bool with_carry, bool store) {
-            two([&](Ref a, Ref b) { return arithmetic(op, a, b, with_carry, !store); }, store);
-        };
-        const auto logic_op = [&](IrOp op) {
-            two([&](Ref a, Ref b) {
-                const Ref v = logic(op, a, b);
-                set_flags(sign(v), off, off, zero(v), least(b));
-                return v;
-            }, true);
-        };
-        const auto shift = [&](IrOp op) {
-            const Ref a = word(in.a.r);
-            const unsigned count = in.b.v & 15u;
-            const Ref v = count == 0 ? a : unary(op, 2, a, int32_t(count));
-            const bool left = op == IrOp::Shl || op == IrOp::Rol;
-            const Flag carry = count == 0 ? off : bit(a, left ? 16 - count : count - 1);
-            const Flag lost = left || count == 0 ? off : any(a, (1u << (count - 1)) - 1);
-            set_flags(sign(v), carry, lost, zero(v), off);
-            set_word(in.a.r, v);
-        };
-        // By a register's count. The bits shifted out stay in the other half, where the flags find them, and a count of
-        // zero leaves that half empty: C and V come out clear without asking.
-        const auto shift_by_register = [&](IrOp op) {
-            const Ref a = word(in.a.r);
-            const bool left = op == IrOp::WideShl;
-            const Ref wide = left ? unary(IrOp::Half0, 4, a) : add(Node{.op = IrOp::Pair, .size = 4, .a = c16(0), .b = a});
-            const Ref shifted = add(Node{.op = op, .size = 4, .a = wide, .b = word(in.b.r)});
-            const Ref v = unary(left ? IrOp::Half0 : IrOp::Half1, 2, shifted);
-            set_flags(sign(v), bit(shifted, left ? 16 : 15), left ? off : any(shifted, 0x7FFF), zero(v), off);
-            set_word(in.a.r, v);
-        };
         const auto single_bit = [&](Flag b) { set_flags(b, off, off, inverted(b), off); };
         const auto with_bit = [&](Ref w, unsigned b, bool on) {
             return logic(on ? IrOp::Or : IrOp::And, w, c16(on ? 1u << b : ~(1u << b)));
         };
 
+        Domain domain{*this, s};
         switch (in.op) {
-            case Op::Nop: case Op::Jmps: break;
-
-            case Op::Add: arithmetic_op(IrOp::Add, false, true); break;
-            case Op::Addc: arithmetic_op(IrOp::Add, true, true); break;
-            case Op::Sub: arithmetic_op(IrOp::Sub, false, true); break;
-            case Op::Subc: arithmetic_op(IrOp::Sub, true, true); break;
-            case Op::Cmp: arithmetic_op(IrOp::Sub, false, false); break;
-            case Op::Xor: logic_op(IrOp::Xor); break;
-            case Op::And: logic_op(IrOp::And); break;
-            case Op::Or: logic_op(IrOp::Or); break;
-
-            case Op::Mov: {
-                const Ref v = read(in.b, in.byte);
-                move_flags(v);
-                write(in.a, in.byte, v);
-                break;
-            }
-            case Op::MovBz: {
-                const Ref b = read(in.b, true);
-                now_.flags[kFlagN] = off;
-                now_.flags[kFlagZ] = zero(b);
-                now_.flags[kFlagE] = off;
-                write(in.a, false, widen(b));
-                break;
-            }
-            case Op::MovBs: {
-                const Ref b = read(in.b, true);
-                const Ref v = unary(IrOp::SignExtend, 2, b);
-                now_.flags[kFlagN] = sign(b);
-                now_.flags[kFlagZ] = zero(b);
-                now_.flags[kFlagE] = off;
-                write(in.a, false, v);
-                break;
-            }
-            case Op::Neg: {
-                const Ref a = read(in.a, in.byte);
-                write(in.a, in.byte, arithmetic(IrOp::Sub, constant_value(0, node_size(in.byte)), a, false, false));
-                break;
-            }
-            case Op::Cpl: {
-                const Ref a = read(in.a, in.byte);
-                const Ref v = logic(IrOp::Xor, a, constant_value(0xFFFF, node_size(in.byte)));
-                set_flags(sign(v), off, off, zero(v), least(a));
-                write(in.a, in.byte, v);
-                break;
-            }
-            case Op::CmpAdd: {
-                const Ref a = word(in.a.r);
-                const Ref b = read(in.b, false);
-                arithmetic(IrOp::Sub, a, b, false, true);
-                set_word(in.a.r, plus(a, uint16_t(int8_t(in.aux))));
-                break;
-            }
-            case Op::Shl: in.b.mode == Mode::Imm ? shift(IrOp::Shl) : shift_by_register(IrOp::WideShl); break;
-            case Op::Shr: in.b.mode == Mode::Imm ? shift(IrOp::Shr) : shift_by_register(IrOp::WideShr); break;
-            case Op::Rol: shift(IrOp::Rol); break;
-            case Op::Ror: shift(IrOp::Ror); break;
-            case Op::Ashr: in.b.mode == Mode::Imm ? shift(IrOp::Sar) : shift_by_register(IrOp::WideSar); break;
-
-            case Op::Mul: case Op::Mulu: {
-                const bool is_signed = in.op == Op::Mul;
-                const Ref a = word(in.a.r);
-                const Ref b = word(in.b.r);
-                const Ref p = add(Node{.op = IrOp::Mul, .size = 4, .a = a, .b = b, .imm = is_signed ? 1 : 0});
-                set_word(kWordMdl, unary(IrOp::Half0, 2, p));
-                set_word(kWordMdh, unary(IrOp::Half1, 2, p));
-                set_word(kWordMdc, md_in_use(word(kWordMdc), true));
-                set_flags(sign(p), off, is_signed ? Flag{.kind = FlagKind::Wide, .a = p} : any(p, 0xFFFF'0000), zero(p), off);
-                break;
-            }
-            case Op::Div: case Op::Divu: case Op::Divl: case Op::Divlu: {
-                const bool is_long = in.op == Op::Divl || in.op == Op::Divlu;
-                const Ref low = word(kWordMdl);
-                Node n{.op = IrOp::Divide, .size = 4, .a = is_long ? pair(low, word(kWordMdh)) : low, .b = word(in.a.r),
-                       .imm = in.op == Op::Div || in.op == Op::Divl ? 1 : 0};
-                n.exit = bail();
-                const Ref v = add(n);
-                const Ref quotient = unary(IrOp::Half0, 2, v);
-                set_word(kWordMdl, quotient);
-                set_word(kWordMdh, unary(IrOp::Half1, 2, v));
-                set_word(kWordMdc, md_in_use(word(kWordMdc), true));
-                set_flags(sign(quotient), off, off, zero(quotient), off);
-                break;
-            }
-            case Op::Prior: {
-                const Ref a = word(in.b.r);
-                const Ref v = add(Node{.op = IrOp::Leading, .a = a});
-                set_flags(off, off, off, zero(a), off);
-                set_word(in.a.r, v);
-                break;
-            }
-
-            case Op::Bclr: case Op::Bset: {
-                const Ref w = read(in.a, false);
-                const unsigned b = in.aux & 15u;
-                single_bit(bit(w, b));
-                write(in.a, false, with_bit(w, b, in.op == Op::Bset));
-                break;
-            }
-            case Op::Bmov: case Op::Bmovn: {
-                const Ref from = unary(IrOp::Bit, 2, read(in.b, false), in.aux >> 4);
-                const Ref w = read(in.a, false);
-                single_bit(bit(from, 0));
-                const Ref v = in.op == Op::Bmov ? from : logic(IrOp::Xor, from, c16(1));
-                write(in.a, false, insert_bit(w, in.aux & 15, v));
-                break;
-            }
-            case Op::Band: case Op::Bor: case Op::Bxor: case Op::Bcmp: {
-                const Ref from = unary(IrOp::Bit, 2, read(in.b, false), in.aux >> 4);
-                const Ref w = read(in.a, false);
-                const Ref to = unary(IrOp::Bit, 2, w, in.aux & 15);
-                const Ref both = logic(IrOp::And, from, to);
-                const Ref one = logic(IrOp::Or, from, to);
-                const Ref differ = logic(IrOp::Xor, from, to);
-                set_flags(bit(differ, 0), bit(both, 0), bit(one, 0), inverted(bit(one, 0)), off);
-                if (in.op != Op::Bcmp) {
-                    write(in.a, false,
-                          insert_bit(w, in.aux & 15, in.op == Op::Band ? both : in.op == Op::Bor ? one : differ));
-                }
-                break;
-            }
-            case Op::Bfld: {
-                const Ref w = read(in.a, false);
-                const Ref v = logic(IrOp::Or, logic(IrOp::And, w, c16(~uint32_t(in.b.v))), c16(in.target));
-                set_flags(sign(v), off, off, zero(v), off);
-                write(in.a, false, v);
-                break;
-            }
-
-            case Op::Jmpr: case Op::Jmpa: branch(s, condition(in.cc)); break;
-            case Op::Jb: case Op::Jnb: {
-                const Flag b = bit(read(in.a, false), in.aux);
-                branch(s, in.op == Op::Jb ? b : inverted(b));
-                break;
-            }
+            // These two are not perform()'s here: what they store, and when, depends on where the path goes and on which
+            // guard may still send it back to the interpreter.
             case Op::Jbc: case Op::Jnbs: {
                 // the bit is toggled if the branch is taken
                 const Ref w = read(in.a, false);
@@ -840,58 +770,6 @@ class Builder {
                 break;
             }
 
-            case Op::Calla: {
-                Flag called = condition(in.cc);
-                if (s.flow != Flow::NotTaken) {
-                    branch(s, called);
-                    push(c16(next));
-                } else if (called.kind != FlagKind::Const || called.bit != 0) {
-                    // a call the path does not make pushes too: it is left to the interpreter
-                    const bool expect = called.invert;
-                    called.invert = false;
-                    Node g{.op = IrOp::Guard, .expect = expect, .carry = called};
-                    g.exit = bail();
-                    add(g);
-                }
-                break;
-            }
-            case Op::Callr: push(c16(next)); break;
-            case Op::Calls: push(constant_value(next, 4)); break;
-            case Op::Calli: {
-                const Ref to = word(in.b.r);
-                push(c16(next));
-                end_dynamic(to, segment, 0xFFFF);
-                break;
-            }
-            case Op::Jmpi: end_dynamic(word(in.b.r), segment, 0xFFFF); break;
-            case Op::Ret: case Op::Rets: {
-                const uint8_t size = in.op == Op::Ret ? 2 : 4;
-                const Popped p = pop(size);
-                if (s.flow == Flow::Return) {
-                    Node g{.op = IrOp::GuardMemory, .size = size, .a = p.root, .imm = p.offset,
-                           .aux = s.return_to & mask_of(size)};
-                    g.exit = bail();
-                    add(g);
-                } else {
-                    const Ref to = add(Node{.op = IrOp::Load, .size = size, .a = p.root, .imm = p.offset});
-                    end_dynamic(to, size == 2 ? segment : 0, size == 2 ? 0xFFFE : 0xFF'FFFE);
-                }
-                break;
-            }
-
-            case Op::Push: {
-                const Ref v = read(in.a, false);
-                move_flags(v);
-                push(v);
-                break;
-            }
-            case Op::Pop: {
-                const Popped p = pop(2);
-                const Ref v = add(Node{.op = IrOp::Load, .a = p.root, .imm = p.offset});
-                move_flags(v);
-                write(in.a, false, v);
-                break;
-            }
             case Op::Scxt: {
                 const Ref old = read(in.a, false);
                 const Ref v = read(in.b, false);
@@ -913,6 +791,17 @@ class Builder {
                 if (!ext_.known) {
                     ext_value_ = word(in.b.r);
                 }
+                break;
+
+            case Op::Add: case Op::Addc: case Op::Sub: case Op::Subc: case Op::Cmp: case Op::Xor: case Op::And:
+            case Op::Or: case Op::Mov: case Op::MovBz: case Op::MovBs: case Op::Neg: case Op::Cpl: case Op::CmpAdd:
+            case Op::Shl: case Op::Shr: case Op::Rol: case Op::Ror: case Op::Ashr: case Op::Mul: case Op::Mulu:
+            case Op::Div: case Op::Divu: case Op::Divl: case Op::Divlu: case Op::Prior: case Op::Bclr: case Op::Bset:
+            case Op::Bmov: case Op::Bmovn: case Op::Band: case Op::Bor: case Op::Bxor: case Op::Bcmp: case Op::Bfld:
+            case Op::Jmpr: case Op::Jmpa: case Op::Jmpi: case Op::Jmps: case Op::Jb: case Op::Jnb: case Op::Calla:
+            case Op::Calli: case Op::Callr: case Op::Calls: case Op::Ret: case Op::Rets: case Op::Push: case Op::Pop:
+            case Op::Nop:
+                perform(domain, in);
                 break;
 
             case Op::Illegal: case Op::Mac: case Op::Pcall: case Op::Trap: case Op::Retp: case Op::Reti: case Op::Idle:

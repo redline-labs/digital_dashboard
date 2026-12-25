@@ -2,6 +2,7 @@
 // instruction.
 #include <string>
 
+#include "c166/decode.h"
 #include "c166/isa.h"
 #include "mctest/test.h"
 

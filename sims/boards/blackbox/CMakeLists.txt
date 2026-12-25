@@ -17,8 +17,8 @@ add_library(blackbox_top STATIC top/served.cpp top/target.cpp)
 target_link_libraries(blackbox_top PUBLIC blackbox_board sim_host)
 
 # Its part of the `sim` executable (sims/app).
-add_library(blackbox_verbs STATIC verbs.cpp)
-target_link_libraries(blackbox_verbs PUBLIC blackbox_top core cli node_health zenoh_pub_sub)
+add_library(blackbox_verbs STATIC verbs.cpp decompile.cpp)
+target_link_libraries(blackbox_verbs PUBLIC blackbox_top c166_decompile core cli node_health zenoh_pub_sub)
 
 # The board with small programs written in the tests: no image needed.
 add_executable(blackbox_test_board tests/test_board.cpp)

@@ -55,3 +55,6 @@ file(COPY ${CMAKE_CURRENT_LIST_DIR}/../NOTICE DESTINATION ${CMAKE_BINARY_DIR}/li
 # The machine-code emitter behind the HC08 JIT (sims/cpu/hc08). Only the plain
 # Assembler for the host is built; sims/cpu/hc08 owns the executable memory.
 include(asmjit.cmake)
+
+# The decompiler behind sims/decompile: Ghidra's C++, and none of its Java, SLEIGH or XML.
+include(ghidra_decompiler.cmake)

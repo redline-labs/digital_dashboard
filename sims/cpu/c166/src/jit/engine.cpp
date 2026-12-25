@@ -4,6 +4,7 @@
 #include <spdlog/spdlog.h>
 
 #include "c166/cpu.h"
+#include "c166/decode.h"
 #include "c166/jit.h"
 #include "c166/machine.h"
 #include "common/jit/code_memory.h"

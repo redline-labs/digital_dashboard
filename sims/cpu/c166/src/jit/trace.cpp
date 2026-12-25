@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "c166/decode.h"
+
 namespace sim::c166::jit {
 
 namespace {

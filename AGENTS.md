@@ -144,6 +144,11 @@ discovery seeing only live traffic, and what `accepted: false` and
   outside-world model (a load, a sensor) in `plant/`, and a firmware container
   format in `firmware/` -- each when its first user arrives, generalised only as
   far as the boards that exist need.
+- **What a C166 instruction does is written once**, in `c166/semantics.h`, over a
+  domain: numbers (interpreter), IR nodes (JIT), P-code (decompiler). So the
+  engines agreeing proves nothing about it any more; an operation there
+  needs vectors from the manual in `test_semantics.cpp`. The JIT keeps its own
+  JBC, JNBS and SCXT.
 - **No target code in the tree.** The firmware a simulator runs is the
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
@@ -523,6 +528,9 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     likewise)
   soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
                     atmega32c1, xc2300d (XC2331D)
+  decompile/        C from a core's code: Ghidra's decompiler (vendored
+                    unmodified, no SLEIGH), fed P-code and constexpr tables
+                    by the core. C166 only so far: sim decompile blackbox
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
                     plumbing; a board plugs in as a ServedBoard. debug/ is
