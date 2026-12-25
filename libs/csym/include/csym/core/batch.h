@@ -9,14 +9,18 @@
 //   auto res = Fn4::eval(pose, vel, dt);                            // 4 residuals, one per lane
 //   std::array<Vector3<double>, 4> r = csym::scatter(res);
 //
-// Lanes are stored in a native SIMD vector (the GNU `vector_size` extension, which GCC and clang both
+// Lanes are stored in native SIMD vectors (the GNU `vector_size` extension, which GCC and clang both
 // implement; other compilers fall back to plain arrays), so arithmetic compiles to SIMD instructions
-// directly. Transcendentals use branch-free kernels (standard argument reduction and fdlibm's minimax
-// polynomials) written over that vector type, since calling libm per lane would serialize exactly the work
-// batching is meant to parallelize, and the auto-vectorizer does not reliably vectorize them. Kernels are
-// accurate to a few ulp over normal ranges; see tests/batch_test.cpp for measured bounds. Known
-// differences from <cmath>: pow(x, y) of negative x is NaN (even for integer y), and atan2(±inf, ±inf) is
-// NaN. float lanes are computed in double.
+// directly. W may be wider than the target's registers: the batch is then several vectors, each a register
+// wide. One vector of all W lanes would compile too, but how a function takes or returns a vector wider
+// than a register depends on the -m flags (-Wpsabi), so no such type exists here.
+//
+// Transcendentals use branch-free kernels (standard argument reduction and fdlibm's minimax polynomials)
+// written over that vector type, since calling libm per lane would serialize exactly the work batching is
+// meant to parallelize, and the auto-vectorizer does not reliably vectorize them. Kernels are accurate to a
+// few ulp over normal ranges; see tests/batch_test.cpp for measured bounds. Known differences from <cmath>:
+// pow(x, y) of negative x is NaN (even for integer y), and atan2(±inf, ±inf) is NaN. float lanes are
+// computed in double.
 //
 // The kernels are not -ffast-math safe in general (they rely on IEEE special values), but they avoid the
 // (x + 2^52) - 2^52 rounding trick that fast-math reassociation would break.
@@ -26,6 +30,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -40,6 +45,15 @@ namespace csym {
 #define CSYM_HAS_VECTOR_EXT 1
 #else
 #define CSYM_HAS_VECTOR_EXT 0
+#endif
+
+// The widest vector the target passes in one register. SSE2 and NEON have 16 bytes.
+#if defined(__AVX512F__)
+#define CSYM_REGISTER_BYTES 64
+#elif defined(__AVX__)
+#define CSYM_REGISTER_BYTES 32
+#else
+#define CSYM_REGISTER_BYTES 16
 #endif
 
 namespace vm {
@@ -306,23 +320,31 @@ CSYM_ALWAYS_INLINE constexpr V pow(V x, V y) {
 
 namespace detail {
 constexpr bool is_pow2(std::size_t w) { return w != 0 && (w & (w - 1)) == 0; }
-// Lane storage: a native vector when available (and W is a power of two), otherwise an array.
-#if CSYM_HAS_VECTOR_EXT
-template <class T, std::size_t W, bool Native = is_pow2(W)>
+// Lanes in each of the vectors a batch of W is stored in.
+template <class T, std::size_t W>
+inline constexpr std::size_t vec_lanes = W * sizeof(T) <= CSYM_REGISTER_BYTES ? W : CSYM_REGISTER_BYTES / sizeof(T);
+
+// Lane storage: native vectors no wider than a register when available (and W is a power of two), otherwise
+// an array.
+template <class T, std::size_t W, bool Native>
 struct lane_storage {
   using type = T[W];
 };
+#if CSYM_HAS_VECTOR_EXT
+template <class T, std::size_t N>
+struct native_vector {
+  typedef T type __attribute__((vector_size(sizeof(T) * N)));
+};
+template <class T, std::size_t N>
+using vec = typename native_vector<T, N>::type;
+
 template <class T, std::size_t W>
 struct lane_storage<T, W, true> {
-  typedef T type __attribute__((vector_size(sizeof(T) * W)));
+  using type = vec<T, vec_lanes<T, W>>[W / vec_lanes<T, W>];
 };
-template <std::size_t W>
-using dvec = typename lane_storage<double, W>::type;
 #else
-template <class T, std::size_t W, bool Native = false>
-struct lane_storage {
-  using type = T[W];
-};
+template <class T, std::size_t N>
+using vec = std::array<T, N>;  // names what the native branches do; none is taken
 #endif
 }  // namespace detail
 
@@ -332,9 +354,9 @@ struct Batch {
   using value_type = T;
   static constexpr std::size_t width = W;
   static constexpr bool native = CSYM_HAS_VECTOR_EXT && detail::is_pow2(W) && W > 1;
-  using storage_type = typename detail::lane_storage<T, W>::type;
+  using storage_type = typename detail::lane_storage<T, W, native>::type;
 
-  storage_type v;
+  storage_type v;  // use operator[] for a lane: v[i] is a whole vector when native
 
   constexpr Batch() = default;
   template <class A>
@@ -347,21 +369,31 @@ struct Batch {
   CSYM_ALWAYS_INLINE static constexpr Batch from_fn(F f) {
     Batch r;
     if constexpr (native) {
-      r.v = [&]<std::size_t... I>(std::index_sequence<I...>) {
-        return storage_type{static_cast<T>(f(I))...};
-      }(std::make_index_sequence<W>{});
+      constexpr std::size_t n = detail::vec_lanes<T, W>;
+      for (std::size_t c = 0; c < W / n; ++c) {
+        [&]<std::size_t... I>(std::index_sequence<I...>) CSYM_LAMBDA_INLINE {
+          r.v[c] = detail::vec<T, n>{static_cast<T>(f(c * n + I))...};
+        }(std::make_index_sequence<n>{});
+      }
     } else {
       for (std::size_t i = 0; i < W; ++i) r.v[i] = static_cast<T>(f(i));
     }
     return r;
   }
 
-  constexpr T operator[](std::size_t i) const { return v[i]; }
+  constexpr T operator[](std::size_t i) const {
+    if constexpr (native) {
+      constexpr std::size_t n = detail::vec_lanes<T, W>;
+      return v[i / n][i % n];
+    } else {
+      return v[i];
+    }
+  }
   // Replaces lane i and keeps the others -- which it reads, so the batch must already be initialized.
   // A default-constructed Batch is indeterminate, as a default-constructed double is; build one lane by
   // lane from from_fn, or from a broadcast value.
   constexpr void set(std::size_t i, T x) {
-    *this = from_fn([&](std::size_t j) { return j == i ? x : T(v[j]); });
+    *this = from_fn([&](std::size_t j) { return j == i ? x : (*this)[j]; });
   }
   // Lane access as a reference only works for array storage; use set() in generic code.
   constexpr T& operator[](std::size_t i) requires(!native) { return v[i]; }
@@ -369,11 +401,7 @@ struct Batch {
 #define CSYM_BATCH_BINOP(op)                                                                 \
   CSYM_ALWAYS_INLINE friend constexpr Batch operator op(const Batch& a, const Batch& b) {    \
     Batch r;                                                                                 \
-    if constexpr (native) {                                                                  \
-      r.v = a.v op b.v;                                                                      \
-    } else {                                                                                 \
-      for (std::size_t i = 0; i < W; ++i) r.v[i] = a.v[i] op b.v[i];                         \
-    }                                                                                        \
+    for (std::size_t i = 0; i < std::size(r.v); ++i) r.v[i] = a.v[i] op b.v[i];              \
     return r;                                                                                \
   }                                                                                          \
   CSYM_ALWAYS_INLINE constexpr Batch& operator op##=(const Batch& b) { return *this = *this op b; }
@@ -384,46 +412,46 @@ struct Batch {
 #undef CSYM_BATCH_BINOP
   CSYM_ALWAYS_INLINE friend constexpr Batch operator-(const Batch& a) {
     Batch r;
-    if constexpr (native) r.v = -a.v;
-    else
-      for (std::size_t i = 0; i < W; ++i) r.v[i] = -a.v[i];
+    for (std::size_t i = 0; i < std::size(r.v); ++i) r.v[i] = -a.v[i];
     return r;
   }
   CSYM_ALWAYS_INLINE friend constexpr Batch operator+(const Batch& a) { return a; }
 };
 
 namespace detail {
-// Applies a kernel to every lane: on a native vector of doubles at runtime, lane by lane (scalar
-// kernel) in constant evaluation or without vector support.
-template <class T, std::size_t W, class F>
-CSYM_ALWAYS_INLINE constexpr Batch<T, W> lanes(const Batch<T, W>& a, F f) {
-  Batch<T, W> r;
 #if CSYM_HAS_VECTOR_EXT
-  if constexpr (Batch<T, W>::native) {
-    if !consteval {
-      if constexpr (std::is_same_v<T, double>) r.v = f(a.v);
-      else r.v = __builtin_convertvector(f(__builtin_convertvector(a.v, dvec<W>)), typename Batch<T, W>::storage_type);
-      return r;
-    }
+// Vector `c` of a kernel's result, from the same one of each argument. A vector of floats is computed in
+// double, which may take twice the registers: then half of it at a time.
+template <class T, std::size_t N, class F, class... V>
+CSYM_ALWAYS_INLINE vec<T, N> apply(F f, const V&... a) {
+  if constexpr (std::is_same_v<T, double>) {
+    return f(a...);
+  } else if constexpr (N * sizeof(double) <= CSYM_REGISTER_BYTES) {
+    return __builtin_convertvector(f(__builtin_convertvector(a, vec<double, N>)...), vec<T, N>);
+  } else {
+    return [&]<std::size_t... I>(std::index_sequence<I...>) CSYM_LAMBDA_INLINE {
+      const vec<T, N / 2> lo = apply<T, N / 2>(f, __builtin_shufflevector(a, a, I...)...);
+      const vec<T, N / 2> hi = apply<T, N / 2>(f, __builtin_shufflevector(a, a, (N / 2 + I)...)...);
+      return __builtin_shufflevector(lo, hi, I..., (N / 2 + I)...);
+    }(std::make_index_sequence<N / 2>{});
   }
-#endif
-  return Batch<T, W>::from_fn([&](std::size_t i) { return f(static_cast<double>(a.v[i])); });
 }
-template <class T, std::size_t W, class F>
-CSYM_ALWAYS_INLINE constexpr Batch<T, W> lanes(const Batch<T, W>& a, const Batch<T, W>& b, F f) {
-  Batch<T, W> r;
+#endif
+// Applies a kernel to every lane: on native vectors of doubles at runtime, lane by lane (scalar kernel) in
+// constant evaluation or without vector support.
+template <class T, std::size_t W, class F, class... B>
+CSYM_ALWAYS_INLINE constexpr Batch<T, W> lanes(F f, const Batch<T, W>& a, const B&... b) {
 #if CSYM_HAS_VECTOR_EXT
   if constexpr (Batch<T, W>::native) {
     if !consteval {
-      if constexpr (std::is_same_v<T, double>) r.v = f(a.v, b.v);
-      else
-        r.v = __builtin_convertvector(f(__builtin_convertvector(a.v, dvec<W>), __builtin_convertvector(b.v, dvec<W>)),
-                                      typename Batch<T, W>::storage_type);
+      Batch<T, W> r;
+      for (std::size_t c = 0; c < std::size(r.v); ++c) r.v[c] = apply<T, vec_lanes<T, W>>(f, a.v[c], b.v[c]...);
       return r;
     }
   }
 #endif
-  return Batch<T, W>::from_fn([&](std::size_t i) { return f(static_cast<double>(a.v[i]), static_cast<double>(b.v[i])); });
+  return Batch<T, W>::from_fn(
+      [&](std::size_t i) { return f(static_cast<double>(a[i]), static_cast<double>(b[i])...); });
 }
 }  // namespace detail
 
@@ -431,7 +459,7 @@ CSYM_ALWAYS_INLINE constexpr Batch<T, W> lanes(const Batch<T, W>& a, const Batch
 #define CSYM_BATCH_UNARY(name, expr)                                                   \
   template <class T, std::size_t W>                                                    \
   CSYM_ALWAYS_INLINE constexpr Batch<T, W> name(const Batch<T, W>& a) {                \
-    return detail::lanes(a, [](auto x) CSYM_LAMBDA_INLINE { return expr; });                              \
+    return detail::lanes([](auto x) CSYM_LAMBDA_INLINE { return expr; }, a);           \
   }
 CSYM_BATCH_UNARY(sin, vm::sincos(x).s)
 CSYM_BATCH_UNARY(cos, vm::sincos(x).c)
@@ -451,7 +479,7 @@ CSYM_BATCH_UNARY(sign_no_zero, x < 0.0 ? vm::splat<decltype(x)>(-1.0) : vm::spla
 #define CSYM_BATCH_BINARY(name, expr)                                                         \
   template <class T, std::size_t W>                                                           \
   CSYM_ALWAYS_INLINE constexpr Batch<T, W> name(const Batch<T, W>& a, const Batch<T, W>& b) { \
-    return detail::lanes(a, b, [](auto x, auto y) CSYM_LAMBDA_INLINE { return expr; });                          \
+    return detail::lanes([](auto x, auto y) CSYM_LAMBDA_INLINE { return expr; }, a, b);       \
   }
 CSYM_BATCH_BINARY(atan2, vm::atan2(x, y))
 CSYM_BATCH_BINARY(pow, vm::pow(x, y))
@@ -467,9 +495,9 @@ template <class T, std::size_t W>
 CSYM_ALWAYS_INLINE constexpr Batch<T, W> floor(const Batch<T, W>& a) {
   return Batch<T, W>::from_fn([&](std::size_t i) -> T {
     if consteval {
-      return static_cast<T>(cm::floor(a.v[i]));
+      return static_cast<T>(cm::floor(a[i]));
     } else {
-      return std::floor(a.v[i]);
+      return std::floor(a[i]);
     }
   });
 }
@@ -481,14 +509,14 @@ CSYM_ALWAYS_INLINE constexpr Batch<T, W> copysign_no_zero(const Batch<T, W>& a, 
 // cond != 0 ? a : b per lane.
 template <class T, std::size_t W>
 CSYM_ALWAYS_INLINE constexpr Batch<T, W> select(const Batch<T, W>& cond, const Batch<T, W>& a, const Batch<T, W>& b) {
-  Batch<T, W> r;
   if constexpr (Batch<T, W>::native) {
     if !consteval {
-      r.v = cond.v != T(0) ? a.v : b.v;
+      Batch<T, W> r;
+      for (std::size_t c = 0; c < std::size(r.v); ++c) r.v[c] = cond.v[c] != T(0) ? a.v[c] : b.v[c];
       return r;
     }
   }
-  return Batch<T, W>::from_fn([&](std::size_t i) { return cond.v[i] != T(0) ? a.v[i] : b.v[i]; });
+  return Batch<T, W>::from_fn([&](std::size_t i) { return cond[i] != T(0) ? a[i] : b[i]; });
 }
 template <class T, std::size_t W>
 CSYM_ALWAYS_INLINE constexpr Batch<T, W> where(const Batch<T, W>& cond, const Batch<T, W>& a, const Batch<T, W>& b) {
@@ -523,7 +551,7 @@ constexpr auto scatter(const TB& x) {
   std::array<T, W> out;
   for (std::size_t w = 0; w < W; ++w) {
     std::array<S, n> s;
-    for (std::size_t k = 0; k < n; ++k) s[k] = flat[k].v[w];
+    for (std::size_t k = 0; k < n; ++k) s[k] = flat[k][w];
     out[w] = storage<T>::from(s.data());
   }
   return out;

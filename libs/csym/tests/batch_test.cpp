@@ -28,8 +28,7 @@ double max_ulp(F batch_fn, G ref_fn, double lo, double hi, std::size_t n = 20000
   std::uniform_real_distribution<double> U(lo, hi);
   double worst = 0;
   for (std::size_t i = 0; i < n; i += 4) {
-    B4 x;
-    for (std::size_t k = 0; k < 4; ++k) x.set(k, U(rng));
+    const B4 x = B4::from_fn([&](std::size_t) { return U(rng); });
     const B4 y = batch_fn(x);
     for (std::size_t k = 0; k < 4; ++k) worst = std::max(worst, ulps(y[k], ref_fn(x[k])));
   }
@@ -41,6 +40,57 @@ void check_kernel(const char* name, double worst, double bound) {
   CHECK(worst <= bound);
 }
 
+// Every operation, each lane against the same kernel run on that lane alone. A batch is one or several
+// vectors depending on T, W and the target, so this is what notices lanes of one ending up in another.
+template <class T, std::size_t W>
+void check_lanes() {
+  using B = Batch<T, W>;
+  using One = Batch<T, 1>;
+  const auto a = [](std::size_t i) { return T(0.05) + T(0.055) * static_cast<T>(i); };                    // in (0, 1)
+  const auto b = [](std::size_t i) { return (i % 3 == 0 ? T(-1) : T(1)) * T(0.4) / static_cast<T>(i + 1); };  // both signs
+  const B x = B::from_fn(a), y = B::from_fn(b);
+  const auto same = [&](auto f) {
+    const B got = f(x, y);
+    bool ok = true;
+    for (std::size_t i = 0; i < W; ++i) {
+      const T want = f(One{a(i)}, One{b(i)})[0];
+      // not to the bit: a target with FMA may contract the two differently
+      ok = ok && std::fabs(got[i] - want) <= 8 * std::numeric_limits<T>::epsilon() * std::max(T(1), std::fabs(want));
+    }
+    return ok;
+  };
+  CHECK(same([](auto p, auto q) { return p + q; }));
+  CHECK(same([](auto p, auto q) { return p - q; }));
+  CHECK(same([](auto p, auto q) { return p * q; }));
+  CHECK(same([](auto p, auto q) { return p / q; }));
+  CHECK(same([](auto p, auto) { return -p; }));
+  CHECK(same([](auto p, auto q) { return sin(p) + cos(q); }));
+  CHECK(same([](auto p, auto) { return tan(p); }));
+  CHECK(same([](auto, auto q) { return atan(q); }));
+  CHECK(same([](auto p, auto) { return sqrt(p); }));
+  CHECK(same([](auto, auto q) { return asin(q); }));
+  CHECK(same([](auto, auto q) { return acos(q); }));
+  CHECK(same([](auto, auto q) { return exp(q); }));
+  CHECK(same([](auto p, auto) { return log(p); }));
+  CHECK(same([](auto, auto q) { return tanh(q); }));
+  CHECK(same([](auto, auto q) { return abs(q); }));
+  CHECK(same([](auto, auto q) { return sign(q); }));
+  CHECK(same([](auto, auto q) { return sign_no_zero(q); }));
+  CHECK(same([](auto, auto q) { return floor(q); }));
+  CHECK(same([](auto p, auto q) { return atan2(p, q); }));
+  CHECK(same([](auto p, auto q) { return pow(p, q); }));
+  CHECK(same([](auto p, auto q) { return min(p, q); }));
+  CHECK(same([](auto p, auto q) { return max(p, q); }));
+  CHECK(same([](auto p, auto q) { return lt(p, q); }));
+  CHECK(same([](auto p, auto q) { return le(p, q); }));
+  CHECK(same([](auto p, auto q) { return eq(p, q); }));
+  CHECK(same([](auto p, auto q) { return select(lt(p, q), p, q); }));
+
+  B z = x;
+  z.set(W - 1, T(7));
+  for (std::size_t i = 0; i < W; ++i) CHECK(z[i] == (i == W - 1 ? T(7) : x[i]));
+}
+
 }  // namespace
 
 // Batches work in constant evaluation as well.
@@ -49,7 +99,25 @@ static_assert([] {
   return csym::sin(x)[2] > 0.479 && csym::sin(x)[2] < 0.4795;
 }());
 
+static_assert([] {  // several vectors on any target
+  const auto x = Batch<float, 32>::from_fn([](std::size_t i) { return static_cast<float>(i); });
+  const auto y = sqrt(x * x) - x;
+  for (std::size_t i = 0; i < 32; ++i)
+    if (x[i] != static_cast<float>(i) || y[i] != 0.0f) return false;
+  return true;
+}());
+
 int main() {
+  check_lanes<double, 2>();
+  check_lanes<double, 3>();  // not a power of two: an array
+  check_lanes<double, 4>();
+  check_lanes<double, 8>();
+  check_lanes<double, 16>();
+  check_lanes<float, 2>();
+  check_lanes<float, 4>();
+  check_lanes<float, 8>();
+  check_lanes<float, 16>();
+
   std::printf("kernel accuracy:\n");
   check_kernel("sin", max_ulp([](B4 x) { return sin(x); }, [](double x) { return std::sin(x); }, -100, 100), 2);
   check_kernel("cos", max_ulp([](B4 x) { return cos(x); }, [](double x) { return std::cos(x); }, -100, 100), 2);
@@ -82,14 +150,14 @@ int main() {
     const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
     const B4 e = exp(B4{0.0});
     CHECK(e[0] == 1.0);
-    B4 x;
+    B4 x{0.0};
     x.set(0, 1000); x.set(1, -1000); x.set(2, nan); x.set(3, -740);  // overflow, underflow, NaN, subnormal result
     const B4 ex = exp(x);
     CHECK(ex[0] == inf && ex[1] == 0.0 && std::isnan(ex[2]) && ulps(ex[3], std::exp(-740.0)) < 2);
     x.set(0, 0); x.set(1, -1); x.set(2, inf); x.set(3, 4.9e-320);  // log of zero, negative, inf, subnormal
     const B4 lg = log(x);
     CHECK(lg[0] == -inf && std::isnan(lg[1]) && lg[2] == inf && ulps(lg[3], std::log(4.9e-320)) < 2);
-    B4 ys, xs;  // atan2 on the axes and signed zeros
+    B4 ys{0.0}, xs{0.0};  // atan2 on the axes and signed zeros
     ys.set(0, 0.0); xs.set(0, -1.0);
     ys.set(1, -0.0); xs.set(1, -1.0);
     ys.set(2, 1.0); xs.set(2, 0.0);

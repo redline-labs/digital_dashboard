@@ -40,7 +40,7 @@ linear system is solved.
 | `csym/factors.h` | `prior_residual`, `between_residual` over any Lie group. |
 | `csym/noise_models.h` | Isotropic, diagonal and sqrt-information whitening; `BarronNoiseModel` and `PseudoHuberNoiseModel` robust losses. |
 | `csym/math/cmath.h` | `constexpr` elementary functions, with `<cmath>` at runtime. |
-| `csym/core/batch.h` | `Batch<T, W>`: W factor instances evaluated at once in SIMD lanes. |
+| `csym/core/batch.h` | `Batch<T, W>`: W factor instances evaluated at once in SIMD lanes, held in vectors no wider than the target's registers. |
 | `csym/emit.h` | Prints a compiled tape as readable C++. |
 | `csym/adapters/eigen.h` | `to_eigen`, `from_eigen`, `eigen_map`. The only header that includes Eigen. |
 
