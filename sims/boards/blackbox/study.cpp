@@ -4,7 +4,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include "annotations/sha256.h"
 #include "blackbox/board/blackbox.h"
 #include "blackbox/verbs.h"
 #include "c166/language.h"
@@ -48,8 +47,6 @@ int runStudy(::cli::Context& context) {
         return ::cli::kFailure;
     }
     const c166::Core& core = box.m().core();
-    annotations::Sha256 hash;
-    hash.add(core.flash);
     c166::Program program(kLanguage, kPages, [&core](uint32_t address, uint8_t& value) {
         if (!c166::in_flash(address)) {
             return false;
@@ -58,7 +55,7 @@ int runStudy(::cli::Context& context) {
         return true;
     });
     return study::run(context, {.app = kApp,
-                                .firmware = {"blackbox", hash.hex()},
+                                .firmware = {::sim::blackbox::kBoard, ::sim::blackbox::firmware_hash(core)},
                                 .program = program,
                                 .roots = c166::vector_targets(program, c166::kFlashBase)});
 }

@@ -49,7 +49,7 @@ int call(::cli::Context& context, agent_control::Dispatcher& dispatcher) {
     if (method.empty()) {
         const json reply = json::parse(dispatcher.handleLine(R"({"jsonrpc":"2.0","id":1,"method":"rpc.methods"})"));
         for (const auto& [name, summary] : reply.at("result").at("summaries").items()) {
-            ::cli::out("{:<10} {}", name, summary.get<std::string>());
+            ::cli::out("{:<11} {}", name, summary.get<std::string>());
         }
         return ::cli::kOk;
     }

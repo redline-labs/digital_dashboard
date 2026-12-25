@@ -31,7 +31,7 @@ build/sims/app/sim serve blackbox
 | Verb | What it does |
 |---|---|
 | `serve` | Runs the box in real time with its CAN on the bus, and answers agent calls with `--mcp`. |
-| `run [DUMP]` | Runs it for `--seconds` (default 2) as fast as the emulator can. Frames go to stdout in candump format, the log to stderr. `--candump-in FILE` sends a log's frames to the box, the first at 0.3 s. |
+| `run [DUMP]` | Runs it for `--seconds` (default 2) as fast as the emulator can. Frames go to stdout in candump format, the log to stderr. `--candump-in FILE` sends a log's frames to the box, the first at 0.3 s. `--profile FILE` records what the firmware does, for [sim study](study.html#what-the-simulator-saw). |
 | `study [METHOD [PARAMS]]` | The firmware as C, and what is known about it: names, types, comments. See [sim study](study.html). |
 
 `serve`'s options (`run` takes the first four):

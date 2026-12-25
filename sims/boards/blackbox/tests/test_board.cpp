@@ -157,6 +157,25 @@ TEST(the_debugger_sees_the_program) {
     CHECK(t.read_register("r1") == r1);
 }
 
+TEST(a_profile_says_what_ran_and_of_which_firmware) {
+    Served s;
+    const std::string path = s.dump.path / "run.profile";
+    CHECK_EQ(s.reason("profile.save", {{"path", path}}), "FAILED");  // nothing was recorded
+    CHECK_EQ(s.call("profile.start")["result"]["recording"], true);
+    s.board->run_until(0.001);
+    CHECK_EQ(s.call("profile.stop")["result"]["recording"], false);
+    const json saved = s.call("profile.save", {{"path", path}})["result"];
+    CHECK_EQ(saved["instructions"], 5);
+    const auto bytes = blackbox::read_file(path);
+    const common::Profile p = common::profile_from_text(std::string(bytes.begin(), bytes.end()));
+    CHECK_EQ(p.board, "blackbox");
+    CHECK_EQ(p.firmware, blackbox::firmware_hash(s.board->blackbox().m().core()));
+    CHECK(p.instructions.size() == 5 && p.instructions[0].at == 0xC0'0000 && p.instructions[0].count > 100);
+    CHECK_EQ(s.reason("profile.save", {{"path", s.dump.path / "none" / "run"}}), "FAILED");
+    s.call("profile.clear");
+    CHECK_EQ(s.call("profile.status")["result"]["instructions"], 0);
+}
+
 TEST(parameters_that_make_no_sense) {
     Served s;
     CHECK_EQ(s.reason("can.send", {{"id", 0x2000'0000}, {"data", ""}}), "BAD_PARAMS");

@@ -85,8 +85,11 @@ def re_status() -> str:
 
 def re_worklist(
     what: Annotated[
-        Literal["functions", "data", "problems"],
-        Field(description="problems: what the decompiler warned of, and names of local variables that found no place."),
+        Literal["functions", "data", "problems", "never_ran"],
+        Field(
+            description="problems: what the decompiler warned of, names of local variables that found no place, and jumps "
+            "that were seen to go where the C has none. never_ran: functions that no run (re_runs) has reached."
+        ),
     ] = "functions",
     limit: Annotated[int, Field(ge=1, le=1000)] = 40,
 ) -> str:
@@ -146,7 +149,8 @@ def re_search(
 
 
 def re_xrefs(at: At, limit: Annotated[int, Field(ge=1, le=10000)] = 200) -> str:
-    """Every call, read, write and use of the address of something, and the instruction that does it."""
+    """Every call, read, write and use of the address of something, and the instruction that does it. Where there are
+    runs (re_runs), `seen` is how often, and what went through a pointer or was copied by the hardware is there too."""
     return answer("xrefs", {"at": at, "limit": limit})
 
 
@@ -155,7 +159,30 @@ def re_types(name: Annotated[str | None, Field(description="Only this one.")] = 
     return answer("types", {"name": name})
 
 
-TOOLS = (re_status, re_worklist, re_function, re_annotate, re_undo, re_history, re_search, re_xrefs, re_types)
+def re_runs(
+    action: Literal["list", "add", "remove"] = "list",
+    name: Annotated[
+        str | None, Field(description="add, remove: named for what was done meanwhile, 'cold start', 'target over CAN'.")
+    ] = None,
+    path: Annotated[str | None, Field(description="add: what sim_profile(action='save') wrote (absolute path).")] = None,
+    only_in: Annotated[
+        str | None, Field(description="list: the functions that ran in this run and in no other.")
+    ] = None,
+) -> str:
+    """What the firmware was seen to do in the simulator, for the other re_* tools to show beside what its code says.
+
+    Record with sim_profile (start, do something with the box, save), then add it here under a name. After that
+    re_function says in which runs a function ran, what of it never did and which branches only ever went one way;
+    re_xrefs how often each use was seen, and those through a pointer, which the code cannot show; functions that are
+    only called through a pointer are found; re_worklist(what="never_ran") lists what no run has reached.
+
+    One run for each thing done tells more than one of everything: only_in then finds the code behind it."""
+    if action == "list":
+        return answer("runs", {"only_in": only_in})
+    return answer(f"runs.{action}", {"name": name, "path": path})
+
+
+TOOLS = (re_status, re_worklist, re_function, re_annotate, re_undo, re_history, re_search, re_xrefs, re_types, re_runs)
 
 
 def register(mcp, call, fail, running) -> None:

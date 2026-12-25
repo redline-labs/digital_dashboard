@@ -100,6 +100,9 @@ or none; re_undo takes a change back. Say on what evidence. To make sure of a
 guess, run blackbox_sim beside it: app_call(app="blackbox_study",
 method="symbols", params={"path": p}) writes the names, and the simulator takes
 them with extra_args ["--symbols", p], so sim_break and sim_backtrace know them.
+What the firmware really does tells more than its code: sim_profile(start), do
+one thing with the box, sim_profile(save, path), then re_runs(action="add",
+name="that thing", path). re_function and re_xrefs then show it beside the C.
 app_call methods export / import are the store as text, to compare and merge.
 
 Launch a node when what you are looking at depends on it. A map widget with no

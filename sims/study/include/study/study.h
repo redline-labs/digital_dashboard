@@ -4,6 +4,7 @@
 // Its methods take and return JSON, for an agent (study/methods.h) and the command line (study/run.h) alike.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -15,6 +16,7 @@
 
 #include "annotations/store.h"
 #include "decompile/decompiler.h"
+#include "study/runs.h"
 
 namespace sim::study {
 
@@ -43,6 +45,11 @@ class Study {
     json import_text(const json& params);
     // For the debugger: a table of symbols as `sim serve --symbols` reads it.
     json symbols(const json& params);
+
+    // What was seen in the simulator: the recordings, or {only_in}: the functions that ran in that one alone
+    json runs(const json& params);
+    json runs_add(const json& params);
+    json runs_remove(const json& params);
 
    private:
     using Annotations = std::vector<annotations::Annotation>;
@@ -78,6 +85,20 @@ class Study {
     void expect(uint32_t address, const Analysis& a);
     bool has_prototype(uint32_t address) const;
 
+    // Of a function, going by its instructions: what ran, and what never did.
+    json seen_of(uint32_t address, const std::vector<decompile::Range>& code) const;
+    // Its data, and `f`(kind, to, count) for each use of memory that was seen in it
+    json data_of(const decompile::Function& f) const;
+    void each_access(const std::vector<decompile::Range>& code,
+                     const std::function<void(decompile::Reference::Kind, uint32_t to, uint64_t count)>& f) const;
+    // Each stretch of code by its first address: its last, and the function it belongs to
+    using Owners = std::map<uint32_t, std::pair<uint32_t, uint32_t>>;
+    Owners owners() const;
+    static std::optional<uint32_t> owner(const Owners& owners, uint32_t at);
+    // Jumps that were seen to go where the function's C does not have them go, by function: from, to
+    std::map<uint32_t, std::vector<std::pair<uint32_t, uint32_t>>> lost_jumps() const;
+    uint64_t times_seen_at(uint32_t instruction) const;
+
     const Fields* fields_of(annotations::Kind kind, const std::string& key) const;
     std::string value_of(annotations::Kind kind, const std::string& key, std::string_view field) const;
     const Thing* thing_at(uint32_t address) const;  // the one that contains it
@@ -92,6 +113,7 @@ class Study {
     decompile::Program& program_;
     const std::vector<uint32_t> roots_;
     annotations::Store& store_;
+    Runs runs_;
 
     int64_t version_ = 0;
     Annotations all_;

@@ -1,10 +1,12 @@
 #include "c166/cpu.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "c166/decode.h"
 #include "c166/interp.h"
 #include "c166/machine.h"
+#include "c166/recorder.h"
 #include "common/model_gap.h"
 
 namespace sim::c166 {
@@ -14,11 +16,45 @@ namespace {
 sim::model_gap::Once<1> mac_gap;
 sim::model_gap::Once<1> power_down_gap;
 
-struct Exec : Interp<Machine> {
+// The machine's memory, with somebody looking on.
+struct Recorded {
+    Machine& machine;
+    Recorder& recorder;
+    const Insn& in;
+    const uint32_t pc;
+
+    uint8_t read8(uint32_t address) {
+        recorder.accessed(pc, in, address, 1, false);
+        return machine.read8(address);
+    }
+    uint16_t read16(uint32_t address) {
+        recorder.accessed(pc, in, address, 2, false);
+        return machine.read16(address);
+    }
+    void write8(uint32_t address, uint8_t value) {
+        recorder.accessed(pc, in, address, 1, true);
+        machine.write8(address, value);
+    }
+    void write16(uint32_t address, uint16_t value) {
+        recorder.accessed(pc, in, address, 2, true);
+        machine.write16(address, value);
+    }
+    void push(uint16_t value) { machine.push(value); }
+    uint16_t pop() { return machine.pop(); }
+};
+
+// `Memory` is the machine, or that.
+template <class Memory>
+struct Exec : Interp<Memory> {
+    using Base = Interp<Memory>;
+    using Base::go;
+    using Base::s;
     Core& core;
+    Machine& m;  // for all but its memory
     const Insn& in;
 
-    Exec(Core& owner, Machine& machine, const Insn& insn) : Interp(machine, owner.s), core(owner), in(insn) {}
+    Exec(Core& owner, Machine& machine, Memory& memory, const Insn& insn)
+        : Base(memory, owner.s), core(owner), m(machine), in(insn) {}
 
     // perform()'s jumps come here, not to Interp's.
     void branch(const Insn& insn, bool taken) const {
@@ -44,7 +80,8 @@ struct Exec : Interp<Machine> {
     Stop run() const;
 };
 
-Stop Exec::run() const {
+template <class Memory>
+Stop Exec<Memory>::run() const {
     const uint32_t at = s.pc;
     s.cycles += in.cycles;
     s.pc = (at & 0xFF'0000) | uint16_t(at + 2u * in.words);
@@ -66,7 +103,7 @@ Stop Exec::run() const {
             return Stop{StopKind::Illegal, at};
 
         case Op::Pcall: {
-            const uint16_t v = read<2>(in.a);
+            const uint16_t v = this->template read<2>(in.a);
             semantics::set_moved<2>(*this, v);
             m.push(v);
             m.push(ip());
@@ -80,7 +117,7 @@ Stop Exec::run() const {
             const uint16_t offset = m.pop();
             const uint16_t v = m.pop();
             semantics::set_moved<2>(*this, v);
-            write<2>(in.a, v);
+            this->template write<2>(in.a, v);
             go(uint16_t(offset & 0xFFFE));
             break;
         }
@@ -100,7 +137,7 @@ Stop Exec::run() const {
             s.ext_left = in.aux;
             s.ext_regs = in.ext_regs;
             s.ext = in.ext;
-            s.ext_value = in.ext == ExtKind::None ? uint16_t{0} : read<2>(in.b);
+            s.ext_value = in.ext == ExtKind::None ? uint16_t{0} : this->template read<2>(in.b);
             return Stop{};
         case Op::Idle:
             return Stop{StopKind::Sleep, s.pc};
@@ -146,8 +183,8 @@ Stop Exec::run() const {
     return Stop{};
 }
 
-template <class NextInsn>
-Stop run_core(Core& c, Machine& m, NextInsn&& next_insn) {
+template <class NextInsn, class Run>
+Stop run_core(Core& c, Machine& m, NextInsn&& next_insn, Run&& run) {
     CpuState& s = c.s;
     for (;;) {
         if (s.cycles >= c.limit) {
@@ -164,7 +201,7 @@ Stop run_core(Core& c, Machine& m, NextInsn&& next_insn) {
         if (in == nullptr) {
             return Stop{StopKind::Illegal, s.pc};
         }
-        const Stop stop = execute(c, m, *in);
+        const Stop stop = run(*in);
         if (stop.kind != StopKind::None) {
             return stop;
         }
@@ -211,27 +248,64 @@ bool fetch(const Core& c, uint32_t pc, Insn& out) {
     return true;
 }
 
+Op call_before(const Core& c, uint32_t ret) {
+    Insn in;
+    if (fetch(c, ret - 4, in) && in.words == 2) {
+        if (in.op == Op::Calls) {
+            return Op::Calls;
+        }
+        if (in.op == Op::Calla || in.op == Op::Pcall) {
+            return Op::Calla;
+        }
+    }
+    return fetch(c, ret - 2, in) && (in.op == Op::Callr || in.op == Op::Calli) ? Op::Calla : Op::Illegal;
+}
+
 void DecodeCache::fill(const Core& c, uint32_t pc, Insn& in) {
     in = decode(pc, code_word(c, pc), code_word(c, (pc & 0xFF'0000) | uint16_t(pc + 2)));
 }
 
 Stop execute(Core& c, Machine& m, const Insn& in) {
-    return Exec(c, m, in).run();
+    return Exec<Machine>(c, m, m, in).run();
 }
 
 Stop interpret(Core& c, Machine& m) {
     Insn in;
-    return run_core(c, m, [&](uint32_t pc) { return fetch(c, pc, in) ? &in : nullptr; });
+    return run_core(
+        c, m, [&](uint32_t pc) { return fetch(c, pc, in) ? &in : nullptr; },
+        [&](const Insn& insn) { return execute(c, m, insn); });
 }
 
-Stop run_blocks(Core& c, Machine& m) {
+namespace {
+template <class Run>
+Stop run_decoded(Core& c, Machine& m, Run&& run) {
     DecodeCache& cache = m.decode_cache();
     Insn in;
-    return run_core(c, m, [&](uint32_t pc) -> const Insn* {
-        if (in_flash(pc)) {
-            return &cache.get(c, pc);
+    return run_core(
+        c, m,
+        [&](uint32_t pc) -> const Insn* {
+            if (in_flash(pc)) {
+                return &cache.get(c, pc);
+            }
+            return fetch(c, pc, in) ? &in : nullptr;
+        },
+        std::forward<Run>(run));
+}
+}  // namespace
+
+Stop run_blocks(Core& c, Machine& m) {
+    return run_decoded(c, m, [&](const Insn& in) { return execute(c, m, in); });
+}
+
+Stop run_recorded(Core& c, Machine& m, Recorder& recorder) {
+    return run_decoded(c, m, [&](const Insn& in) {
+        const uint32_t at = c.s.pc;
+        Recorded memory{m, recorder, in, at};
+        const Stop stop = Exec<Recorded>(c, m, memory, in).run();
+        if (stop.kind != StopKind::Illegal) {
+            recorder.executed(c, at, in, c.s.pc);
         }
-        return fetch(c, pc, in) ? &in : nullptr;
+        return stop;
     });
 }
 

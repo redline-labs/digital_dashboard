@@ -87,6 +87,29 @@ def test_a_batch_with_a_mistake_changes_nothing(study):
 
 
 @needs_study
+def test_what_the_simulator_saw(study, tmp_path):
+    srv.supervisor.launch(
+        "blackbox_sim",
+        extra_args=["--stepped", "--dump", DUMP, "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
+    )
+    path = str(tmp_path / "start.profile")
+    try:
+        assert j(sim.sim_profile("start"))["recording"]
+        sim.sim_run(seconds=1.0)
+        assert j(sim.sim_profile("save", path=path))["accesses"] > 100
+    finally:
+        srv.supervisor.quit("blackbox_sim")
+    added = j(re.re_runs("add", name="start", path=path))
+    assert added["runs"][0]["name"] == "start"
+    assert 20 < added["functions"]["seen"] < added["functions"]["found"]
+    never = j(re.re_worklist(what="never_ran"))
+    assert never["left"] == added["functions"]["found"] - added["functions"]["seen"]
+    assert '"ran_in": []' in re.re_function(never["items"][0]["at"])
+    assert len(j(re.re_runs(only_in="start"))["functions"]) == added["functions"]["seen"]
+    assert j(re.re_runs("remove", name="start"))["runs"] == []
+
+
+@needs_study
 def test_its_names_are_the_simulators(study, tmp_path):
     at = j(re.re_worklist(limit=1))["items"][0]["at"]
     j(re.re_annotate([{"kind": "function", "at": at, "name": "most_used"}], author="test"))

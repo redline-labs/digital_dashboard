@@ -154,7 +154,9 @@ int runServe(::cli::Context& context) {
 void addRunOptions(cxxopts::Options& options) {
     addDeviceOptions(options);
     options.add_options()("seconds", "Simulated seconds to run (default 2)", cxxopts::value<double>())(
-        "candump-in", "Frames to send to the box (candump log), the first at 0.3 s", cxxopts::value<std::string>());
+        "candump-in", "Frames to send to the box (candump log), the first at 0.3 s", cxxopts::value<std::string>())(
+        "profile", "Record what the firmware runs and uses, for `sim study blackbox runs.add`, and write it to FILE",
+        cxxopts::value<std::string>());
     options.parse_positional({"dump"});
     options.positional_help("DUMP");
 }
@@ -184,6 +186,12 @@ int runRun(::cli::Context& context) {
                 std::vector<common::CanBus*>{&box->can_bus},
                 common::read_candump(context.stringOr("candump-in", ""), hz)));
         }
+        const std::string profile = context.stringOr("profile", "");
+        const std::string firmware = ::sim::blackbox::firmware_hash(m.core());
+        c166::Recorder recorder;
+        if (!profile.empty()) {
+            m.record(&recorder);
+        }
         const auto start = std::chrono::steady_clock::now();
         const c166::Stop stop = m.run_until(uint64_t(seconds * double(hz)));
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -191,6 +199,10 @@ int runRun(::cli::Context& context) {
         SPDLOG_INFO("{:.3f} s simulated in {:.3f} s, {} frames sent, pc 0x{:06X}{}", m.seconds(), wall,
                     box->soc.can->frames_sent(0), m.cpu().pc,
                     stop.kind == c166::StopKind::Limit ? "" : ": stopped at an instruction that is not modelled");
+        if (!profile.empty()) {
+            m.record(nullptr);
+            ::sim::blackbox::save_profile(profile, recorder, firmware);
+        }
         const bool saved = save_eeprom(context, *box);
         return saved && stop.kind == c166::StopKind::Limit ? ::cli::kOk : ::cli::kFailure;
     } catch (const std::exception& e) {

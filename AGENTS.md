@@ -536,8 +536,9 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
   annotations/      what has been worked out about a firmware (names, types,
                     comments, with who, why and undo), in SQLite outside the
                     tree; knows no core
-  study/            both of those for an agent and the command line: sim study
-                    blackbox, the re_* MCP tools -- docs/sims/study.md
+  study/            both of those for an agent and the command line, with what
+                    the simulator was recorded doing: sim study blackbox, the
+                    re_* MCP tools -- docs/sims/study.md
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
                     plumbing; a board plugs in as a ServedBoard. debug/ is

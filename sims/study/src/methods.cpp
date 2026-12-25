@@ -31,15 +31,18 @@ constexpr std::array kHistory{"at"sv, "kind"sv, "limit"sv};
 constexpr std::array kAnnotate{"author"sv, "reason"sv, "edits"sv};
 constexpr std::array kUndo{"change"sv, "author"sv};
 constexpr std::array kPath{"path"sv};
+constexpr std::array kRuns{"only_in"sv};
+constexpr std::array kRunsAdd{"path"sv, "name"sv};
+constexpr std::array kRunsRemove{"name"sv};
 constexpr std::array kImport{"path"sv, "author"sv, "reason"sv, "replace_confirmed"sv};
 
-constexpr std::array<Row, 12> kMethods{{
+constexpr std::array<Row, 15> kMethods{{
     {"status", &Study::status, MethodKind::kReadOnly, "", {},
      "how much is found, named and confirmed, and the file it is kept in"},
     {"function", &Study::function, MethodKind::kReadOnly, "at", kFunction,
      "{at: address or name, disassembly?}: a function as C, what it calls and uses, and who calls it"},
     {"worklist", &Study::worklist, MethodKind::kReadOnly, "what", kWorklist,
-     "{what=functions|data|problems, limit=40}: what is left to find out, the most used first"},
+     "{what=functions|data|problems|never_ran, limit=40}: what is left to find out, the most used first"},
     {"search", &Study::search, MethodKind::kReadOnly, "query", kSearch,
      "{query, in_c?, limit=50}: in names, types, comments and evidence, or in every function's C"},
     {"types", &Study::types, MethodKind::kReadOnly, "name", kTypes,
@@ -53,6 +56,11 @@ constexpr std::array<Row, 12> kMethods{{
      "whole or not at all. function: name, prototype, comment; data: name, type, comment, volatile; type: definition, "
      "comment; local: name, type; comment: text; switch: targets. null removes one"},
     {"undo", &Study::undo, MethodKind::kMutating, "", kUndo, "{change, author}: puts back what a change replaced"},
+    {"runs", &Study::runs, MethodKind::kReadOnly, "only_in", kRuns,
+     "{only_in?}: what was recorded in the simulator, or the functions that ran in that run and no other"},
+    {"runs.add", &Study::runs_add, MethodKind::kMutating, "", kRunsAdd,
+     "{path, name}: a recording (`sim run BOARD --profile`, or an agent's profile.save), named for what was done"},
+    {"runs.remove", &Study::runs_remove, MethodKind::kMutating, "name", kRunsRemove, "{name}: forgets one"},
     {"export", &Study::export_text, MethodKind::kMutating, "path", kPath,
      "{path}: everything, as text that can be compared and merged"},
     {"import", &Study::import_text, MethodKind::kMutating, "", kImport,

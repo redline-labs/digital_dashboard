@@ -6,13 +6,14 @@
 // interrupts, starts PEC transfers and moves its next event closer, and slices of random length, so that the limit
 // falls everywhere.
 //
-//   c166_engine_diff --engine block|jit|broken [--cases N] [--seed S] [--slices K] [--threads T]
+//   c166_engine_diff --engine block|jit|recorded|broken [--cases N] [--seed S] [--slices K] [--threads T]
 //
-// `broken` runs a program in which each ADD of two registers is an ADDC; ctest expects it to be caught.
+// `recorded` is the block engine telling a recorder. `broken` runs a program in which each ADD of two registers is an ADDC; ctest expects it to be caught.
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -22,6 +23,7 @@
 #include "c166/decode.h"
 #include "c166/jit.h"
 #include "c166/machine.h"
+#include "c166/recorder.h"
 
 using namespace sim::c166;
 
@@ -516,6 +518,10 @@ bool run_case(uint64_t seed, const std::string& engine, int slices, Totals& tota
     }
     const Side a(Engine::Interpreter, program);
     const Side b(engine == "jit" ? Engine::Jit : Engine::Block, other);
+    std::optional<Recorder> recorder;
+    if (engine == "recorded") {
+        b.m->record(&recorder.emplace());
+    }
     std::mt19937_64 rng(seed ^ 0x9E3779B97F4A7C15ull);
     for (int k = 0; k < slices; k++) {
         const uint64_t until = a.m->now() + 1 + rng() % (k % 4 == 3 ? 4000 : 150);
@@ -582,8 +588,8 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    if (engine != "block" && engine != "jit" && engine != "broken") {
-        std::fprintf(stderr, "usage: c166_engine_diff --engine block|jit|broken [--cases N] [--seed S] [--slices K]\n");
+    if (engine != "block" && engine != "jit" && engine != "recorded" && engine != "broken") {
+        std::fprintf(stderr, "usage: c166_engine_diff --engine block|jit|recorded|broken [--cases N] [--seed S] [--slices K]\n");
         return 2;
     }
     if (engine == "jit" && !kHostHasJit) {

@@ -79,7 +79,8 @@ its agent methods and the MCP `sim_*` tools:
 - stopping: breakpoints by function or address, watches on memory (stopping or recording), with conditions;
 - reading: values by name (registers, symbols at 8, 16 or 32 bits or as a float, addresses, and the device's own names), registers, disassembly from the same tables the CPU executes, a backtrace, memory;
 - snapshots of the whole device;
-- profiling, on the armv7 boards: `profile.start` / `stop` / `clear` / `status` / `save` (MCP `sim_profile`)
+- profiling, on the c166 and armv7 boards: `profile.start` / `stop` / `clear` / `status` / `save` (MCP
+  `sim_profile`). On a c166 it is for [sim study](study.html#what-the-simulator-saw). On an armv7 they
   record every instruction that runs and every indirect branch taken (`blx` through a register, jump tables,
   `tbb`/`tbh`, loads to the pc) with its target. These are what a disassembler cannot find by reading the code.
   `save` writes text: `R start end arm|thumb` for each run of executed code, and

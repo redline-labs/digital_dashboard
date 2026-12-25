@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <fstream>
 #include <span>
+#include <stdexcept>
 
 #include "c166/cpu.h"
 
@@ -236,19 +238,6 @@ void BlackboxTarget::reset() {
     b_.power_on();
 }
 
-Op BlackboxTarget::call_before(uint32_t ret) const {
-    if (const auto four = insn(ret - 4); four && four->words == 2) {
-        if (four->op == Op::Calls) {
-            return Op::Calls;
-        }
-        if (four->op == Op::Calla || four->op == Op::Pcall) {
-            return Op::Calla;
-        }
-    }
-    const auto two = insn(ret - 2);
-    return two && (two->op == Op::Callr || two->op == Op::Calli) ? Op::Calla : Op::Illegal;
-}
-
 std::vector<uint64_t> BlackboxTarget::return_addresses() {
     // There is no frame pointer to follow: every word on the stack that points behind a call. A call into another segment
     // pushed the segment first, so it lies above the offset, and the frames beyond are of that segment.
@@ -264,15 +253,60 @@ std::vector<uint64_t> BlackboxTarget::return_addresses() {
             continue;
         }
         const uint32_t far = (above & 0xFF) << 16 | word;
-        if (above <= 0xFF && call_before(far) == Op::Calls) {
+        if (above <= 0xFF && c166::call_before(m.core(), far) == Op::Calls) {
             out.push_back(far);
             segment = far & 0xFF'0000;
             a += 2;
-        } else if (call_before(segment | word) == Op::Calla) {
+        } else if (c166::call_before(m.core(), segment | word) == Op::Calla) {
             out.push_back(segment | word);
         }
     }
     return out;
+}
+
+bool BlackboxTarget::set_profiling(bool on) {
+    if (on && !recorder_) {
+        recorder_ = std::make_unique<c166::Recorder>();
+    }
+    b_.soc.m.record(on ? recorder_.get() : nullptr);
+    return true;
+}
+void BlackboxTarget::clear_profile() {
+    if (recorder_) {
+        recorder_->clear();
+    }
+}
+nlohmann::json BlackboxTarget::profile_status() const {
+    const c166::Recorder* const r = recorder_.get();
+    return {{"recording", b_.soc.m.recorder() != nullptr},
+            {"instructions", r != nullptr ? r->instructions() : 0},
+            {"branches", r != nullptr ? r->branches() : 0},
+            {"accesses", r != nullptr ? r->accesses() : 0}};
+}
+bool BlackboxTarget::write_profile(const std::string& path, std::string& error) const {
+    if (!recorder_) {
+        error = "nothing was recorded";
+        return false;
+    }
+    try {
+        save_profile(path, *recorder_, firmware_);
+    } catch (const std::runtime_error& e) {
+        error = e.what();
+        return false;
+    }
+    return true;
+}
+
+void save_profile(const std::string& path, const c166::Recorder& recorder, const std::string& firmware) {
+    common::Profile profile = recorder.profile();
+    profile.board = kBoard;
+    profile.firmware = firmware;
+    std::ofstream out(path, std::ios::binary);
+    out << common::to_text(profile);
+    out.close();
+    if (!out) {
+        throw std::runtime_error("cannot write " + path);
+    }
 }
 
 std::any BlackboxTarget::snapshot() {

@@ -190,6 +190,33 @@ std::unique_ptr<ghidra::Element> compiler_spec(const Language& l) {
 }
 
 // ---------------------------------------------------------------------------------- the program
+
+// An instruction, and the memory it says itself that it uses.
+struct Fetched {
+    uint32_t length = 0;
+    struct Access {
+        Reference::Kind kind{};
+        uint32_t to = 0;
+        uint32_t size = 0;
+    };
+    std::vector<Access> accesses;
+};
+std::vector<Fetched::Access> accesses(const pcode::Block& meaning) {
+    std::vector<Fetched::Access> out;
+    for (const pcode::Op& op : meaning.ops()) {
+        using pcode::OpCode;
+        const bool goes_there = op.code == OpCode::Branch || op.code == OpCode::CBranch || op.code == OpCode::Call;
+        for (size_t k = goes_there ? 1 : 0; k < op.inputs; k++) {
+            if (op.in[k].space == pcode::Space::Ram) {
+                out.push_back({Reference::Kind::Read, op.in[k].offset, op.in[k].size});
+            }
+        }
+        if (op.out.size != 0 && op.out.space == pcode::Space::Ram) {
+            out.push_back({Reference::Kind::Write, op.out.offset, op.out.size});
+        }
+    }
+    return out;
+}
 class Image : public ghidra::LoadImage {
    public:
     explicit Image(const Program& program) : LoadImage("program"), program_(program) {}
@@ -300,10 +327,10 @@ class Translator : public ghidra::Translate {
     ghidra::int4 oneInstruction(ghidra::PcodeEmit& to, const ghidra::Address& at) const override {
         const Program::Instruction in = fetch(at);
         if (!in.meaning) {
-            fetched[uint32_t(at.getOffset())] = in.length;
+            fetched[uint32_t(at.getOffset())] = {in.length, {}};
             throw ghidra::UnimplError("not described: " + in.text, ghidra::int4(in.length));
         }
-        fetched[uint32_t(at.getOffset())] = in.length;
+        fetched[uint32_t(at.getOffset())] = {in.length, accesses(*in.meaning)};
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
         ghidra::AddrSpace* const registers = getSpaceByName(kRegister);
         emit(*in.meaning, to, at, getConstantSpace(), ram, [&](const pcode::Varnode& v) {
@@ -324,8 +351,8 @@ class Translator : public ghidra::Translate {
         return ghidra::int4(in.length);
     }
 
-    // The instructions that were asked for, and their lengths: flow is followed once, at the start of an analysis.
-    mutable std::map<uint32_t, uint32_t> fetched;
+    // The instructions that were asked for: flow is followed once, at the start of an analysis.
+    mutable std::map<uint32_t, Fetched> fetched;
 
    private:
     Program::Instruction fetch(const ghidra::Address& at) const {
@@ -424,7 +451,7 @@ class Machine : public ghidra::Architecture {
    public:
     explicit Machine(Program& program) : program_(program) { archid = str(program.language().name); }
 
-    std::map<uint32_t, uint32_t>& fetched() { return static_cast<const Translator&>(*translate).fetched; }
+    std::map<uint32_t, Fetched>& fetched() { return static_cast<const Translator&>(*translate).fetched; }
 
     void printWarning(const std::string& message) const override { SPDLOG_WARN("decompiler: {}", message); }
 
@@ -575,6 +602,9 @@ void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra
     }
     const auto at = uint32_t(op.getAddr().getOffset());
     const auto add = [&](Kind kind, uint64_t to) { out.insert({kind, at, uint32_t(to)}); };
+    const auto add_of = [&](const ghidra::PcodeOp& by, Kind kind, uint64_t to) {
+        out.insert({kind, uint32_t(by.getAddr().getOffset()), uint32_t(to)});
+    };
     if (op.code() == ghidra::CPUI_CALL) {
         add(Kind::Call, f.getCallSpecs(&op)->getEntryAddress().getOffset());
     }
@@ -595,12 +625,40 @@ void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra
         const bool load = user != nullptr && user->code() == ghidra::CPUI_LOAD;
         const bool store = user != nullptr && user->code() == ghidra::CPUI_STORE && user->getIn(1) == op.getOut();
         if (const auto to = resolved(op, op.getIn(1)->getOffset(), op.getIn(0)->getSize())) {
-            add(load ? Kind::Read : store ? Kind::Write : Kind::Address, to->getOffset());
+            add_of(load || store ? *user : op, load ? Kind::Read : store ? Kind::Write : Kind::Address, to->getOffset());
         }
     }
     if (const ghidra::Varnode* const v = op.getOut(); v != nullptr && v->getSpace() == ram) {
         add(Kind::Write, v->getOffset());
     }
+}
+
+// A value read from memory is, to the decompiler, read where it is used, and a word that is taken apart is read in parts.
+// What the instructions say themselves goes before that; the decompiler's stays for what only its analysis resolved.
+void by_instruction(const std::map<uint32_t, Fetched>& code, std::set<Reference>& references) {
+    using Kind = Reference::Kind;
+    std::set<std::pair<Kind, uint32_t>> known;  // by the byte
+    std::set<Reference> all;
+    for (const auto& [at, instruction] : code) {
+        for (const Fetched::Access& a : instruction.accesses) {
+            all.insert({a.kind, at, a.to});
+            for (uint32_t k = 0; k < a.size; k++) {
+                known.emplace(a.kind, a.to + k);
+            }
+        }
+    }
+    for (const Reference& r : references) {
+        const auto by = code.find(r.from);
+        // An instruction that reads a place does not write it because the decompiler sets a word there in parts, nor the
+        // other way round.
+        const bool told = by != code.end() && std::ranges::any_of(by->second.accesses, [&](const Fetched::Access& a) {
+                              return r.kind != Kind::Call && r.kind != Kind::Address && r.to - a.to < a.size;
+                          });
+        if (!known.contains({r.kind, r.to}) && !told) {
+            all.insert(r);
+        }
+    }
+    references = std::move(all);
 }
 
 }  // namespace
@@ -957,9 +1015,11 @@ Function Decompiler::decompile(uint32_t address) {
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
             add_references(f, **it, m.getDefaultCodeSpace(), references);
         }
+        by_instruction(m.fetched(), references);
         out.references.assign(references.begin(), references.end());
         // (not from its blocks: the decompiler joins and moves them)
-        for (const auto& [at, length] : m.fetched()) {
+        for (const auto& [at, instruction] : m.fetched()) {
+            const uint32_t length = instruction.length;
             if (!out.code.empty() && out.code.back().last + 1 == at) {
                 out.code.back().last = at + length - 1;
             } else {

@@ -15,8 +15,9 @@ line too.
 
 The C comes from Ghidra's decompiler, built in unmodified. What the instructions
 mean comes from the simulator's own definitions ([c166](c166.html)), so there is
-no Ghidra processor module, no SLEIGH and no project. Nothing runs here: to see
-what the firmware does, run the board's simulator beside it.
+no Ghidra processor module, no SLEIGH and no project. Nothing runs here, but what
+the firmware did in the board's simulator can be [recorded and shown beside
+it](#what-the-simulator-saw).
 
 So far one board has it: [blackbox](blackbox.html).
 
@@ -49,12 +50,13 @@ app_launch(app="blackbox_study")
 
 | Tool | Method | |
 |---|---|---|
-| `re_worklist` | `worklist` | Functions without a name, a prototype or a confirmation, or data without a name or a type, the most used first; or `problems`, the decompiler's warnings and the names that found no place. |
+| `re_worklist` | `worklist` | Functions without a name, a prototype or a confirmation, or data without a name or a type, the most used first; or `problems`, the decompiler's warnings and the names that found no place; or `never_ran`. |
 | `re_function` | `function` | The C, what is said of the function and on what evidence, what it calls and who calls it, its data, its local variables, and its instructions if asked. |
 | `re_annotate` | `annotate` | A batch of edits, below. |
 | `re_undo`, `re_history` | `undo`, `history` | Taking a change back; who said what, when and why. |
 | `re_search` | `search` | In names, types, comments and evidence, or in the C of every function. |
 | `re_xrefs` | `xrefs` | Every call, read, write and use of an address, by instruction. |
+| `re_runs` | `runs`, `runs.add`, `runs.remove` | What was recorded in the simulator, below. |
 | `re_types`, `re_status` | `types`, `status` | The structs and enums and what is of them; how far it is. |
 | `app_call` | `export`, `import`, `symbols` | Files, below. |
 
@@ -103,6 +105,35 @@ that waits for one is taken to be endless, and what follows it is left out.
 A prototype can start with the name of a calling convention, where a compiler's
 run-time library has its own: `library float subtract(float a, float b)`.
 
+## What the simulator saw
+
+Code does not say which of its functions ever run, nor where a pointer goes. The
+simulator does. Record it doing one thing, and add the recording under a name for
+that thing:
+
+```bash
+$sim run blackbox --seconds 5 --profile idle.profile
+$sim study blackbox runs.add '{"name": "idle", "path": "idle.profile"}'
+```
+
+An agent has `sim_profile` (`start`, `stop`, `save`) for a simulator that is being
+served, and `re_runs`. From then on:
+
+| Method | Shows |
+|---|---|
+| `function` | `runs`: the recordings it ran in, how often, the instructions that never ran, the conditional jumps that only went one way. In `data`, `seen` beside `use`: a place with `seen` alone was reached through a pointer. |
+| `xrefs` | `seen`: how often each use was seen. Uses through a pointer, and what the hardware copied (the C166's PEC), are listed too. |
+| `worklist` | `never_ran`: the functions that no recording reached. In `problems`, jumps that went where the C has none. |
+| `runs` | The recordings; with `only_in`, the functions that ran in that one and no other. |
+
+Record one thing at a time. `only_in` then leads straight to the code behind a
+message, an input or a fault. What never ran is not dead: nobody has done what it
+is for.
+
+Variables on the compiler's own stack are not recorded. Recordings are kept beside
+the annotations, in `BOARD-HASH.runs`; they can be made again, so there is no undo.
+One of another firmware is refused.
+
 ## Where it is kept
 
 In an SQLite file for each firmware, named by the board and a hash of its code:
@@ -127,7 +158,11 @@ $sim serve blackbox --symbols names.json
 ## Behaviour worth knowing
 
 A function's C depends on the firmware and the annotations, not on what was
-decompiled before it.
+decompiled before it. Recordings are shown beside the C and do not change it.
+
+`xrefs` names the instruction that does it. Where only the decompiler worked out
+what a pointer points to, it can name a later one, where the value is used; a
+recording then lists the right one beside it, as `through` a pointer.
 
 A function without a prototype is taken to have the parameters that its code
 uses, and so are its callers' calls to it. That is a guess, and it is not made for
@@ -135,7 +170,8 @@ a function with a decompiler warning, which may not have been seen whole: there,
 what a caller passes is what the caller's own code shows. A prototype settles it.
 
 Functions are found from the vector table, from calls, and from the annotations. One
-that is only called through a pointer has to be annotated to be seen.
+that is only called through a pointer has to be annotated to be seen, or recorded
+while it is called.
 
 The first question that needs every function (`worklist`, `xrefs`, who calls
 what) decompiles them all: about 2 s for the Black Box's 324. So does the first
@@ -150,6 +186,7 @@ Where a function reaches an instruction that is not described, the C says
 | Target | Proves |
 | --- | --- |
 | `sim_annotations_test_store` | Changes, undo, refusals, text in and out, damaged and foreign files. |
+| `sim_common_test_profile` | A recording as text and back, and what is not one. |
 | `sim_study_test_study` | Every method over a small program assembled in the test. |
 | `c166_test_decompile` | The decompiler with types, prototypes, conventions and expected parameters applied. |
 | `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present. |

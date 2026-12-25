@@ -32,6 +32,9 @@ constexpr uint32_t kPasses = 0xC0'1080;  // likewise
 constexpr uint32_t kTick = 0xC0'10A0;    // by the hardware
 constexpr uint32_t kHandsOn = 0xC0'10C0;  // likewise
 constexpr uint32_t kRing = 0xC0'10D0;     // by itself
+constexpr uint32_t kThrough = 0xC0'10E0;  // by nothing that is known, and what it calls is in a register
+constexpr uint32_t kHidden = 0xC0'1100;   // by that, in the simulator
+constexpr uint32_t kPushed = 0xC0'1120;   // likewise, by returning to it
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
     // MOV R8, 885Ch; CALLS helper; MOV 8866h, R4; RETS
     {kTask, {0xF8F2, 0x885C, 0xC0DA, 0x1020, 0xF4F6, 0x8866, 0x00DB}},
@@ -46,6 +49,10 @@ const std::map<uint32_t, std::vector<uint16_t>> kCode{
     {kHandsOn, {0xC0DA, 0x1020, 0x00DB}},
     // CMP R8, #0; JMPR cc_Z, +3; SUB R8, #1; CALLS itself; RETS
     {kRing, {0x8048, 0x032D, 0x8128, 0xC0DA, 0x10D0, 0x00DB}},
+    // CALLI cc_UC, [R8]; MOV R4, [R9]; PUSH R10; PUSH R11; RETS
+    {kThrough, {0x08AB, 0x49A8, 0xFAEC, 0xFBEC, 0x00DB}},
+    {kHidden, {0x14E0, 0x00CB}},  // MOV R4, #1; RET
+    {kPushed, {0x24E0, 0x00DB}},  // MOV R4, #2; RETS
     // PUSH R4; MOV R4, F0C0h; MOV 8866h, R4; POP R4; RETS
     {kTick, {0xF4EC, 0xF4F2, 0xF0C0, 0xF4F6, 0x8866, 0xF4FC, 0x00DB}},
 };
@@ -185,6 +192,112 @@ TEST(a_function_that_calls_itself) {
     const std::string c = s.c("ring");
     says(c, "param_1 + -1");
     CHECK_EQ(s.c("ring"), c);
+}
+
+// What the simulator would have written: the task and the helper ran, the helper's result was never negative.
+std::string recording(const std::string& firmware = kFirmware.hash) {
+    common::Profile p;
+    p.board = kFirmware.board;
+    p.firmware = firmware;
+    p.instructions = {{kTask, 5, false, 0},   {kTask + 4, 5, false, 0}, {kTask + 8, 5, false, 0}, {kTask + 12, 5, false, 0},
+                      {kHelper, 5, false, 0}, {kThrough, 2, false, 0},  {kThrough + 2, 2, false, 0}, {kHidden, 2, false, 0}};
+    p.branches = {{common::Profile::Way::Call, kThrough, kHidden, 2}, {common::Profile::Way::Return, kThrough + 8, kPushed, 2}};
+    p.accesses = {{kTask, 0xC85C, 2, false, 5},
+                  {kThrough + 2, 0xD000, 2, false, 1},
+                  {kThrough + 2, 0xD002, 2, false, 1},
+                  {kThrough + 2, 0xD100, 2, false, 1}};
+    p.moves = {{0xE040, 0xC85C, 2, 9}};
+    return common::to_text(p);
+}
+void write(const std::string& path, const std::string& text) {
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+TEST(what_the_simulator_saw) {
+    Fixture s;
+    s.annotate({{"kind", "function"}, {"at", "C010E0"}, {"name", "through"}});
+    const auto before = s("status")["functions"]["found"].get<int>();
+    CHECK(!s("function", {{"at", "through"}}).contains("runs"));
+    write(s.file("r"), recording());
+    CHECK_EQ(s("runs.add", {{"name", "on the bench"}, {"path", s.file("r")}})["replaced"], false);
+    CHECK_EQ(s("status")["runs"], json::array({"on the bench"}));
+
+    // two more functions, which only a register and the stack led to
+    CHECK_EQ(s("status")["functions"]["found"].get<int>(), before + 2);
+    const json through = s("function", {{"at", "through"}});
+    const json calls{{{"at", "C01100"}, {"through", "a pointer"}}, {{"at", "C01120"}, {"through", "a pointer"}}};
+    CHECK_EQ(through["calls"], calls);
+    CHECK_EQ(s("function", {{"at", "C01100"}})["called_by"][0]["name"], "through");
+    // where its pointer went: one array, and another place
+    const json data{{{"at", "00D000"}, {"to", "00D002"}, {"use", json::array()}, {"seen", {"read"}}},
+                    {{"at", "00D100"}, {"use", json::array()}, {"seen", {"read"}}}};
+    CHECK_EQ(through["data"], data);
+
+    const json task = s("function", {{"at", "C01000"}});
+    CHECK_EQ(task["runs"]["ran_in"], json::array({"on the bench"}));
+    CHECK_EQ(task["runs"]["times"], 5);
+    CHECK_EQ(task["runs"]["never_ran"], json::array());
+    CHECK_EQ(s("function", {{"at", "C01040"}})["runs"]["ran_in"], json::array());
+    CHECK_EQ(through["runs"]["never_ran"], json::array({"C010E4-C010E8"}));
+
+    // a read that was seen, and a copy that no instruction makes
+    const json uses = s("xrefs", {{"at", "C85C"}})["references"];
+    CHECK_EQ(uses.size(), size_t(2));
+    CHECK(uses[0]["from"] == "C01000" && uses[0]["seen"] == 5 && !uses[0].contains("through"));
+    CHECK(uses[1]["kind"] == "write" && uses[1]["from"] == "00E040" && uses[1]["seen"] == 9 && uses[1].contains("by"));
+    const json written = s("xrefs", {{"at", "C866"}})["references"];
+    CHECK(written.size() == 1 && written[0]["seen"] == 0);  // it ran, and yet nothing was seen to be written
+    const json pointer = s("xrefs", {{"at", "D002"}})["references"];
+    CHECK(pointer.size() == 1 && pointer[0]["through"] == "a pointer" && pointer[0]["name"] == "through");
+
+    const json idle = s("worklist", {{"what", "never_ran"}});
+    CHECK(std::ranges::none_of(idle["items"], [](const json& i) { return i["at"] == "C01000" || i["at"] == "C01100"; }));
+    CHECK(std::ranges::any_of(idle["items"], [](const json& i) { return i["at"] == "C01120"; }));
+}
+
+TEST(runs_come_and_go) {
+    Fixture s;
+    says(s.refusal("worklist", {{"what", "never_ran"}}), "no runs yet");
+    write(s.file("a"), recording());
+    common::Profile more = common::profile_from_text(recording());
+    more.instructions = {{kTask, 1, false, 0}};
+    more.branches.clear();
+    write(s.file("b"), common::to_text(more));
+    s("runs.add", {{"name", "a"}, {"path", s.file("a")}});
+    s("runs.add", {{"name", "b"}, {"path", s.file("b")}});
+    CHECK_EQ(s("function", {{"at", "C01000"}})["runs"]["times"], 6);
+    const json only = s("runs", {{"only_in", "a"}})["functions"];
+    CHECK(std::ranges::any_of(only, [](const json& f) { return f["at"] == "C01020"; }));
+    CHECK(std::ranges::none_of(only, [](const json& f) { return f["at"] == "C01000"; }));
+    says(s.refusal("runs", {{"only_in", "c"}}), "no run \"c\"");
+
+    // a jump that the C of the function does not have
+    CHECK_EQ(s("worklist", {{"what", "problems"}})["left"], 0);
+    more.branches = {{common::Profile::Way::Jump, kTask + 4, 0xC0'1200, 1}, {common::Profile::Way::Jump, kTask + 4, kTask + 8, 1}};
+    write(s.file("b"), common::to_text(more));
+    s("runs.add", {{"name", "b"}, {"path", s.file("b")}});
+    const json jumps{{{"from", "C01004"}, {"to", "C01200"}}};
+    CHECK_EQ(s("function", {{"at", "C01000"}})["runs"]["not_in_the_c"], jumps);
+    CHECK_EQ(s("worklist", {{"what", "problems"}})["items"][0]["seen_to_jump"], jumps);
+
+    // another process sees them, and that one is gone
+    Session other(s.directory / "a.db");
+    CHECK_EQ(other("runs")["runs"].size(), size_t(2));
+    CHECK_EQ(s("runs.add", {{"name", "a"}, {"path", s.file("b")}})["replaced"], true);
+    CHECK_EQ(other("function", {{"at", "C01000"}})["runs"]["times"], 2);
+    s("runs.remove", {{"name", "a"}});
+    CHECK_EQ(other("runs")["runs"].size(), size_t(1));
+    CHECK(!other.reply("function", {{"at", "C01100"}}).dump().contains("through"));
+
+    says(s.refusal("runs.remove", {{"name", "a"}}), "no run");
+    says(s.refusal("runs.add", {{"name", "../a"}, {"path", s.file("a")}}), "a run's name");
+    says(s.refusal("runs.add", {{"name", ""}, {"path", s.file("a")}}), "a run's name");
+    says(s.refusal("runs.add", {{"name", "x"}, {"path", s.file("none")}}), "cannot read");
+    write(s.file("c"), recording(std::string(64, 'b')));
+    says(s.refusal("runs.add", {{"name", "x"}, {"path", s.file("c")}}), "another firmware");
+    write(s.file("d"), "nonsense\n");
+    says(s.refusal("runs.add", {{"name", "x"}, {"path", s.file("d")}}), "not a profile");
+    CHECK_EQ(s("runs")["runs"].size(), size_t(1));
 }
 
 TEST(a_prototype_changes_what_its_callers_refer_to) {
@@ -355,7 +468,7 @@ TEST(what_is_misspelt_is_refused) {
     Fixture s;
     says(s.refusal("worklist", {{"waht", "data"}}), "waht");
     CHECK_EQ(s.refusal("worklist", {{"_timeout_ms", 1000}}), "");  // the client's own
-    says(s.refusal("worklist", {{"what", "everything"}}), "functions, data or problems");
+    says(s.refusal("worklist", {{"what", "everything"}}), "functions, data, problems or never_ran");
     says(s.refusal("function", json::object()), "at");
     says(s.refusal("function", {{"at", 5.5}}), "at");
     says(s.refusal("function", {{"at", "C01020"}, {"disassembly", "yes"}}), "disassembly");

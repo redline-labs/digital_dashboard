@@ -30,6 +30,7 @@ class JitEngine;
 }
 
 class Machine;
+class Recorder;
 
 // A peripheral: a Timed device with registers in segment 0 or 20h. Its registers' words live in the core's `io`, where
 // a Plain access reads and writes them without the device hearing of it; claim() says which accesses it does hear of.
@@ -236,6 +237,14 @@ class Machine {
     int add_data_watch(DataWatch watch);
     void remove_data_watch(int id);
 
+    // Tells `recorder` what the program does from now on (c166/recorder.h); null: nobody.
+    void record(Recorder* recorder) {
+        recorder_ = recorder;
+    }
+    const Recorder* recorder() const {
+        return recorder_;
+    }
+
     // A byte as a debugger sees it: no side effect. False where there is nothing.
     bool peek(uint32_t address, uint8_t& value);
     // False where there is nothing to write.
@@ -403,6 +412,7 @@ class Machine {
     std::vector<uint32_t> pc_watches_;
     std::vector<std::pair<int, DataWatch>> data_watches_;
     int next_watch_id_ = 1;
+    Recorder* recorder_ = nullptr;
 
     DecodeCache decode_cache_;
     std::unique_ptr<jit::JitEngine> jit_;

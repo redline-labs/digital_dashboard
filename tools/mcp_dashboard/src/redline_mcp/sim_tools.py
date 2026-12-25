@@ -289,10 +289,10 @@ def sim_profile(
     action: Literal["start", "stop", "clear", "status", "save"],
     path: Annotated[str | None, Field(description="save: the file to write (absolute path).")] = None,
 ) -> str:
-    """Record what the firmware runs: every instruction executed and every indirect branch taken (BLX register,
-    jump tables, TBB/TBH, LDR/LDM to the pc) with its target. The code runs slower while recording. save writes
-    text: `R start end arm|thumb` per run of executed code, `E site target call|jump count arm|thumb` per edge.
-    Returns are counted, not kept. Only CPUs that support it (the armv7 boards)."""
+    """Record what the firmware does: every instruction executed and where every indirect branch went; on blackbox_sim
+    also every use of memory. The code runs slower while recording. save writes text: from blackbox_sim, what
+    re_runs(action="add") takes; from an armv7 board, `R start end arm|thumb` per run of executed code and
+    `E site target call|jump count arm|thumb` per edge. Only CPUs that support it (c166, armv7)."""
     params: dict[str, Any] = {}
     if action == "save":
         if not path:

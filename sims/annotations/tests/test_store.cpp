@@ -6,7 +6,7 @@
 #include <sqlite3.h>
 #include <unistd.h>
 
-#include "annotations/sha256.h"
+#include "common/sha256.h"
 #include "annotations/store.h"
 #include "mctest/test.h"
 

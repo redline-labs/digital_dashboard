@@ -253,15 +253,15 @@ void register_debug_methods(agent_control::Dispatcher& dispatcher, DebugSession&
         }
         return t.profile_status();
     };
-    d.add("profile.start", "record every instruction run and every indirect branch taken (runs slower)",
+    d.add("profile.start", "record every instruction run, every indirect branch taken and, on a c166, every use of memory (runs slower)",
           [profiling](const json&) { return profiling(true); });
     d.add("profile.stop", "stop recording (what was recorded stays)", [profiling](const json&) { return profiling(false); });
     d.add("profile.clear", "forget what was recorded", [&t](const json&) {
         t.clear_profile();
         return t.profile_status();
     });
-    d.add("profile.status", "{recording, bytes, edges, returns}", [&t](const json&) { return t.profile_status(); });
-    d.add("profile.save", "{path}: write the coverage runs and indirect-branch edges as text", [&t](const json& p) {
+    d.add("profile.status", "whether it is recording, and how much there is", [&t](const json&) { return t.profile_status(); });
+    d.add("profile.save", "{path}: write what was recorded as text; a c166's is what `sim study BOARD runs.add` takes", [&t](const json& p) {
         std::string error;
         const std::string path = param_string(p, "path");
         if (!t.write_profile(path, error)) {

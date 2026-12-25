@@ -1,9 +1,9 @@
 # `sim study BOARD`: the decompiler (sims/decompile) with what the annotations (sims/annotations) say, for an agent and
 # for the command line.
-add_library(sim_study STATIC src/methods.cpp src/run.cpp src/study.cpp)
+add_library(sim_study STATIC src/methods.cpp src/run.cpp src/runs.cpp src/study.cpp)
 target_include_directories(sim_study PUBLIC include)
 target_link_libraries(sim_study
-    PUBLIC sim_annotations sim_decompile sim_host agent_control_core cli nlohmann_json::nlohmann_json
+    PUBLIC sim_annotations sim_common_profile sim_decompile sim_host agent_control_core cli nlohmann_json::nlohmann_json
     PRIVATE core spdlog::spdlog)
 
 # Over a C166 program that the test assembles.

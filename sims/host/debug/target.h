@@ -99,7 +99,7 @@ class DebugTarget {
     virtual std::any snapshot() = 0;
     virtual void restore(const std::any& snapshot) = 0;
 
-    // ---- profiling: which instructions run and where indirect branches go (a target that can; others say no)
+    // ---- profiling: which instructions run, where indirect branches go, what uses which memory (a target that can; others say no)
     // Starts (true) or stops recording; what was recorded stays until cleared. False: this target cannot profile.
     virtual bool set_profiling(bool on) {
         (void)on;
@@ -107,11 +107,11 @@ class DebugTarget {
     }
     virtual void clear_profile() {
     }
-    // {recording, bytes, edges, returns}; null when the target cannot profile
+    // {recording, and how much there is}; null when the target cannot profile
     virtual nlohmann::json profile_status() const {
         return nullptr;
     }
-    // The profile as text (the format is the CPU's; armv7/profile.h). False with `error` set when it cannot.
+    // The profile as text (the format is the CPU's: common/profile.h, or armv7/profile.h). False with `error` set when it cannot.
     virtual bool write_profile(const std::string& path, std::string& error) const {
         (void)path;
         error = "this target cannot profile";

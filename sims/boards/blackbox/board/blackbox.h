@@ -22,6 +22,7 @@
 
 namespace sim::blackbox {
 
+inline constexpr const char* kBoard = "blackbox";  // to `sim`, and to what is kept about a firmware
 inline constexpr uint64_t kClockHz = 64'000'000;  // 8 MHz crystal, N = 16, K2 = 2
 inline constexpr size_t kEepromSize = 512;
 inline constexpr size_t kFrequencyInputs = 2;
@@ -127,5 +128,8 @@ std::vector<uint8_t> read_file(const std::string& path);
 // The segments a dump directory has: flash_C00000.bin, flash_C10000.bin and so on. Throws std::runtime_error if there is
 // none, or one does not fit.
 void load_dump(Blackbox& box, const std::string& directory);
+
+// Of the whole flash as it is now: which firmware this is, to whatever is kept about it.
+std::string firmware_hash(const c166::Core& core);
 
 }  // namespace sim::blackbox

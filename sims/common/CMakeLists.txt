@@ -12,6 +12,14 @@ add_executable(sim_common_test_timed tests/test_timed.cpp)
 target_link_libraries(sim_common_test_timed PRIVATE sim_common mctest)
 add_project_test(TARGET sim_common_test_timed LABELS sim_common unit)
 
+# What a firmware did while it was watched, as text: from any core's recorder to `sim study`.
+add_library(sim_common_profile STATIC src/profile.cpp)
+target_link_libraries(sim_common_profile PUBLIC sim_common)
+
+add_executable(sim_common_test_profile tests/test_profile.cpp)
+target_link_libraries(sim_common_test_profile PRIVATE sim_common_profile mctest)
+add_project_test(TARGET sim_common_test_profile LABELS sim_common unit)
+
 # The JIT's host side, shared by every core's JIT: W^X code memory (MAP_JIT on
 # macOS, a double mapping elsewhere), the error the JIT layer throws, and a probe
 # that assembles and runs a tiny host function -- so a host whose JIT cannot work

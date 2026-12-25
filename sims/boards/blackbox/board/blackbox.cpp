@@ -7,6 +7,7 @@
 #include <iterator>
 #include <stdexcept>
 
+#include "common/sha256.h"
 #include "common/snapshot_io.h"
 
 namespace sim::blackbox {
@@ -143,6 +144,12 @@ std::vector<uint8_t> read_file(const std::string& path) {
         throw std::runtime_error("cannot read " + path);
     }
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+std::string firmware_hash(const c166::Core& core) {
+    common::Sha256 hash;
+    hash.add(core.flash);
+    return hash.hex();
 }
 
 void load_dump(Blackbox& box, const std::string& directory) {

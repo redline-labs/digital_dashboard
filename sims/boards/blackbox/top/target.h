@@ -7,7 +7,11 @@
 //   P2_IN  P2_OUT  P5_IN  P6_IN ...                      the ports
 #pragma once
 
+#include <memory>
+#include <string>
+
 #include "blackbox/board/blackbox.h"
+#include "c166/recorder.h"
 #include "host/debug/target.h"
 
 namespace sim::blackbox {
@@ -16,6 +20,11 @@ class BlackboxTarget final : public common::DebugTarget {
    public:
     BlackboxTarget(Blackbox& box, common::Symbols symbols) : b_(box), symbols_(std::move(symbols)) {
     }
+    ~BlackboxTarget() override {
+        b_.soc.m.record(nullptr);
+    }
+    BlackboxTarget(const BlackboxTarget&) = delete;
+    BlackboxTarget& operator=(const BlackboxTarget&) = delete;
 
     std::string cpu() const override {
         return "c166";
@@ -63,14 +72,22 @@ class BlackboxTarget final : public common::DebugTarget {
     std::optional<double> read_device_name(const std::string& name, std::string& error) override;
     std::optional<std::string> write_device_name(const std::string& name, const nlohmann::json& value) override;
 
+    bool set_profiling(bool on) override;
+    void clear_profile() override;
+    nlohmann::json profile_status() const override;
+    bool write_profile(const std::string& path, std::string& error) const override;
+
    private:
     std::optional<c166::Insn> insn(uint32_t address) const;
-    // What called to `ret`, if anything did: Calls, or a call within the segment; else Illegal.
-    c166::Op call_before(uint32_t ret) const;
 
     Blackbox& b_;
     common::Symbols symbols_;
     bool stepped_ = false;
+    const std::string firmware_ = firmware_hash(b_.soc.m.core());  // as it was loaded
+    std::unique_ptr<c166::Recorder> recorder_;                     // once asked for
 };
+
+// What was recorded of a box whose flash was `firmware`, to a file (common/profile.h). Throws std::runtime_error.
+void save_profile(const std::string& path, const c166::Recorder& recorder, const std::string& firmware);
 
 }  // namespace sim::blackbox

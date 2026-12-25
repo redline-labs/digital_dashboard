@@ -111,7 +111,8 @@ json change_json(const Change& c) {
 // ---------------------------------------------------------------------------------- what the store says
 
 Study::Study(decompile::Program& program, std::vector<uint32_t> roots, annotations::Store& store)
-    : program_(program), roots_(std::move(roots)), store_(store) {
+    : program_(program), roots_(std::move(roots)), store_(store), runs_(store.path(), store.firmware()) {
+    runs_.refresh();
     version_ = store_.version();
     adopt(store_.all());
 }
@@ -276,6 +277,9 @@ void Study::forget(const Change& change) {
 }
 
 void Study::refresh() {
+    if (runs_.refresh()) {
+        complete_ = false;  // it may lead to functions that nothing had
+    }
     const int64_t now = store_.version();
     if (now == version_) {
         return;
@@ -398,15 +402,29 @@ void Study::analyse_all() {
             pending.push_back(address);
         }
     }
-    std::set<uint32_t> seen;
-    for (; !pending.empty(); pending.pop_front()) {
-        const uint32_t address = pending.front();
-        if (!seen.insert(address).second || program_.instruction(address).length == 0) {
-            continue;
+    for (const Runs::Branch& b : runs_.branches()) {
+        if (b.way == Runs::Way::Call) {
+            pending.push_back(b.to);
         }
-        for (const Reference& r : analyse(address).references) {
-            if (r.kind == Reference::Kind::Call) {
-                pending.push_back(r.to);
+    }
+    std::set<uint32_t> seen;
+    while (!pending.empty()) {
+        for (; !pending.empty(); pending.pop_front()) {
+            const uint32_t address = pending.front();
+            if (!seen.insert(address).second || program_.instruction(address).length == 0) {
+                continue;
+            }
+            for (const Reference& r : analyse(address).references) {
+                if (r.kind == Reference::Kind::Call) {
+                    pending.push_back(r.to);
+                }
+            }
+        }
+        // An address that was pushed and returned to is a function's, unless it is inside of one.
+        const Owners known = owners();
+        for (const Runs::Branch& b : runs_.branches()) {
+            if (b.way == Runs::Way::Return && !seen.contains(b.to) && !owner(known, b.to)) {
+                pending.push_back(b.to);
             }
         }
     }
@@ -477,8 +495,231 @@ json Study::status(const json&) {
               {"with_problems", problems}}},
             {"data", count(Kind::Data)},
             {"types", count(Kind::Type)},
-            {"locals", count(Kind::Local)}};
+            {"locals", count(Kind::Local)},
+            {"runs", runs_.names()}};
 }
+
+// ---------------------------------------------------------------------------------- what was seen in the simulator
+
+namespace {
+template <class Range>
+json keys(const Range& addresses) {
+    json out = json::array();
+    for (const uint32_t a : addresses) {
+        out.push_back(address_key(a));
+    }
+    return out;
+}
+}  // namespace
+
+Study::Owners Study::owners() const {
+    Owners out;
+    for (const auto& [function, a] : analyses_) {
+        for (const decompile::Range& r : a.code) {
+            out.emplace(r.first, std::pair(r.last, function));
+        }
+    }
+    return out;
+}
+std::optional<uint32_t> Study::owner(const Owners& owners, uint32_t at) {
+    auto it = owners.upper_bound(at);
+    if (it == owners.begin()) {
+        return std::nullopt;
+    }
+    --it;
+    return at <= it->second.first ? std::optional(it->second.second) : std::nullopt;
+}
+
+uint64_t Study::times_seen_at(uint32_t at) const {
+    const Runs::Instruction* const first = runs_.instruction(at);
+    return first != nullptr ? first->count : 0;
+}
+
+std::map<uint32_t, std::vector<std::pair<uint32_t, uint32_t>>> Study::lost_jumps() const {
+    std::map<uint32_t, std::vector<std::pair<uint32_t, uint32_t>>> out;
+    const Owners known = owners();
+    for (const Runs::Branch& b : runs_.branches()) {
+        const auto from = owner(known, b.from);
+        if (b.way == Runs::Way::Jump && from && !owner(known, b.to)) {
+            out[*from].emplace_back(b.from, b.to);
+        }
+    }
+    return out;
+}
+
+void Study::each_access(const std::vector<decompile::Range>& code,
+                        const std::function<void(Reference::Kind, uint32_t, uint64_t)>& f) const {
+    for (const Reference::Kind kind : {Reference::Kind::Read, Reference::Kind::Write}) {
+        for (const decompile::Range& r : code) {
+            for (auto it = runs_.accesses().lower_bound({kind, r.first, 0});
+                 it != runs_.accesses().end() && it->first.kind == kind && it->first.from <= r.last; ++it) {
+                f(kind, it->first.to, it->second);
+            }
+        }
+    }
+}
+
+json Study::seen_of(uint32_t address, const std::vector<decompile::Range>& code) const {
+    json out{{"ran_in", json::array()}};
+    const Runs::Instruction* const first = runs_.instruction(address);
+    if (first == nullptr) {
+        return out;
+    }
+    for (size_t k = 0; k < runs_.names().size(); k++) {
+        if (first->runs.at(k)) {
+            out["ran_in"].push_back(runs_.names()[k]);
+        }
+    }
+    out["times"] = first->count;
+    std::vector<decompile::Range> never;
+    std::vector<uint32_t> always_taken;
+    std::vector<uint32_t> never_taken;
+    size_t total = 0;
+    size_t ran = 0;
+    for (const decompile::Range& r : code) {
+        bool gap = false;
+        for (uint32_t at = r.first; at <= r.last;) {
+            const uint32_t length = program_.instruction(at).length;
+            if (length == 0) {
+                break;
+            }
+            total++;
+            if (const Runs::Instruction* const i = runs_.instruction(at)) {
+                ran++;
+                gap = false;
+                if (i->conditional && i->taken == 0) {
+                    never_taken.push_back(at);
+                } else if (i->conditional && i->taken == i->count) {
+                    always_taken.push_back(at);
+                }
+            } else if (gap) {
+                never.back().last = at;
+            } else {
+                gap = true;
+                never.push_back({at, at});
+            }
+            at += length;
+        }
+    }
+    out["instructions"] = {{"of", total}, {"ran", ran}};
+    out["never_ran"] = json::array();
+    for (const decompile::Range& r : never) {
+        out["never_ran"].push_back(r.first == r.last ? address_key(r.first) : address_key(r.first) + "-" + address_key(r.last));
+    }
+    out["always_taken"] = keys(always_taken);
+    out["never_taken"] = keys(never_taken);
+    return out;
+}
+
+json Study::data_of(const decompile::Function& f) const {
+    struct Use {
+        uint32_t last = 0;
+        std::set<std::string> in_code;
+        std::set<std::string> seen;
+    };
+    std::map<uint32_t, Use> data;
+    for (const Reference& r : f.references) {
+        if (r.kind != Reference::Kind::Call) {
+            const Thing* const t = thing_at(r.to);
+            Use& use = data[t != nullptr ? t->address : r.to];
+            use.in_code.insert(kind_text(r.kind));
+        }
+    }
+    // What was seen of it; and what a pointer led to, which the code does not say. Of that, places that nobody has
+    // named and that follow each other are one: it is an array more often than not.
+    std::map<uint32_t, std::set<std::string>> led_to;
+    each_access(f.code, [&](Reference::Kind kind, uint32_t to, uint64_t) {
+        const Thing* const t = thing_at(to);
+        if (t != nullptr) {
+            data[t->address].seen.insert(kind_text(kind));
+        } else if (const auto it = data.find(to); it != data.end() && !it->second.in_code.empty()) {
+            it->second.seen.insert(kind_text(kind));
+        } else {
+            led_to[to].insert(kind_text(kind));
+        }
+    });
+    Use* open = nullptr;
+    for (const auto& [at, uses] : led_to) {
+        if (open != nullptr && at - open->last <= 2 && open->seen == uses) {
+            open->last = at;
+            continue;
+        }
+        open = &data[at];
+        *open = {at, {}, uses};
+    }
+    json out = json::array();
+    for (const auto& [at, use] : data) {
+        json entry = describe(at);
+        entry["use"] = use.in_code;
+        if (!use.seen.empty()) {
+            entry["seen"] = use.seen;
+        }
+        if (use.last > at) {
+            entry["to"] = address_key(use.last);
+        }
+        for (const char* const field : {"type", "comment"}) {
+            if (const std::string value = value_of(Kind::Data, address_key(at), field); !value.empty()) {
+                entry[field] = value;
+            }
+        }
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
+json Study::runs(const json& params) {
+    refresh();
+    analyse_all();
+    json out{{"runs", json::array()}};
+    const std::string only = string_or(params, "only_in", "");
+    if (!only.empty()) {
+        const auto it = std::ranges::find(runs_.names(), only);
+        if (it == runs_.names().end()) {
+            bad("only_in: there is no run \"" + only + "\"");
+        }
+        const auto index = size_t(it - runs_.names().begin());
+        out = {{"only_in", only}, {"functions", json::array()}};
+        for (const auto& [address, a] : analyses_) {
+            const Runs::Instruction* const first = runs_.instruction(address);
+            if (first != nullptr && first->runs.at(index) && std::ranges::count(first->runs, true) == 1) {
+                out["functions"].push_back(describe(address));
+            }
+        }
+        return out;
+    }
+    std::vector<size_t> instructions(runs_.names().size());
+    std::vector<size_t> functions(runs_.names().size());
+    size_t in_any = 0;
+    for (const auto& [at, i] : runs_.instructions()) {
+        const bool entry = analyses_.contains(at);
+        in_any += entry ? 1U : 0U;
+        for (size_t k = 0; k < i.runs.size(); k++) {
+            instructions[k] += i.runs[k] ? 1U : 0U;
+            functions[k] += i.runs[k] && entry ? 1U : 0U;
+        }
+    }
+    for (size_t k = 0; k < runs_.names().size(); k++) {
+        out["runs"].push_back({{"name", runs_.names()[k]}, {"instructions", instructions[k]}, {"functions", functions[k]}});
+    }
+    out["functions"] = {{"found", analyses_.size()}, {"seen", in_any}};
+    return out;
+}
+
+json Study::runs_add(const json& params) {
+    const std::string name = common::param_string(params, "name");
+    const bool replaced = runs_.add(name, common::param_string(params, "path"));
+    json out = runs({});
+    out["added"] = name;
+    out["replaced"] = replaced;
+    return out;
+}
+
+json Study::runs_remove(const json& params) {
+    runs_.remove(common::param_string(params, "name"));
+    return runs({});
+}
+
+// ---------------------------------------------------------------------------------- a function
 
 json Study::function(const json& params) {
     refresh();
@@ -490,37 +731,53 @@ json Study::function(const json& params) {
     out["c"] = f.c;
     out["annotations"] = fields_json(Kind::Function, address_key(address));
 
-    std::map<uint32_t, std::set<std::string>> data;
-    std::set<uint32_t> calls;
-    for (const Reference& r : f.references) {
-        if (r.kind == Reference::Kind::Call) {
-            calls.insert(r.to);
-        } else {
-            const Thing* const t = thing_at(r.to);
-            data[t != nullptr ? t->address : r.to].insert(kind_text(r.kind));
+    std::map<uint32_t, bool> calls;  // and whether that is only known from having seen it
+    std::map<uint32_t, bool> callers;
+    const Owners known = owners();
+    for (const Runs::Branch& b : runs_.branches()) {
+        if (b.way != Runs::Way::Jump && analyses_.contains(b.to)) {
+            const auto from = owner(known, b.from);
+            if (from == address) {
+                calls[b.to] = true;
+            }
+            if (from && b.to == address) {
+                callers[*from] = true;
+            }
         }
     }
-    out["calls"] = json::array();
-    for (const uint32_t to : calls) {
-        out["calls"].push_back(describe(to));
+    for (const Reference& r : f.references) {
+        if (r.kind == Reference::Kind::Call) {
+            calls[r.to] = false;
+        }
     }
-    out["called_by"] = json::array();
     for (const auto& [caller, a] : analyses_) {
         if (std::ranges::any_of(a.references,
                                 [&](const Reference& r) { return r.kind == Reference::Kind::Call && r.to == address; })) {
-            out["called_by"].push_back(describe(caller));
+            callers[caller] = false;
         }
     }
-    out["data"] = json::array();
-    for (const auto& [at, uses] : data) {
-        json entry = describe(at);
-        entry["use"] = uses;
-        for (const char* const field : {"type", "comment"}) {
-            if (const std::string value = value_of(Kind::Data, address_key(at), field); !value.empty()) {
-                entry[field] = value;
+    const auto list = [this](const std::map<uint32_t, bool>& functions) {
+        json all = json::array();
+        for (const auto& [at, only_seen] : functions) {
+            json entry = describe(at);
+            if (only_seen) {
+                entry["through"] = "a pointer";
+            }
+            all.push_back(std::move(entry));
+        }
+        return all;
+    };
+    out["calls"] = list(calls);
+    out["called_by"] = list(callers);
+    out["data"] = data_of(f);
+    if (!runs_.empty()) {
+        out["runs"] = seen_of(address, f.code);
+        const auto lost = lost_jumps();
+        if (const auto it = lost.find(address); it != lost.end()) {
+            for (const auto& [from, to] : it->second) {
+                out["runs"]["not_in_the_c"].push_back({{"from", address_key(from)}, {"to", address_key(to)}});
             }
         }
-        out["data"].push_back(std::move(entry));
     }
     out["locals"] = json::array();
     for (const decompile::Local& l : f.locals) {
@@ -739,6 +996,13 @@ json Study::worklist(const json& params) {
         json entry;
     };
     std::vector<Item> items;
+    const auto bytes_of = [](const Analysis& a) {
+        uint32_t bytes = 0;
+        for (const decompile::Range& r : a.code) {
+            bytes += r.last - r.first + 1;
+        }
+        return bytes;
+    };
     if (what == "functions") {
         for (const auto& [address, a] : analyses_) {
             const std::string key = address_key(address);
@@ -761,11 +1025,10 @@ json Study::worklist(const json& params) {
             }
             const size_t callers = users[address].size();
             entry["called_by"] = callers;
-            uint32_t bytes = 0;
-            for (const decompile::Range& r : a.code) {
-                bytes += r.last - r.first + 1;
+            entry["bytes"] = bytes_of(a);
+            if (!runs_.empty()) {
+                entry["seen"] = times_seen_at(address);
             }
-            entry["bytes"] = bytes;
             items.push_back({!named ? 0 : !prototype ? 1 : 2, callers, std::move(entry)});
         }
     } else if (what == "data") {
@@ -785,12 +1048,31 @@ json Study::worklist(const json& params) {
             entry["used_by"] = functions.size();
             items.push_back({named ? 1 : 0, functions.size(), std::move(entry)});
         }
-    } else if (what == "problems") {
+    } else if (what == "never_ran") {
+        if (runs_.empty()) {
+            bad("what: there are no runs yet, see runs.add");
+        }
         for (const auto& [address, a] : analyses_) {
-            if (a.error.empty() && a.warnings.empty() && a.not_found.empty()) {
+            if (times_seen_at(address) == 0) {
+                json entry = describe(address);
+                entry["called_by"] = users[address].size();
+                entry["bytes"] = bytes_of(a);
+                items.push_back({0, users[address].size(), std::move(entry)});
+            }
+        }
+    } else if (what == "problems") {
+        const auto lost = lost_jumps();
+        for (const auto& [address, a] : analyses_) {
+            const auto jumps = lost.find(address);
+            if (a.error.empty() && a.warnings.empty() && a.not_found.empty() && jumps == lost.end()) {
                 continue;
             }
             json entry = describe(address);
+            if (jumps != lost.end()) {
+                for (const auto& [from, to] : jumps->second) {
+                    entry["seen_to_jump"].push_back({{"from", address_key(from)}, {"to", address_key(to)}});
+                }
+            }
             if (!a.error.empty()) {
                 entry["error"] = a.error;
             }
@@ -803,7 +1085,7 @@ json Study::worklist(const json& params) {
             items.push_back({a.error.empty() ? 1 : 0, users[address].size(), std::move(entry)});
         }
     } else {
-        bad("what: functions, data or problems");
+        bad("what: functions, data, problems or never_ran");
     }
     std::ranges::stable_sort(items, [](const Item& a, const Item& b) {
         return std::tuple(a.order, b.used) < std::tuple(b.order, a.used);
@@ -905,18 +1187,63 @@ json Study::xrefs(const json& params) {
     out["references"] = json::array();
     const size_t limit = limit_of(params, 200);
     size_t count = 0;
+    const auto add = [&](const Reference& r, std::optional<uint32_t> function, json&& more) {
+        if (count++ >= limit) {
+            return;
+        }
+        json entry{{"kind", kind_text(r.kind)}, {"from", address_key(r.from)}};
+        if (function) {
+            entry["function"] = address_key(*function);
+            if (const std::string name = name_of(*function); !name.empty()) {
+                entry["name"] = name;
+            }
+        }
+        if (r.to != first) {
+            entry["to"] = address_key(r.to);
+        }
+        entry.update(more);
+        out["references"].push_back(std::move(entry));
+    };
+    std::map<Reference, uint64_t> seen;
+    for (const auto& [r, times] : runs_.accesses()) {
+        if (r.to - first < size) {
+            seen.emplace(r, times);
+        }
+    }
+    for (const Runs::Branch& b : runs_.branches()) {
+        if (b.way != Runs::Way::Jump && b.to - first < size) {
+            seen.emplace(Reference{Reference::Kind::Call, b.from, b.to}, b.count);
+        }
+    }
+    std::set<Reference> in_code;
     for (const auto& [function, a] : analyses_) {
         for (const Reference& r : a.references) {
-            if (r.to - first < size && count++ < limit) {
-                json entry{{"kind", kind_text(r.kind)}, {"from", address_key(r.from)}, {"function", address_key(function)}};
-                if (const std::string name = name_of(function); !name.empty()) {
-                    entry["name"] = name;
-                }
-                if (r.to != first) {
-                    entry["to"] = address_key(r.to);
-                }
-                out["references"].push_back(std::move(entry));
+            if (r.to - first >= size) {
+                continue;
             }
+            in_code.insert(r);
+            json more = json::object();
+            if (const auto it = seen.find(r); it != seen.end()) {
+                more["seen"] = it->second;
+            } else if (!runs_.empty() && r.kind != Reference::Kind::Address) {
+                more["seen"] = r.kind == Reference::Kind::Call ? times_seen_at(r.from) : 0;
+            }
+            add(r, function, std::move(more));
+        }
+    }
+    const Owners known = owners();
+    for (const auto& [r, times] : seen) {
+        if (!in_code.contains(r)) {
+            add(r, owner(known, r.from), {{"seen", times}, {"through", "a pointer"}});
+        }
+    }
+    for (const auto& [move, times] : runs_.moves()) {
+        const auto [to, from] = move;
+        if (to - first < size) {
+            add({Reference::Kind::Write, from, to}, std::nullopt, {{"seen", times}, {"by", "the hardware, copying"}});
+        }
+        if (from - first < size) {
+            add({Reference::Kind::Read, from, to}, std::nullopt, {{"seen", times}, {"by", "the hardware, copying"}});
         }
     }
     out["count"] = count;

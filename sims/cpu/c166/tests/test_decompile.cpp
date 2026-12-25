@@ -176,6 +176,20 @@ TEST(a_far_pointer_that_is_a_constant_is_an_address) {
          }).c, "helper(&speed)");
 }
 
+TEST(a_reference_is_from_the_instruction_that_makes_it) {
+    using Kind = decompile::Reference::Kind;
+    // MOV R4, 8C2Ah; NOP; CMP R4, #5; JMPR cc_NZ, +2; MOV 8C2Ch, R4; RETS: the C has the load where the comparison is
+    const decompile::Function f =
+        function_of({0xF4F2, 0x8C2A, 0x00CC, 0x4548, 0x023D, 0xF4F6, 0x8C2C, 0x00DB}, [](decompile::Decompiler&) {});
+    const std::vector<decompile::Reference> expected{{Kind::Read, kAt, 0xCC2A}, {Kind::Write, kAt + 10, 0xCC2C}};
+    CHECK(f.references == expected);
+    // MOV R4, 8C2Ah; MOVB RL5, RH4; MOVB 8C30h, RL5; RETS: one read of a word, though a byte of it is used
+    const decompile::Function byte =
+        function_of({0xF4F2, 0x8C2A, 0xA9F1, 0xFAF7, 0x8C30, 0x00DB}, [](decompile::Decompiler&) {});
+    const std::vector<decompile::Reference> whole{{Kind::Read, kAt, 0xCC2A}, {Kind::Write, kAt + 6, 0xCC30}};
+    CHECK(byte.references == whole);
+}
+
 TEST(a_far_pointer_whose_offset_moves_still_points_into_its_struct) {
     // EXTP R9, #1; MOV R5, [R8]; MOV 8866h, R5; ADD R8, #2; MOV R6, #64h; EXTP R9, #1; MOV [R8], R6; RETS
     const std::string c = function_of({0x49DC, 0x58A8, 0xF5F6, 0x8866, 0x8208, 0xF6E6, 0x0064, 0x49DC, 0x68B8, 0x00DB},

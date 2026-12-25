@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "c166/machine.h"
+#include "c166/recorder.h"
 #include "mctest/test.h"
 
 using namespace sim::c166;
@@ -143,7 +144,12 @@ TEST(the_pec_moves_data_and_interrupts_when_its_count_runs_out) {
         b.m.write16(sfr::kPecc0, 0x0202);  // two words, the destination stepping up
         b.m.write16(0xEC40, uint16_t(kData));
         b.m.write16(0xEC42, 0xD000);
+        Recorder recorder;
+        b.m.record(&recorder);
         b.run();
+        b.m.record(nullptr);
+        const std::vector<sim::common::Profile::Move> moves{{kData, 0xD000, 2, 1}, {kData, 0xD002, 2, 1}};
+        CHECK(recorder.profile().moves == moves);
         CHECK_EQ(b.m.pec_transfers(), 2u);
         CHECK_EQ(b.m.peek16(0xD000), 0xBEEF);
         CHECK_EQ(b.m.peek16(0xD002), 0xBEEF);

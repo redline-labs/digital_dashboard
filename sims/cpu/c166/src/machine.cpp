@@ -8,6 +8,7 @@
 
 #include "c166/cpu.h"
 #include "c166/jit.h"
+#include "c166/recorder.h"
 #include "common/snapshot_io.h"
 
 namespace sim::c166 {
@@ -668,6 +669,9 @@ bool Machine::serve_pec(unsigned node) {
     if ((control & 0x0400) != 0) {
         step(srcp);
     }
+    if (recorder_ != nullptr) {
+        recorder_->moved(source, destination, byte ? 1 : 2);
+    }
     if (byte) {
         write8(destination, read8(source));
     } else {
@@ -705,7 +709,7 @@ void Machine::take_request() {
     s.psw = uint16_t(s.psw & ~psw::kIen);  // nothing is due while the state is being saved
     write_ic(ic_offset, uint16_t(ic & ~kIcIr));
     s.psw = old;
-    write_psw(uint16_t((old & ~(psw::kIlvl | psw::kBank)) | (level << 12) | (bank << 8)));
+    write_psw(uint16_t((old & ~uint32_t{psw::kIlvl | psw::kBank}) | (level << 12) | (bank << 8)));
     push(old);
     if ((s.cpucon1 & 0x08) == 0) {
         push(uint16_t(s.pc >> 16));
@@ -781,6 +785,9 @@ Stop Machine::run_engine() {
                 idle_pc_ = cpu().pc;
             }
         }
+    }
+    if (recorder_ != nullptr) {
+        return run_recorded(*core_, *this, *recorder_);
     }
     switch (cfg.engine) {
         case Engine::Interpreter:
