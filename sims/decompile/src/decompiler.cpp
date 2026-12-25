@@ -639,6 +639,9 @@ struct Decompiler::Impl {
     // The variables that analysis found, with the names given to them.
     void locals(ghidra::Funcdata& f, uint32_t address, Function& out);
     void analyse(ghidra::Funcdata& f);
+    std::vector<std::string> parameters(const ghidra::FuncProto& prototype);
+    void expect(ghidra::FuncProto& prototype, const std::vector<std::string>& types);
+    static void expect_nothing(ghidra::FuncProto& prototype);
     // Symbols for what constants point to and nobody declared, as there would be had it been used directly.
     bool add_pointed_to(ghidra::Funcdata& f);
     // Leaves only what was declared, so that no function's C depends on which others were decompiled before it.
@@ -649,6 +652,7 @@ struct Decompiler::Impl {
     Machine machine;
     std::map<uint32_t, std::vector<Named>> named;  // by function
     std::set<const ghidra::Symbol*> declared;      // data
+    std::map<uint32_t, std::vector<std::string>> expected;  // expect_parameters
 };
 
 void Decompiler::Impl::analyse(ghidra::Funcdata& f) {
@@ -657,6 +661,43 @@ void Decompiler::Impl::analyse(ghidra::Funcdata& f) {
     if (action->perform(f) < 0) {
         throw std::runtime_error("decompiling: it stopped half way");
     }
+}
+
+std::vector<std::string> Decompiler::Impl::parameters(const ghidra::FuncProto& prototype) {
+    std::vector<std::string> out;
+    for (int k = 0; k < prototype.numParams(); k++) {
+        ghidra::Datatype* const t = prototype.getParam(k)->getType();
+        std::ostringstream text;
+        t->printRaw(text);
+        bool readable = false;
+        try {
+            readable = type(text.str()) == t;
+        } catch (const ghidra::LowlevelError&) {  // one that has no name
+        }
+        out.push_back(readable ? text.str() : "undefined" + std::to_string(t->getSize()));
+    }
+    return out;
+}
+
+void Decompiler::Impl::expect(ghidra::FuncProto& prototype, const std::vector<std::string>& types) {
+    ghidra::PrototypePieces pieces;
+    pieces.model = machine.defaultfp;
+    pieces.outtype = machine.types->getTypeVoid();
+    for (const std::string& text : types) {
+        pieces.intypes.push_back(type(text));
+        pieces.innames.emplace_back();
+    }
+    pieces.firstVarArgSlot = -1;
+    prototype.setPieces(pieces);
+    // only what goes in: what comes out is for the caller's code to show
+    prototype.setOutputLock(false);
+    prototype.clearUnlockedOutput();
+}
+
+void Decompiler::Impl::expect_nothing(ghidra::FuncProto& prototype) {
+    prototype.setInputLock(false);
+    prototype.setModelLock(false);
+    prototype.clearUnlockedInput();
 }
 
 bool Decompiler::Impl::add_pointed_to(ghidra::Funcdata& f) {
@@ -812,6 +853,19 @@ void Decompiler::declare_function(uint32_t address, const std::string& name, con
     });
 }
 
+void Decompiler::expect_parameters(uint32_t address, const std::vector<std::string>& types) {
+    guarded("expecting parameters", [&] {
+        ghidra::FuncProto& prototype = impl_->function(address).getFuncProto();
+        if (impl_->expected.contains(address)) {
+            Impl::expect_nothing(prototype);
+        } else if (prototype.isInputLocked()) {
+            throw std::runtime_error("the function has a prototype");
+        }
+        impl_->expect(prototype, types);
+        impl_->expected[address] = types;
+    });
+}
+
 uint32_t Decompiler::size_of(const std::string& type) {
     return guarded(("type " + type).c_str(), [&] { return uint32_t(impl_->type(type)->getSize()); });
 }
@@ -878,7 +932,16 @@ Function Decompiler::decompile(uint32_t address) {
     return guarded("decompiling", [&] {
         Machine& m = impl_->machine;
         ghidra::Funcdata& f = impl_->function(address);
-        const auto leave = [&](void*) { impl_->forget(f); };
+        const auto expected = impl_->expected.find(address);
+        if (expected != impl_->expected.end()) {
+            Impl::expect_nothing(f.getFuncProto());
+        }
+        const auto leave = [&](void*) {
+            impl_->forget(f);
+            if (expected != impl_->expected.end()) {
+                impl_->expect(f.getFuncProto(), expected->second);
+            }
+        };
         const std::unique_ptr<Machine, decltype(leave)> leaving(&m, leave);
         m.fetched().clear();
         impl_->analyse(f);
@@ -888,6 +951,7 @@ Function Decompiler::decompile(uint32_t address) {
         }
         Function out;
         impl_->locals(f, address, out);
+        out.parameters = impl_->parameters(f.getFuncProto());
 
         std::set<Reference> references;
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {

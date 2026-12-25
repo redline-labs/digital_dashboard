@@ -206,6 +206,32 @@ TEST(a_librarys_arguments_are_where_the_library_has_them) {
     says(c, "=subtract(a,b);");
 }
 
+TEST(what_a_function_is_expected_to_take_is_for_its_callers) {
+    // CALLS callee; RETS; callee: MOV R4, R8; RETS
+    const std::vector<uint16_t> words{0xC0DA, 0x1006, 0x00DB, 0x48F0, 0x00DB};
+    constexpr uint32_t kCallee = kAt + 6;
+    const auto callee_of = [](decompile::Decompiler& d) { return without_space(d.decompile(kCallee).c); };
+    const auto declare = [&](decompile::Decompiler& d) {
+        d.declare_function(kCallee, "callee");
+        CHECK_EQ(d.decompile(kCallee).parameters.size(), size_t(1));
+        const std::string alone = callee_of(d);
+        d.expect_parameters(kCallee, {"uint16_t", "uint16_t"});
+        CHECK_EQ(callee_of(d), alone);  // its own code still decides what its own C says
+        CHECK_EQ(callee_of(d), alone);
+    };
+    says(function_of(words, declare).c, "callee(param_1,param_2)");
+    // the last to be expected counts
+    says(function_of(words, [&](decompile::Decompiler& d) {
+             declare(d);
+             d.expect_parameters(kCallee, {"uint16_t"});
+         }).c, "callee(param_1)");
+    // and a prototype is not a guess to be replaced
+    function_of(words, [&](decompile::Decompiler& d) {
+        d.declare_function(kCallee, "callee", "void callee(void)");
+        says(refusal([&] { d.expect_parameters(kCallee, {"uint16_t"}); }), "has a prototype");
+    });
+}
+
 TEST(types_in_any_order_and_a_field_by_its_name) {
     // MOV R4, 885Eh; RETS
     const std::string c = function_of({0xF4F2, 0x885E, 0x00DB}, [](decompile::Decompiler& d) {

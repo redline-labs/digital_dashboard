@@ -54,6 +54,7 @@ struct Function {
     std::vector<Local> locals;
     std::vector<Reference> references;   // in order, each once
     std::vector<Range> code;             // its instructions, in order
+    std::vector<std::string> parameters;  // their types, as expect_parameters takes them
     std::vector<std::string> warnings;   // the decompiler's own
     std::vector<std::string> not_found;  // places given to name_local that are not there now
 };
@@ -74,6 +75,9 @@ class Decompiler {
     // Either may be empty. The prototype is C, and may say a convention: "library float f(float a, float b)". The name
     // in it does not count.
     void declare_function(uint32_t address, const std::string& name, const std::string& prototype = "");
+    // What a function without a prototype was found to take, for the C of those that call it: an argument that a caller
+    // only hands on is not to be seen in its own code. The function itself is still analysed as if nothing was known.
+    void expect_parameters(uint32_t address, const std::vector<std::string>& types);
     // `type` is C ("uint16_t[12]"); empty: a word of which nothing is known.
     void declare_data(uint32_t address, const std::string& name, const std::string& type);
     // Its size in bytes, for a type as declare_data takes it.

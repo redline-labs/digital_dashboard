@@ -235,14 +235,35 @@ void Study::adopt(Annotations all) {
             things_[t.address] = std::move(t);
         }
     }
+    for (const auto& [address, a] : analyses_) {
+        if (a.settled) {
+            expect(address, a);
+        }
+    }
+}
+
+bool Study::has_prototype(uint32_t address) const {
+    return !value_of(Kind::Function, address_key(address), "prototype").empty() || std::ranges::contains(roots_, address);
+}
+
+void Study::expect(uint32_t address, const Analysis& a) {
+    // (one with an error or a warning may not have been seen whole)
+    if (a.error.empty() && a.warnings.empty() && !has_prototype(address)) {
+        decompiler_->expect_parameters(address, a.parameters);
+    }
 }
 
 void Study::forget(const Change& change) {
     for (const Change::Step& s : change.steps) {
         const bool says_nothing = s.field == "name" || s.field == "comment" || s.field == "text";
         if (in_function(s.kind)) {
+            const uint32_t function = split_key(s.key).first;
             if (s.kind != Kind::Comment) {
-                analyses_.erase(split_key(s.key).first);
+                if (says_nothing || has_prototype(function)) {
+                    analyses_.erase(function);
+                } else {
+                    analyses_.clear();  // it may be found to take something else, which is for its callers
+                }
                 complete_ = false;
             }
         } else if (s.kind == Kind::Function && !analyses_.contains(address_of(s.key))) {
@@ -352,14 +373,19 @@ const Study::Analysis& Study::analyse(uint32_t address) {
     if (const auto it = analyses_.find(address); it != analyses_.end()) {
         return it->second;
     }
+    return analyses_[address] = analysis_of(address);
+}
+
+Study::Analysis Study::analysis_of(uint32_t address) {
     Analysis a;
     try {
         decompile::Function f = decompile(address);
-        a = {std::move(f.references), std::move(f.code), std::move(f.warnings), std::move(f.not_found), ""};
+        a = {std::move(f.references), std::move(f.code), std::move(f.warnings), std::move(f.not_found),
+             std::move(f.parameters), "", false};
     } catch (const std::runtime_error& e) {
         a.error = e.what();
     }
-    return analyses_[address] = std::move(a);
+    return a;
 }
 
 void Study::analyse_all() {
@@ -385,7 +411,44 @@ void Study::analyse_all() {
         }
     }
     std::erase_if(analyses_, [&](const auto& entry) { return !seen.contains(entry.first); });
+    settle();
     complete_ = true;
+}
+
+// Once more, those that are called before those that call them, so that a caller knows what a function without a
+// prototype takes. Where functions call each other in a ring, it starts at the lowest address.
+void Study::settle() {
+    std::vector<std::pair<uint32_t, bool>> stack;  // a function, and whether what it calls is done
+    std::set<uint32_t> seen;
+    for (const auto& entry : analyses_) {
+        stack.emplace_back(entry.first, false);
+        while (!stack.empty()) {
+            const auto [address, called_done] = stack.back();
+            stack.pop_back();
+            const auto it = analyses_.find(address);
+            if (it == analyses_.end() || it->second.settled || (!called_done && !seen.insert(address).second)) {
+                continue;
+            }
+            std::set<uint32_t> calls;
+            for (const Reference& r : it->second.references) {
+                if (r.kind == Reference::Kind::Call) {
+                    calls.insert(r.to);
+                }
+            }
+            if (!called_done) {
+                stack.emplace_back(address, true);
+                for (const uint32_t to : calls | std::views::reverse) {
+                    stack.emplace_back(to, false);
+                }
+                continue;
+            }
+            if (std::ranges::any_of(calls, [this](uint32_t to) { return !has_prototype(to); })) {
+                it->second = analysis_of(address);  // in its place: the outer loop is in this map
+            }
+            it->second.settled = true;
+            expect(address, it->second);
+        }
+    }
 }
 
 json Study::status(const json&) {
@@ -420,8 +483,8 @@ json Study::status(const json&) {
 json Study::function(const json& params) {
     refresh();
     const uint32_t address = address_param(params, "at");
-    const decompile::Function f = decompile(address);
     analyse_all();
+    const decompile::Function f = decompile(address);
 
     json out = describe(address);
     out["c"] = f.c;
@@ -532,6 +595,7 @@ std::vector<Edit> Study::parse_edit(const json& edit) {
             const uint32_t address = function();
             std::string place = at;
             if (!at.contains(':')) {  // the name it has in the C now
+                analyse_all();
                 const decompile::Function f = decompile(address);
                 const auto it = std::ranges::find(f.locals, at, &decompile::Local::name);
                 if (it == f.locals.end()) {

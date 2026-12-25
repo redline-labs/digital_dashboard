@@ -51,7 +51,9 @@ class Study {
         std::vector<decompile::Range> code;
         std::vector<std::string> warnings;
         std::vector<std::string> not_found;
-        std::string error;  // it could not be decompiled
+        std::vector<std::string> parameters;  // found in its code
+        std::string error;                    // it could not be decompiled
+        bool settled = false;  // done with what the functions it calls were found to take
     };
     struct Thing {  // a named place in memory
         uint32_t address = 0;
@@ -70,7 +72,11 @@ class Study {
 
     decompile::Function decompile(uint32_t address);
     const Analysis& analyse(uint32_t address);
+    Analysis analysis_of(uint32_t address);
     void analyse_all();
+    void settle();
+    void expect(uint32_t address, const Analysis& a);
+    bool has_prototype(uint32_t address) const;
 
     const Fields* fields_of(annotations::Kind kind, const std::string& key) const;
     std::string value_of(annotations::Kind kind, const std::string& key, std::string_view field) const;

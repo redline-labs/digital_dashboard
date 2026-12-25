@@ -129,6 +129,11 @@ $sim serve blackbox --symbols names.json
 A function's C depends on the firmware and the annotations, not on what was
 decompiled before it.
 
+A function without a prototype is taken to have the parameters that its code
+uses, and so are its callers' calls to it. That is a guess, and it is not made for
+a function with a decompiler warning, which may not have been seen whole: there,
+what a caller passes is what the caller's own code shows. A prototype settles it.
+
 Functions are found from the vector table, from calls, and from the annotations. One
 that is only called through a pointer has to be annotated to be seen.
 
@@ -146,5 +151,5 @@ Where a function reaches an instruction that is not described, the C says
 | --- | --- |
 | `sim_annotations_test_store` | Changes, undo, refusals, text in and out, damaged and foreign files. |
 | `sim_study_test_study` | Every method over a small program assembled in the test. |
-| `c166_test_decompile` | The decompiler with types, prototypes and conventions applied. |
+| `c166_test_decompile` | The decompiler with types, prototypes, conventions and expected parameters applied. |
 | `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present. |

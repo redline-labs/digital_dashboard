@@ -30,6 +30,8 @@ constexpr uint32_t kHelper = 0xC0'1020;  // by the task
 constexpr uint32_t kChoice = 0xC0'1040;  // by nothing that is known
 constexpr uint32_t kPasses = 0xC0'1080;  // likewise
 constexpr uint32_t kTick = 0xC0'10A0;    // by the hardware
+constexpr uint32_t kHandsOn = 0xC0'10C0;  // likewise
+constexpr uint32_t kRing = 0xC0'10D0;     // by itself
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
     // MOV R8, 885Ch; CALLS helper; MOV 8866h, R4; RETS
     {kTask, {0xF8F2, 0x885C, 0xC0DA, 0x1020, 0xF4F6, 0x8866, 0x00DB}},
@@ -40,6 +42,10 @@ const std::map<uint32_t, std::vector<uint16_t>> kCode{
                0x060D, 0x54E0, 0x00DB, 0x34E0, 0x00DB, 0x74E0, 0x00DB, 0x24E0, 0x00DB, 0x94E0, 0x00DB}},
     // MOV R8, #C2Ah; MOV R9, #3; CALLS helper; RETS
     {kPasses, {0xF8E6, 0x0C2A, 0x39E0, 0xC0DA, 0x1020, 0x00DB}},
+    // CALLS helper; RETS: what it was given in R8 goes on to the helper, and nothing here shows it
+    {kHandsOn, {0xC0DA, 0x1020, 0x00DB}},
+    // CMP R8, #0; JMPR cc_Z, +3; SUB R8, #1; CALLS itself; RETS
+    {kRing, {0x8048, 0x032D, 0x8128, 0xC0DA, 0x10D0, 0x00DB}},
     // PUSH R4; MOV R4, F0C0h; MOV 8866h, R4; POP R4; RETS
     {kTick, {0xF4EC, 0xF4F2, 0xF0C0, 0xF4F6, 0x8866, 0xF4FC, 0x00DB}},
 };
@@ -156,6 +162,29 @@ TEST(what_the_hardware_calls_returns_nothing) {
     says(told.c("C010A0"), "void func_0x00c010a0(void)");
     Session not_told(scratch.directory / "a.db");
     says(not_told.c("C010A0"), "in_r4");  // it is a guess otherwise
+}
+
+TEST(an_argument_that_is_only_handed_on) {
+    Fixture t;
+    t.annotate({{"kind", "function"}, {"at", "C010C0"}, {"name", "hands_on"}});
+    says(t.c("hands_on"), "hands_on(int16_t param_1)");
+    says(t.c("hands_on"), "func_0x00c01020(param_1)");
+    // what the callee is said to take goes before what was found
+    t.annotate({{"kind", "function"}, {"at", "C01020"}, {"prototype", "uint16_t f(uint16_t a, uint16_t b)"}});
+    says(t.c("hands_on"), "func_0x00c01020(param_1,param_2)");
+    t("undo", {{"change", 2}, {"author", "tester"}});
+    says(t.c("hands_on"), "func_0x00c01020(param_1)");
+    // a name does not have everything looked at again, and what was found is still known
+    t.annotate({{"kind", "function"}, {"at", "C01020"}, {"name", "scaled"}});
+    says(t.c("hands_on"), "scaled(param_1)");
+}
+
+TEST(a_function_that_calls_itself) {
+    Fixture s;
+    s.annotate({{"kind", "function"}, {"at", "C010D0"}, {"name", "ring"}});
+    const std::string c = s.c("ring");
+    says(c, "param_1 + -1");
+    CHECK_EQ(s.c("ring"), c);
 }
 
 TEST(a_prototype_changes_what_its_callers_refer_to) {
