@@ -43,7 +43,7 @@ build/sims/app/sim serve blackbox
 | `--eeprom-out FILE` | Writes the EEPROM to this file at exit, with what the box stored in it. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit` on x86-64, `block` elsewhere. |
 | `-c FILE` | The serve configuration, below. Optional. |
-| `--symbols FILES` | Symbol files for the debugger (ELF or JSON), comma-separated. |
+| `--symbols FILES` | Symbol files for the debugger (ELF or JSON), comma-separated. One that `sim study blackbox symbols` wrote has the C as well. |
 | `--stepped` | Simulated time moves only when an agent calls `run` or `step`, not with the wall clock. |
 | `--allow-write` | Lets agents write memory and registers. |
 | `--mcp[=SOCKET]` | The agent control socket; prints `AGENT_READY` when serving. |

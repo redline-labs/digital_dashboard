@@ -33,7 +33,7 @@ class Debugger {
 
     struct Breakpoint {
         int id = 0;
-        uint64_t pc = 0;
+        std::vector<uint64_t> pcs;  // one line of C can begin in several places
         std::string where;
         std::string condition;
         Action action = Action::Stop;
@@ -67,12 +67,16 @@ class Debugger {
         nlohmann::json values;
     };
 
-    // Throws DebugError for an unknown function/name or a malformed condition.
+    // At a function, a pc, or with the firmware's C loaded a line of a function, "name:12" (the next line that code
+    // belongs to). Throws DebugError for an unknown function/name or a malformed condition.
     int add_break(const std::string& function_or_pc, const std::string& condition, Action action,
                   std::vector<std::string> record, int ignore);
     int add_watch(const std::string& name, On on, const std::string& condition, Action action,
                   std::vector<std::string> record);
     bool clear(int id);
+    std::string where_of(int id) const;  // of a breakpoint
+    // Whether a breakpoint needs its pc watched.
+    bool breaks_at(uint64_t pc) const;
     void clear_all();
     nlohmann::json list() const;
     nlohmann::json records(int id, size_t since, size_t limit) const;
@@ -100,7 +104,7 @@ class Debugger {
 
    private:
     void record(int id, uint64_t pc, const std::vector<std::string>& names);
-    void validate_condition(const std::string& condition);
+    void validate_condition(const std::string& condition, const Source::Function* in = nullptr);
 
     DebugTarget& t_;
     std::vector<Breakpoint> breakpoints_;

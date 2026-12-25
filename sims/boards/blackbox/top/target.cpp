@@ -115,6 +115,10 @@ std::optional<uint64_t> BlackboxTarget::read_register(const std::string& name) c
     if (const auto r = general_register(name)) {
         return b_.soc.m.cpu().r[*r];
     }
+    if (name.starts_with("rl") || name.starts_with("rh")) {  // a half of one
+        const auto r = general_register("r" + name.substr(2));
+        return r && *r < 8 ? std::optional<uint64_t>(b_.soc.m.cpu().r[*r] >> (name[1] == 'h' ? 8 : 0) & 0xFF) : std::nullopt;
+    }
     for (const CoreRegister& r : kCoreRegisters) {
         if (name == r.name) {
             return b_.soc.m.peek16(r.address);
@@ -217,10 +221,12 @@ common::TargetStop BlackboxTarget::step_instruction(uint64_t max_ticks) {
     c166::Machine& m = b_.soc.m;
     const uint64_t end = m.now() + max_ticks;
     stepped_ = false;
+    const uint64_t interrupts = m.interrupts_taken();
     while (m.now() < end) {
         // one cycle's worth is one instruction, or an interrupt's entry, whatever it takes
         stepped_ = !m.sleeping();
         const common::TargetStop stop = from(m.run_until(m.now() + 1));
+        interrupted_ = m.interrupts_taken() != interrupts;
         if (stepped_ || stop.kind != common::TargetStopKind::Time) {
             return stop.kind == common::TargetStopKind::PcWatch
                        ? common::TargetStop{common::TargetStopKind::Time, stop.pc}
@@ -228,6 +234,14 @@ common::TargetStop BlackboxTarget::step_instruction(uint64_t max_ticks) {
         }
     }
     return {common::TargetStopKind::Time, pc()};
+}
+
+uint64_t BlackboxTarget::data_address(uint64_t near) const {
+    const auto page = b_.soc.m.peek16(uint32_t(c166::sfr::kDpp0 + 2 * (near >> 14 & 3)));
+    return uint64_t{page & 0x3FFu} << 14 | (near & 0x3FFF);
+}
+uint64_t BlackboxTarget::pointed_to(uint64_t pointer, size_t size) const {
+    return size == 4 ? (pointer >> 16 & 0x3FF) << 14 | (pointer & 0x3FFF) : data_address(pointer);
 }
 
 void BlackboxTarget::clear_exit() {

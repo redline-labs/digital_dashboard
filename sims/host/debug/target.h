@@ -10,12 +10,14 @@
 #include <any>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "host/debug/source.h"
 #include "host/debug/symbols.h"
 
 namespace sim::common {
@@ -88,6 +90,11 @@ class DebugTarget {
     virtual TargetStop step_instruction(uint64_t max_ticks) = 0;
     // Whether the last step_instruction ran an instruction (false: the CPU slept through max_ticks).
     virtual bool stepped() const = 0;
+    // Whether it entered an interrupt instead of running the instruction at the pc. (A target that does not say has its
+    // lines stepped into the handler.)
+    virtual bool interrupted() const {
+        return false;
+    }
     virtual void clear_exit() = 0;
     // Power-on reset (the debugger's breakpoints and watches stay).
     virtual void reset() = 0;
@@ -120,6 +127,25 @@ class DebugTarget {
 
     // ---- names
     virtual const Symbols& symbols() const = 0;
+    // The firmware's C, once loaded; null without.
+    const Source* source() const {
+        return source_.get();
+    }
+    void set_source(Source source) {
+        source_ = std::make_unique<const Source>(std::move(source));
+    }
+    // A hash of the firmware's code, to tell its C from another's; "": not checked.
+    virtual std::string firmware() const {
+        return {};
+    }
+    // Where C's near pointers of the stack's kind, and pointers of `size` bytes, point to.
+    virtual uint64_t data_address(uint64_t near) const {
+        return near;
+    }
+    virtual uint64_t pointed_to(uint64_t pointer, size_t size) const {
+        (void)size;
+        return pointer;
+    }
     // The device's own names (host/debug/names.h lists the shared ones). Unknown: nullopt with `error` empty.
     virtual std::optional<double> read_device_name(const std::string& name, std::string& error) {
         (void)name;
@@ -132,6 +158,9 @@ class DebugTarget {
         (void)value;
         return std::nullopt;
     }
+
+   private:
+    std::unique_ptr<const Source> source_;
 };
 
 }  // namespace sim::common

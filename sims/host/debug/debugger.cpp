@@ -13,7 +13,7 @@ namespace sim::common {
 
 namespace {
 
-const std::regex kTerm(R"(^\s*([^\s=!<>]+)\s*(==|!=|<=|>=|<|>)\s*(\S+)\s*$)");
+const std::regex kTerm(R"(^\s*((?:->|[^\s=!<>])+)\s*(==|!=|<=|>=|<|>)\s*(\S+)\s*$)");
 
 std::vector<std::string> split_and(const std::string& text) {
     std::vector<std::string> terms;
@@ -32,6 +32,11 @@ std::vector<std::string> split_and(const std::string& text) {
 }  // namespace
 
 std::string Debugger::where(uint64_t pc) const {
+    if (t_.source() != nullptr) {
+        if (std::string line = t_.source()->where(pc); !line.empty()) {
+            return line;
+        }
+    }
     return t_.symbols().describe(pc, t_.address_digits());
 }
 
@@ -41,7 +46,7 @@ std::string Debugger::hex(uint64_t address) const {
     return text;
 }
 
-void Debugger::validate_condition(const std::string& condition) {
+void Debugger::validate_condition(const std::string& condition, const Source::Function* in) {
     if (condition.empty()) {
         return;
     }
@@ -51,6 +56,9 @@ void Debugger::validate_condition(const std::string& condition) {
             throw DebugError("condition '" + term + "': expected NAME OP NUMBER");
         }
         std::string error;
+        if (in != nullptr && Source::has_variable(*in, m[1].str())) {
+            continue;  // to be read once it is there
+        }
         if (!read_name(t_, m[1].str(), error) && error.find("unknown name") != std::string::npos) {
             throw DebugError("condition: " + error);
         }
@@ -88,54 +96,64 @@ bool Debugger::condition_holds(const std::string& condition) {
 
 int Debugger::add_break(const std::string& target, const std::string& condition, Action action,
                         std::vector<std::string> record_names, int ignore) {
-    uint64_t pc;
-    if (const auto a = parse_number(nlohmann::json(target)); a && (target[0] == '$' || target.rfind("0x", 0) == 0)) {
-        pc = uint64_t(*a);
+    std::vector<uint64_t> pcs;
+    const size_t colon = target.rfind(':');
+    if (const auto line = colon != std::string::npos ? parse_number(nlohmann::json(target.substr(colon + 1))) : std::nullopt) {
+        const std::string name = target.substr(0, colon);
+        const Source::Function* const f = t_.source() != nullptr ? t_.source()->find(name) : nullptr;
+        if (f == nullptr) {
+            throw DebugError("break: " + (t_.source() == nullptr ? "the firmware's C is not loaded (source.load)"
+                                                                 : "no C for a function '" + name + "'"));
+        }
+        auto number = uint32_t(std::clamp(*line, 1.0, double(f->lines.size() + 1)));
+        pcs = t_.source()->stops(*f, number);
+        if (pcs.empty()) {
+            throw DebugError("break: no code belongs to line " + target.substr(colon + 1) + " of " + name + " or to one after it");
+        }
+    } else if (const auto a = parse_number(nlohmann::json(target)); a && (target[0] == '$' || target.rfind("0x", 0) == 0)) {
+        pcs = {uint64_t(*a)};
+    } else if (const Source::Function* const f = t_.source() != nullptr ? t_.source()->find(target) : nullptr) {
+        pcs = {f->address};
     } else if (const Symbol* s = t_.symbols().find(target)) {
-        pc = s->address;
+        pcs = {s->address};
     } else {
         throw DebugError("break: unknown function '" + target + "' (names lists them)");
     }
-    validate_condition(condition);
+    validate_condition(condition, t_.source() != nullptr ? t_.source()->function_at(pcs.front()) : nullptr);
 
     Breakpoint b;
     b.id = next_id_++;
-    b.pc = pc;
-    b.where = where(pc);
+    b.pcs = pcs;
+    b.where = where(pcs.front());
     b.condition = condition;
     b.action = action;
     b.record = std::move(record_names);
     b.ignore = ignore;
     breakpoints_.push_back(b);
-    t_.watch_pc(pc, true);
+    for (const uint64_t pc : pcs) {
+        t_.watch_pc(pc, true);
+    }
     return b.id;
 }
 
 int Debugger::add_watch(const std::string& name, On on, const std::string& condition, Action action,
                         std::vector<std::string> record_names) {
-    const auto mem = memory_name(t_, name);
+    const auto mem = memory_extent(t_, name);
     if (!mem) {
-        throw DebugError("watch: '" + name + "' is not a memory name (SYMBOL, SYMBOL[k], $addr)");
+        throw DebugError("watch: '" + name + "' is not a memory name (SYMBOL, SYMBOL[k], $addr; a variable that is not in a register)");
     }
     validate_condition(condition);
-
-    uint64_t size = mem->size;
-    if (mem->size == 1 && name.find('[') == std::string::npos && name[0] != '$' && name.rfind("0x", 0) != 0) {
-        if (const Symbol* s = t_.symbols().find(name)) {
-            size = s->size;
-        }
-    }
 
     Watch w;
     w.id = next_id_++;
     w.name = name;
-    w.begin = mem->address;
-    w.end = mem->address + size;
+    w.begin = mem->begin;
+    w.end = mem->end;
     w.on = on;
     w.condition = condition;
     w.action = action;
     w.record = std::move(record_names);
-    w.shadow.resize(size_t(size));
+    w.shadow.resize(size_t(mem->end - mem->begin));
     t_.peek(w.begin, w.shadow.data(), w.shadow.size());
 
     const int id = w.id;
@@ -178,11 +196,11 @@ int Debugger::add_watch(const std::string& name, On on, const std::string& condi
 bool Debugger::clear(int id) {
     for (auto it = breakpoints_.begin(); it != breakpoints_.end(); ++it) {
         if (it->id == id) {
-            const uint64_t pc = it->pc;
+            const std::vector<uint64_t> pcs = it->pcs;
             breakpoints_.erase(it);
-            const bool still =
-                std::any_of(breakpoints_.begin(), breakpoints_.end(), [pc](const Breakpoint& b) { return b.pc == pc; });
-            t_.watch_pc(pc, still);
+            for (const uint64_t pc : pcs) {
+                t_.watch_pc(pc, breaks_at(pc));
+            }
             return true;
         }
     }
@@ -194,6 +212,15 @@ bool Debugger::clear(int id) {
         }
     }
     return false;
+}
+
+std::string Debugger::where_of(int id) const {
+    const auto it = std::ranges::find(breakpoints_, id, &Breakpoint::id);
+    return it != breakpoints_.end() ? it->where : "";
+}
+
+bool Debugger::breaks_at(uint64_t pc) const {
+    return std::ranges::any_of(breakpoints_, [pc](const Breakpoint& b) { return std::ranges::contains(b.pcs, pc); });
 }
 
 void Debugger::clear_all() {
@@ -210,7 +237,7 @@ nlohmann::json Debugger::list() const {
     for (const Breakpoint& b : breakpoints_) {
         out.push_back({{"id", b.id},
                        {"kind", "break"},
-                       {"pc", b.pc},
+                       {"pc", b.pcs.front()},
                        {"where", b.where},
                        {"condition", b.condition},
                        {"action", b.action == Action::Stop ? "stop" : "record"},
@@ -267,7 +294,7 @@ bool Debugger::on_pc(uint64_t pc) {
     last_breakpoint_.reset();
     bool stop = false;
     for (Breakpoint& b : breakpoints_) {
-        if (b.pc != pc || !condition_holds(b.condition)) {
+        if (!std::ranges::contains(b.pcs, pc) || !condition_holds(b.condition)) {
             continue;
         }
         b.hits++;

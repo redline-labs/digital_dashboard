@@ -123,6 +123,33 @@ def test_its_names_are_the_simulators(study, tmp_path):
     try:
         assert "id" in j(sim.sim_break(function="most_used"))
         stop = j(sim.sim_run(seconds=1.0))
-        assert stop["reason"] == "break" and stop["where"] == "most_used"
+        assert stop["reason"] == "break" and stop["where"].startswith("most_used:")
+    finally:
+        srv.supervisor.quit("blackbox_sim")
+
+
+@needs_study
+def test_debugging_by_the_c(study):
+    at = j(re.re_worklist(limit=1))["items"][0]["at"]
+    j(re.re_annotate([{"kind": "function", "at": at, "name": "most_used"}], author="test"))
+    assert "blackbox_sim is not running" in re.re_debug()
+    srv.supervisor.launch(
+        "blackbox_sim",
+        extra_args=["--stepped", "--dump", DUMP, "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
+    )
+    try:
+        assert "not loaded" in sim.sim_step(lines=True)
+        assert j(re.re_debug())["functions"] > 20
+        where = j(sim.sim_break(function="most_used:1"))["where"]
+        stop = j(sim.sim_run(seconds=1.0))
+        assert stop["reason"] == "break" and stop["where"] == where and where.startswith("most_used:")
+        shown = j(sim.sim_source())
+        assert shown["function"] == "most_used" and f"->{shown['line']:4}  " in shown["c"]
+        variables = j(sim.sim_locals())["variables"]
+        assert any("value" in v for v in variables.values())
+        name = next(n for n, v in variables.items() if "value" in v)
+        assert j(sim.sim_print([name]))["values"][name] == variables[name]["value"]
+        after = j(sim.sim_step(lines=True, over=True))
+        assert after["reason"] == "step" and after["where"] != where
     finally:
         srv.supervisor.quit("blackbox_sim")

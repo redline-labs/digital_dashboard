@@ -43,7 +43,8 @@ class Study {
     json xrefs(const json& params);
     json export_text(const json& params);
     json import_text(const json& params);
-    // For the debugger: a table of symbols as `sim serve --symbols` reads it.
+    // For the debugger, as `sim serve --symbols` reads it: the table of symbols, and the C with where its lines and
+    // variables are (host/debug/source.h).
     json symbols(const json& params);
 
     // What was seen in the simulator: the recordings, or {only_in}: the functions that ran in that one alone
@@ -110,6 +111,7 @@ class Study {
     json fields_json(annotations::Kind kind, const std::string& key) const;
     std::vector<annotations::Edit> parse_edit(const json& edit);
     json applied(int64_t change);
+    json source() const;  // the part of symbols() that is the C
 
     decompile::Program& program_;
     const std::vector<uint32_t> roots_;

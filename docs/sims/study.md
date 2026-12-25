@@ -58,7 +58,8 @@ app_launch(app="blackbox_study")
 | `re_xrefs` | `xrefs` | Every call, read, write and use of an address, by instruction. |
 | `re_runs` | `runs`, `runs.add`, `runs.remove` | What was recorded in the simulator, below. |
 | `re_types`, `re_status` | `types`, `status` | The structs and enums and what is of them; how far it is. |
-| `app_call` | `export`, `import`, `symbols` | Files, below. |
+| `re_debug` | `symbols` | The names and the C, for the simulator's debugger, below. |
+| `app_call` | `export`, `import` | Files, below. |
 
 A place is given as an address in hex, a name, or what the C calls something
 without a name (`func_0x00c00200`, `uRam0000c85c`).
@@ -134,6 +135,47 @@ Variables on the compiler's own stack are not recorded. Recordings are kept besi
 the annotations, in `BOARD-HASH.runs`; they can be made again, so there is no undo.
 One of another firmware is refused.
 
+## Debugging by the C
+
+`symbols` writes a file for the simulator's debugger: the names, and the C with
+which instructions belong to which line and where each variable is while they run.
+The simulator reads it at the start, or while it is being served:
+
+```bash
+$sim study blackbox symbols blackbox.json
+$sim serve blackbox --symbols blackbox.json
+```
+
+An agent with both apps running calls `re_debug`, and calls it again after
+annotating. A file made from another firmware is refused.
+
+| Tool | Method | |
+|---|---|---|
+| `sim_break` | `break` | `{function: "control:47"}` stops at a line. One without code of its own is the next that has some; the answer says which. A condition can name variables: `loop->gain > 0 && error < -5`. |
+| `sim_step` | `step` | `{lines: true}` goes to the next line, into the functions it calls; with `over`, past them. Interrupts run to their return. A breakpoint on the way stops it. |
+| `sim_source` | `source` | A function's C with line numbers and the current line marked. |
+| `sim_locals` | `locals` | The current function's variables. |
+| `sim_print` | `print` | Any variable, as in C: `state.fan.target`, `readings[3]`, `*loop`. Structs whole, enums and flags by name, pointers with what they point to. |
+
+The same names work in `read`, `write`, `watch` and the values a breakpoint
+records.
+
+The C is the decompiler's, and the code was compiled from another. That shows in
+three ways:
+
+- **A variable can be `unavailable`.** The code did not keep it: it was in a
+  register that is used for something else by now, or it was never in one. It is
+  said to be unavailable, and never guessed.
+- **A global variable reads as memory has it.** Code that works on one in a
+  register stores it once, at the end. Until then the lines before seem not to have
+  changed it.
+- **A line can be missed.** Where two branches end alike, the C can have those
+  instructions once, after both; stepping through the other branch passes that line
+  by.
+
+`[k]` counts elements of the variable's type once the C is loaded. For a symbol
+without a type it counts bytes, as before.
+
 ## Where it is kept
 
 In an SQLite file for each firmware, named by the board and a hash of its code:
@@ -147,13 +189,7 @@ at once.
 thing, in order, to keep under version control and to merge. `import` reads that as
 one change.
 
-`symbols` writes the names for the debugger. The simulator then knows them in
-breakpoints, backtraces and disassembly:
-
-```bash
-$sim study blackbox symbols names.json
-$sim serve blackbox --symbols names.json
-```
+`symbols` writes the names and the C for the simulator's debugger, below.
 
 ## Behaviour worth knowing
 

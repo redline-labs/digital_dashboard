@@ -20,6 +20,7 @@ struct RunResult {
     double t = 0;
     uint64_t pc = 0;
     std::string where;
+    std::string line;       // of the firmware's C, if that is loaded
     std::optional<int> id;  // the breakpoint or watch
 
     nlohmann::json to_json() const;
@@ -40,8 +41,10 @@ class DebugSession {
     RunResult run_until(double t_seconds);
     RunResult run_for(double seconds);
     RunResult run_to_tick(uint64_t tick);
-    // `count` instructions; `over` runs a call to its return
+    // `count` instructions; `over` runs a call, or an interrupt, to its return. A breakpoint on the way stops it.
     RunResult step(int count, bool over);
+    // To where the next line of C begins, `count` times. Into the functions it calls whose C there is, unless `over`.
+    RunResult step_lines(int count, bool over);
     // runs until the current function returns
     RunResult finish();
 
@@ -55,6 +58,13 @@ class DebugSession {
    private:
     // one instruction; false when a watch or an exit stopped it
     bool step_one(RunResult* stopped);
+    // the same, with what interrupts it run to its return
+    bool step_through(RunResult* stopped);
+    // the call at the pc, and to its return
+    bool step_call(uint32_t length, RunResult* stopped);
+    // to where a call or an interrupt returns to
+    bool run_back(uint64_t pc, uint64_t stack_pointer, RunResult* stopped);
+    bool step_line(bool over, RunResult* stopped);
 
     DebugTarget& target_;
     Debugger debugger_;

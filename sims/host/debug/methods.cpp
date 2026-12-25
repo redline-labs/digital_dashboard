@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -61,7 +63,54 @@ uint64_t address_param(DebugTarget& t, const json& p, const std::string& key, ui
     return param_unsigned(p, key);
 }
 
+// The function's C with its line numbers, and a mark at the line of the pc.
+json source_text(DebugTarget& t, const std::string& name, std::optional<uint64_t> around) {
+    if (t.source() == nullptr) {
+        throw ControlError(ControlErrorReason::Failed, "the firmware's C is not loaded: `sim study BOARD symbols PATH` writes it, source.load reads it");
+    }
+    const Source& source = *t.source();
+    const auto here = source.place(t.pc());
+    const Source::Function* const f = name.empty() ? source.function_at(t.pc()) : source.find(name);
+    if (f == nullptr) {
+        throw ControlError(ControlErrorReason::BadParams, name.empty() ? "the pc is in no function there is C for" : "no C for a function '" + name + "'");
+    }
+    const uint32_t line = here && here->function == f ? here->statement->line : 0;
+    size_t first = 1;
+    size_t last = f->lines.size();
+    if (around && line != 0) {
+        first = line > *around ? size_t(line - *around) : 1;
+        last = size_t(std::min<uint64_t>(last, line + *around));
+    }
+    std::string text;
+    for (size_t k = first; k <= last; k++) {
+        char number[16];
+        std::snprintf(number, sizeof number, "%s%4zu  ", k == line ? "->" : "  ", k);
+        text += number + f->lines[k - 1] + "\n";
+    }
+    json out{{"function", f->name}, {"address", f->address}, {"c", text}};
+    if (line != 0) {
+        out["line"] = line;
+    }
+    return out;
+}
+
 }  // namespace
+
+void load_source(DebugTarget& target, const std::vector<std::string>& paths) {
+    for (const std::string& path : paths) {
+        if (!path.ends_with(".json")) {
+            continue;
+        }
+        Source source = Source::load(path);
+        if (source.empty()) {
+            continue;
+        }
+        if (!target.firmware().empty() && source.firmware() != target.firmware()) {
+            throw std::runtime_error(path + ": it is the C of another firmware");
+        }
+        target.set_source(std::move(source));
+    }
+}
 
 void register_debug_methods(agent_control::Dispatcher& dispatcher, DebugSession& s, const ServerHooks& hooks,
                             DebugMethodsOptions o) {
@@ -104,9 +153,18 @@ void register_debug_methods(agent_control::Dispatcher& dispatcher, DebugSession&
               }
               return s.run_for(optional_real(p, "seconds").value_or(0.1)).to_json();
           });
-    d.add("step", "{count=1, over=false}: instructions (over: a call runs to its return)", [&s](const json& p) {
-        return s.step(int(optional_unsigned(p, "count").value_or(1)), p.value("over", false)).to_json();
-    });
+    d.add("step", "{count=1, over=false, lines=false}: instructions, or lines of the C (over: a call runs to its return)",
+          [&s, &t](const json& p) {
+              const int count = int(optional_unsigned(p, "count").value_or(1));
+              const bool over = p.value("over", false);
+              if (!p.value("lines", false)) {
+                  return s.step(count, over).to_json();
+              }
+              if (t.source() == nullptr) {
+                  throw ControlError(ControlErrorReason::Failed, "step: the firmware's C is not loaded (source.load)");
+              }
+              return s.step_lines(count, over).to_json();
+          });
     d.add("finish", "run until the current function returns", [&s](const json&) { return s.finish().to_json(); });
     d.add("reset", "power-on reset (breakpoints and watches stay)", [&t, status, reset = o.reset](const json&) {
         if (reset) {
@@ -136,13 +194,54 @@ void register_debug_methods(agent_control::Dispatcher& dispatcher, DebugSession&
     });
 
     // ------------------------------------------------------------------ debugger
-    d.add("break", "{function | pc, condition?, action=stop|record, record?: [names], ignore?}", [&dbg](const json& p) {
+    d.add("source.load", "{path}: the firmware's C and its names, as `sim study BOARD symbols` writes them", [&t](const json& p) {
+        const std::string path = param_string(p, "path");
+        try {
+            const Source* const before = t.source();
+            load_source(t, {path});
+            if (t.source() == before) {
+                throw ControlError(ControlErrorReason::Failed, path + ": there is no C in it");
+            }
+        } catch (const std::runtime_error& e) {
+            throw ControlError(ControlErrorReason::Failed, e.what());
+        }
+        return json{{"path", path}, {"functions", t.source()->size()}};
+    });
+    d.add("source", "{function?, around?}: a function's C with line numbers, by default the pc's with its line marked; around: only so many lines about it",
+          [&t](const json& p) { return source_text(t, p.value("function", ""), optional_unsigned(p, "around")); });
+    d.add("locals", "the variables of the function at the pc, as its C has them, and where nothing holds one, that", [&t, &dbg](const json&) {
+        if (t.source() == nullptr) {
+            throw ControlError(ControlErrorReason::Failed, "locals: the firmware's C is not loaded (source.load)");
+        }
+        return json{{"where", dbg.where(t.pc())}, {"variables", t.source()->variables(t)}};
+    });
+    d.add("print", "{names: [...]}: variables as C has them: a.b, a[3], p->x, *p; structs whole, enums by name", [&t](const json& p) {
+        if (t.source() == nullptr) {
+            throw ControlError(ControlErrorReason::Failed, "print: the firmware's C is not loaded (source.load)");
+        }
+        json values = json::object();
+        json errors = json::object();
+        for (const std::string& n : string_list(p, "names")) {
+            std::string error;
+            if (const auto v = t.source()->evaluate(t, n, error)) {
+                values[n] = t.source()->show(t, *v);
+            } else {
+                errors[n] = error.empty() ? n + ": no variable of that name" : error;
+            }
+        }
+        json out{{"values", values}};
+        if (!errors.empty()) {
+            out["errors"] = errors;
+        }
+        return out;
+    });
+    d.add("break", "{function (NAME, or NAME:LINE of its C) | pc, condition?, action=stop|record, record?: [names], ignore?}", [&dbg](const json& p) {
         const std::string target = p.contains("function") ? param_string(p, "function") : param_string(p, "pc");
         const auto action = p.value("action", "stop") == "record" ? Debugger::Action::Record : Debugger::Action::Stop;
         try {
             const int id = dbg.add_break(target, p.value("condition", ""), action, string_list(p, "record"),
                                          int(optional_unsigned(p, "ignore").value_or(0)));
-            return json{{"id", id}};
+            return json{{"id", id}, {"where", dbg.where_of(id)}};
         } catch (const DebugError& e) {
             throw ControlError(ControlErrorReason::BadParams, e.what());
         }

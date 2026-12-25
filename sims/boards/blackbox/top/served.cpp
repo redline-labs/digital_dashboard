@@ -42,6 +42,7 @@ BlackboxServed::BlackboxServed(BlackboxOptions options) : options_(std::move(opt
         symbols.merge(common::Symbols::load_any(path));
     }
     target_ = std::make_unique<BlackboxTarget>(*box_, std::move(symbols));
+    common::load_source(*target_, options_.symbols);
     session_ = std::make_unique<common::DebugSession>(*target_);
     port_.owner = this;
     box_->can_bus.attach(port_);

@@ -87,11 +87,37 @@ def sim_run(
 
 
 def sim_step(
-    count: Annotated[int, Field(ge=1, le=100000, description="Instructions to execute.")] = 1,
+    count: Annotated[int, Field(ge=1, le=100000, description="Instructions, or lines, to execute.")] = 1,
     over: Annotated[bool, Field(description="Run a call (JSR/BSR; bl) through to its return.")] = False,
+    lines: Annotated[bool, Field(description="By lines of the firmware's C, which re_debug loads.")] = False,
 ) -> str:
-    """Execute instructions one at a time (stepped mode)."""
-    return sim("step", {"count": count, "over": over})
+    """Execute instructions, or lines of C, one at a time (stepped mode). Interrupts on the way run to their return when
+    stepping by lines or over calls; a breakpoint anywhere on the way stops it."""
+    return sim("step", {"count": count, "over": over, "lines": lines}, timeout_ms=60_000)
+
+
+def sim_source(
+    function: Annotated[str | None, Field(description="Default: the one at the pc.")] = None,
+    around: Annotated[int | None, Field(ge=0, description="Only so many lines before and after the pc's.")] = None,
+) -> str:
+    """A function's C with its line numbers, and an arrow at the line the pc is in. Needs the C loaded (re_debug)."""
+    return sim("source", {"function": function, "around": around})
+
+
+def sim_locals() -> str:
+    """The variables of the function at the pc as its C names them. One that is `unavailable` is in no register and not on
+    the stack at this instruction: step on, or look a line earlier. Needs the C loaded (re_debug)."""
+    return sim("locals")
+
+
+def sim_print(
+    names: Annotated[
+        list[str], Field(min_length=1, description="As in C: state, readings[3], loop->gain, *loop; a local of the function at the pc.")
+    ],
+) -> str:
+    """Variables as their types have them: structs whole, flags and enums by name, pointers with what they point to. A
+    global that the code keeps in a register for a while reads as memory has it. Needs the C loaded (re_debug)."""
+    return sim("print", {"names": names})
 
 
 def sim_finish() -> str:
@@ -205,14 +231,15 @@ def sim_signals(filter: Annotated[str | None, Field(description="A substring of 
 
 
 def sim_break(
-    function: Annotated[str | None, Field(description="A firmware function name (sim_names lists them).")] = None,
+    function: Annotated[str | None, Field(description="A firmware function name (sim_names lists them), or with its C loaded (re_debug) a line of it: 'control:47'.")] = None,
     pc: Annotated[str | None, Field(description="Or an address, '0xA99C' / '0x00100108'.")] = None,
     condition: Annotated[str | None, Field(description="NAME OP NUMBER [&& ...].")] = None,
     action: Annotated[Literal["stop", "record"], Field(description="Stop, or record and carry on.")] = "stop",
     record: Annotated[list[str] | None, Field(description="Names to record at each hit.")] = None,
     ignore: Annotated[int, Field(ge=0, description="Hits to pass before stopping.")] = 0,
 ) -> str:
-    """A breakpoint or tracepoint at a function's entry or an address. Returns its id."""
+    """A breakpoint or tracepoint at a function's entry, a line of its C or an address. Returns its id, and where it is: a
+    line without code of its own is the next that has some. A condition may name the function's variables."""
     return sim(
         "break",
         {"function": function, "pc": pc, "condition": condition, "action": action, "record": record,
@@ -322,6 +349,9 @@ TOOLS = (
     sim_status,
     sim_run,
     sim_step,
+    sim_source,
+    sim_locals,
+    sim_print,
     sim_finish,
     sim_pause,
     sim_continue,

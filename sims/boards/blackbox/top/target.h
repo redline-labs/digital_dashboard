@@ -58,6 +58,9 @@ class BlackboxTarget final : public common::DebugTarget {
     bool stepped() const override {
         return stepped_;
     }
+    bool interrupted() const override {
+        return interrupted_;
+    }
     void clear_exit() override;
     void reset() override;
 
@@ -69,6 +72,11 @@ class BlackboxTarget final : public common::DebugTarget {
     const common::Symbols& symbols() const override {
         return symbols_;
     }
+    std::string firmware() const override {
+        return firmware_;
+    }
+    uint64_t data_address(uint64_t near) const override;
+    uint64_t pointed_to(uint64_t pointer, size_t size) const override;
     std::optional<double> read_device_name(const std::string& name, std::string& error) override;
     std::optional<std::string> write_device_name(const std::string& name, const nlohmann::json& value) override;
 
@@ -83,6 +91,7 @@ class BlackboxTarget final : public common::DebugTarget {
     Blackbox& b_;
     common::Symbols symbols_;
     bool stepped_ = false;
+    bool interrupted_ = false;
     const std::string firmware_ = firmware_hash(b_.soc.m.core());  // as it was loaded
     std::unique_ptr<c166::Recorder> recorder_;                     // once asked for
 };

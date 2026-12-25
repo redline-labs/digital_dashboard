@@ -66,7 +66,7 @@ constexpr std::array<Row, 15> kMethods{{
     {"import", &Study::import_text, MethodKind::kMutating, "", kImport,
      "{path, author, reason?, replace_confirmed?}: what an export wrote, as one change"},
     {"symbols", &Study::symbols, MethodKind::kMutating, "path", kPath,
-     "{path}: the names for the debugger, for `sim serve BOARD --symbols`"},
+     "{path}: the names and the C for the debugger, for `sim serve BOARD --symbols` or its method source.load"},
 }};
 static_assert(std::ranges::all_of(kMethods, [](const Row& r) {
     return r.word.empty() || std::ranges::find(r.parameters, r.word) != r.parameters.end();

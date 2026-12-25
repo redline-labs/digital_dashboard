@@ -9,6 +9,8 @@ the board's simulator (blackbox_sim) is a separate app, and the two go well toge
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
@@ -182,7 +184,25 @@ def re_runs(
     return answer(f"runs.{action}", {"name": name, "path": path})
 
 
-TOOLS = (re_status, re_worklist, re_function, re_annotate, re_undo, re_history, re_search, re_xrefs, re_types, re_runs)
+def re_debug() -> str:
+    """Gives the running simulator of the same board the firmware's names and C as they are now, so that it can be
+    debugged by them: sim_break(function="control:47"), sim_step(lines=True), sim_source, sim_locals, sim_print. Again
+    after re_annotate, for the lines may have moved; breakpoints stay at their instructions."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="redline-re-") as directory:
+            path = str(Path(directory) / "source.json")
+            ask("symbols", {"path": path})
+            study = next(app for app in _server["running"]() if app in STUDIES)
+            simulator = study.removesuffix("_study") + "_sim"
+            if simulator not in _server["running"]():
+                raise LaunchError(f'{simulator} is not running. Call app_launch(app="{simulator}") first.')
+            loaded = _server["call"](simulator, "source.load", {"path": path, "_timeout_ms": TIMEOUT_MS})
+            return json.dumps({"functions": loaded["functions"], "loaded_into": simulator}, indent=2)
+    except (AgentError, LaunchError, OSError) as exc:
+        return _server["fail"](exc)
+
+
+TOOLS = (re_status, re_worklist, re_function, re_annotate, re_undo, re_history, re_search, re_xrefs, re_types, re_runs, re_debug)
 
 
 def register(mcp, call, fail, running) -> None:

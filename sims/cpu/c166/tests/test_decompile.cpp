@@ -24,9 +24,9 @@ std::string without_space(std::string text) {
     return text;
 }
 
-// The function at kAt, with what `declare` says first.
+// The function at kAt, with what `declare` says first; its C as it is printed.
 template <class F>
-decompile::Function function_of(const std::vector<uint16_t>& words, F&& declare) {
+decompile::Function printed(const std::vector<uint16_t>& words, F&& declare) {
     c166::Program program(kLanguage, kPages,
                           [&words](uint32_t address, uint8_t& value) {
                               const uint32_t k = address - kAt;
@@ -40,8 +40,13 @@ decompile::Function function_of(const std::vector<uint16_t>& words, F&& declare)
     declare(decompiler);
     decompile::Function first = decompiler.decompile(kAt);
     CHECK_EQ(decompiler.decompile(kAt).c, first.c);  // it leaves nothing behind
-    first.c = without_space(first.c);
     return first;
+}
+template <class F>
+decompile::Function function_of(const std::vector<uint16_t>& words, F&& declare) {
+    decompile::Function f = printed(words, declare);
+    f.c = without_space(f.c);
+    return f;
 }
 std::string c_of(const std::vector<uint16_t>& words, const std::map<uint32_t, std::string>& names = {}) {
     return function_of(words, [&names](decompile::Decompiler& d) {
@@ -319,4 +324,138 @@ TEST(no_code_is_an_error_and_not_a_crash) {
         return;
     }
     says(c, "halt_baddata()");
+}
+
+namespace {
+constexpr auto kNothing = [](decompile::Decompiler&) {};
+
+// The code of the statements that print `text`, each "first-last" from the function's start, "~" behind one that is no
+// place to stop.
+std::string code_of(const decompile::Function& f, const std::string& text) {
+    std::vector<std::string> lines{""};
+    for (const char c : f.c) {
+        if (c == '\n') {
+            lines.emplace_back();
+        } else {
+            lines.back() += c;
+        }
+    }
+    std::string out;
+    for (const decompile::Statement& s : f.statements) {
+        if (lines.at(s.line - 1).contains(text)) {
+            out += (out.empty() ? "" : " ") + std::to_string(s.code.first - kAt) + "-" + std::to_string(s.code.last - kAt) +
+                   (s.start ? "" : "~");
+        }
+    }
+    return out;
+}
+// Where a variable is at an instruction: "r8", "r8 r9", "r0+2", or "".
+std::string place_of(const decompile::Function& f, const std::string& name, uint32_t at) {
+    std::string out;
+    for (const decompile::Local& l : f.locals) {
+        for (const decompile::Holder& h : l.holders) {
+            if (l.name != name || !std::ranges::any_of(h.code, [at](const decompile::Range& r) {
+                    return r.first <= kAt + at && kAt + at <= r.last;
+                })) {
+                continue;
+            }
+            out += out.empty() ? "" : ", ";
+            for (const std::string& r : h.registers) {
+                out += (r == h.registers.front() ? "" : " ") + r;
+            }
+            if (!h.stack.empty()) {
+                out += h.stack + "+" + std::to_string(h.offset);
+            }
+        }
+    }
+    return out;
+}
+}  // namespace
+
+TEST(a_line_ends_where_its_value_is_stored) {
+    // MOV R4, 885Ch; ADD R4, #3E8h; MOV 8866h, R4; RETS
+    const decompile::Function f = printed({0xF4F2, 0x885C, 0xF406, 0x03E8, 0xF4F6, 0x8866, 0x00DB}, [](decompile::Decompiler& d) {
+        d.declare_data(0xC85C, "in", "uint16_t");
+        d.declare_data(0xC866, "out", "uint16_t");
+    });
+    CHECK_EQ(code_of(f, "out = in + 1000;"), "0-11");
+    CHECK_EQ(code_of(f, "return;"), "12-13");
+}
+
+TEST(a_line_ends_at_the_store_also_when_the_value_is_used_again) {
+    // MOV R4, 8866h; SUB R4, #1; MOV 8866h, R4; CMP R4, #0; JMPR cc_Z, end; MOV 8868h, R8; end: RETS
+    const decompile::Function f = printed({0xF4F2, 0x8866, 0xF426, 0x0001, 0xF4F6, 0x8866, 0x4048, 0x022D, 0xF8F6, 0x8868, 0x00DB},
+                                          [](decompile::Decompiler& d) { d.declare_data(0xC866, "left", "uint16_t"); });
+    CHECK_EQ(code_of(f, "left = left - 1;"), "0-11");  // not 0-7, where it is only worked out
+    CHECK_EQ(code_of(f, "if (left != 0)"), "12-15");
+}
+
+TEST(a_condition_in_two_parts_is_one_place_to_stop) {
+    // CMP R8, #0; JMPR cc_Z, end; CMP R9, #0; JMPR cc_Z, end; MOV 8866h, R8; end: RETS
+    const decompile::Function f = printed({0x8048, 0x042D, 0x9048, 0x022D, 0xF8F6, 0x8866, 0x00DB}, kNothing);
+    CHECK_EQ(code_of(f, "&&"), "0-3 4-7~");
+    CHECK_EQ(code_of(f, " = param_1;"), "8-11");
+    CHECK_EQ(code_of(f, "return;"), "12-13");
+}
+
+TEST(a_variable_is_followed_into_another_register) {
+    // PUSH R13; MOV R13, R8; CALLS helper; ADD R4, R13; POP R13; RETS
+    const decompile::Function f = printed({0xFDEC, 0xD8F0, 0xC0DA, 0x2000, 0x4D00, 0xFDFC, 0x00DB}, kNothing);
+    CHECK_EQ(place_of(f, "param_1", 0), "r8");
+    CHECK_EQ(place_of(f, "param_1", 4), "r8");
+    CHECK_EQ(place_of(f, "param_1", 8), "r13");   // the call may have changed r8
+    CHECK_EQ(place_of(f, "param_1", 10), "r13");
+    CHECK_EQ(place_of(f, "param_1", 12), "");     // r13 is the caller's again
+}
+
+TEST(a_register_with_the_value_from_before_does_not_hold_the_variable) {
+    // MOV R10, R8; CMP R10, R9; JMPR cc_SGE, +1; MOV R10, R9; MOV R4, R10; RETS
+    const decompile::Function f = printed({0xA8F0, 0xA940, 0x01DD, 0xA9F0, 0x4AF0, 0x00DB}, kNothing);
+    says(f.c, "param_1 = param_2;");
+    CHECK_EQ(place_of(f, "param_1", 2), "r8");
+    CHECK_EQ(place_of(f, "param_1", 8), "r10");  // r8 has the first one still
+    CHECK_EQ(place_of(f, "param_2", 8), "r9");
+}
+
+TEST(a_value_in_two_registers_has_the_low_one_first) {
+    // CALLS helper; MOV 8866h, R4; MOV 8868h, R5; RETS
+    const decompile::Function f = printed({0xC0DA, 0x2000, 0xF4F6, 0x8866, 0xF5F6, 0x8868, 0x00DB}, [](decompile::Decompiler& d) {
+        d.declare_function(0xC0'2000, "helper", "uint32_t helper(void)");
+        d.declare_data(0xC866, "low", "uint16_t");
+        d.declare_data(0xC868, "high", "uint16_t");
+    });
+    CHECK_EQ(f.locals.size(), 1U);
+    CHECK_EQ(place_of(f, f.locals.at(0).name, 0), "");
+    CHECK_EQ(place_of(f, f.locals.at(0).name, 4), "r4 r5");
+}
+
+TEST(a_variable_on_the_stack_moves_with_the_pointer) {
+    // SUB R0, #2; MOV [R0], R8; MOV R8, R0; CALLS helper; MOV R4, [R0]; ADD R0, #2; RETS
+    const decompile::Function f = printed({0x0228, 0x80B8, 0x80F0, 0xC0DA, 0x2000, 0x40A8, 0x0208, 0x00DB}, kNothing);
+    const auto it = std::ranges::find_if(f.locals, [](const decompile::Local& l) { return l.place.starts_with("stack"); });
+    CHECK(it != f.locals.end());
+    if (it != f.locals.end()) {
+        CHECK_EQ(place_of(f, it->name, 0), "r0+-2");
+        CHECK_EQ(place_of(f, it->name, 4), "r0+0");
+        CHECK_EQ(place_of(f, it->name, 14), "r0+-2");
+    }
+}
+
+TEST(what_a_type_is_made_of) {
+    function_of({0x00DB}, [](decompile::Decompiler& d) {
+        using Kind = decompile::Type::Kind;
+        d.add_types({{"pair_t", "struct pair_t { uint8_t low; int16_t list[3]; };"}, {"MODE", "enum MODE { OFF = 0, ON = 4 };"}});
+        const decompile::Type pair = d.describe("pair_t");
+        CHECK(pair.kind == Kind::Struct && pair.members.size() == 2);
+        CHECK_EQ(pair.members.at(1).name, "list");
+        CHECK_EQ(pair.members.at(1).offset, 2U);
+        const decompile::Type list = d.describe(pair.members.at(1).type);
+        CHECK(list.kind == Kind::Array && list.count == 3 && list.of == "int16_t");
+        CHECK(d.describe("int16_t").kind == Kind::Signed);
+        const decompile::Type mode = d.describe("MODE");
+        CHECK(mode.kind == Kind::Enum && mode.values.size() == 2);
+        const decompile::Type pointer = d.describe("pair_t *");
+        CHECK(pointer.kind == Kind::Pointer && pointer.of == "pair_t");
+        CHECK(refusal([&] { (void)d.describe("missing_t"); }) != "");
+    });
 }

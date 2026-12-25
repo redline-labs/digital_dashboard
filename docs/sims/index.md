@@ -76,6 +76,8 @@ with several names them (`can: {CAN1: {name: can0}, CAN2: off}`).
 Every simulator also has the same debugger (`sims/host/debug`), reached through
 its agent methods and the MCP `sim_*` tools:
 - running and stepping: `run`, `step` (and over a call), `finish`;
+- by the firmware's C, where there is one for it: stopping at a line, stepping by lines, variables by name and
+  type (see [sim study](study.html#debugging-by-the-c));
 - stopping: breakpoints by function or address, watches on memory (stopping or recording), with conditions;
 - reading: values by name (registers, symbols at 8, 16 or 32 bits or as a float, addresses, and the device's own names), registers, disassembly from the same tables the CPU executes, a backtrace, memory;
 - snapshots of the whole device;

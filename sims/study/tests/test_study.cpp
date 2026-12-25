@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -546,4 +547,30 @@ TEST(names_for_the_debugger) {
     CHECK_EQ(symbols[1]["address"], kHelper);
     CHECK_EQ(symbols[1]["size"], 8);
     CHECK_EQ(symbols[1]["kind"], "function");
+}
+
+TEST(the_c_for_the_debugger) {
+    Fixture s;
+    s.annotate({kNameHelper, kNameInput});
+    s("symbols", {{"path", s.file("symbols.json")}});
+    const json file = json::parse(slurp(s.file("symbols.json")));
+    CHECK_EQ(file["firmware"], kFirmware.hash);
+    CHECK_EQ(file["data"], (json{{0xC85C, "input", file["data"][0][2]}}));
+    CHECK(file["types"].contains(file["data"][0][2].get<std::string>()));
+    const auto task = std::ranges::find(file["functions"], json(kTask), [](const json& f) { return f["address"]; });
+    CHECK(task != file["functions"].end());
+    if (task == file["functions"].end()) {
+        return;
+    }
+    CHECK_EQ((*task)["code"], (json{{kTask, kTask + 13}}));
+    std::istringstream c((*task)["c"].get<std::string>());
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(c, line);) {
+        lines.push_back(line);
+    }
+    CHECK(!lines.at(0).empty());  // its lines count from the first that says something
+    for (const json& statement : (*task)["statements"]) {
+        const std::string& line = lines.at(statement[2].get<size_t>() - 1);
+        says(line, statement[0] == kTask ? "scaled(input)" : "return;");
+    }
 }

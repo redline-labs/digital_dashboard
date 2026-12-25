@@ -65,6 +65,25 @@ const char* kind_text(Reference::Kind kind) {
 }
 
 // "FUNCTION/REST": the keys of what is inside a function
+const char* kind_text(decompile::Type::Kind kind) {
+    using K = decompile::Type::Kind;
+    switch (kind) {
+        case K::Unknown: return "unknown";
+        case K::Void: return "void";
+        case K::Bool: return "bool";
+        case K::Signed: return "signed";
+        case K::Unsigned: return "unsigned";
+        case K::Float: return "float";
+        case K::Enum: return "enum";
+        case K::Pointer: return "pointer";
+        case K::Array: return "array";
+        case K::Struct: return "struct";
+        case K::Union: return "union";
+        case K::Code: return "code";
+    }
+    return "?";
+}
+
 std::pair<uint32_t, std::string> split_key(const std::string& key) {
     const size_t slash = key.find('/');
     const auto function = parse_address(key.substr(0, slash));
@@ -1306,6 +1325,96 @@ json Study::import_text(const json& params) {
                                 [this](const Annotations& a) { return check(a); }));
 }
 
+json Study::source() const {
+    const auto range = [](const decompile::Range& r) { return json::array({r.first, r.last}); };
+    std::vector<std::string> wanted;  // types, and then what those are made of
+
+    json data = json::array();
+    for (const auto& [address, t] : things_) {
+        if (t.kind != Kind::Data) {
+            continue;
+        }
+        const std::string key = address_key(address);
+        std::string type = value_of(Kind::Data, key, "type");
+        if (t.name.empty() && type.empty()) {
+            continue;
+        }
+        type = type.empty() ? "undefined2" : type;
+        data.push_back({address, t.name.empty() ? "DAT_" + key : t.name, type});
+        wanted.push_back(type);
+    }
+
+    json functions = json::array();
+    for (const auto& [address, a] : analyses_) {
+        if (!a.error.empty()) {
+            continue;
+        }
+        const decompile::Function f = decompiler_->decompile(address);
+        // It starts with empty lines, and its lines count from there.
+        const size_t skipped = std::min(f.c.find_first_not_of('\n'), f.c.size());
+        json statements = json::array();
+        for (const decompile::Statement& s : f.statements) {
+            statements.push_back({s.code.first, s.code.last, s.line - uint32_t(skipped), s.start});
+        }
+        json variables = json::array();
+        for (const decompile::Local& l : f.locals) {
+            json holders = json::array();
+            for (const decompile::Holder& h : l.holders) {
+                json holder{{"code", json::array()}};
+                std::ranges::transform(h.code, std::back_inserter(holder["code"]), range);
+                if (h.stack.empty()) {
+                    holder["registers"] = h.registers;
+                } else {
+                    holder["stack"] = h.stack;
+                    holder["offset"] = h.offset;
+                }
+                holders.push_back(std::move(holder));
+            }
+            variables.push_back({{"name", l.name}, {"type", l.type}, {"parameter", l.parameter}, {"holders", std::move(holders)}});
+            wanted.push_back(l.type);
+        }
+        json code = json::array();
+        std::ranges::transform(f.code, std::back_inserter(code), range);
+        const std::string name = value_of(Kind::Function, address_key(address), "name");
+        std::string c = f.c.substr(skipped);
+        c.resize(c.find_last_not_of('\n') + 1);
+        functions.push_back({{"address", address}, {"name", name.empty() ? std::format("func_0x{:08x}", address) : name},
+                             {"c", std::move(c)}, {"code", std::move(code)}, {"statements", std::move(statements)}, {"variables", std::move(variables)}});
+    }
+
+    json types = json::object();
+    while (!wanted.empty()) {
+        const std::string name = std::move(wanted.back());
+        wanted.pop_back();
+        if (types.contains(name)) {
+            continue;
+        }
+        decompile::Type t;
+        try {
+            t = decompiler_->describe(name);
+        } catch (const std::runtime_error&) {
+            continue;  // so many bytes of nothing that has a name; the debugger says that it does not know it
+        }
+        json& type = types[name] = {{"kind", kind_text(t.kind)}, {"size", t.size}};
+        if (!t.of.empty()) {
+            type["of"] = t.of;
+            wanted.push_back(t.of);
+        }
+        if (t.kind == decompile::Type::Kind::Array) {
+            type["count"] = t.count;
+        }
+        for (const decompile::Type::Member& m : t.members) {
+            type["members"].push_back({m.name, m.type, m.offset});
+            wanted.push_back(m.type);
+        }
+        for (const auto& [value_name, value] : t.values) {
+            type["values"].push_back(json::array({value_name, value}));
+        }
+    }
+    return {{"firmware", store_.firmware().hash}, {"data", std::move(data)}, {"functions", std::move(functions)},
+            {"types", std::move(types)}};
+}
+
 json Study::symbols(const json& params) {
     refresh();
     analyse_all();
@@ -1330,8 +1439,11 @@ json Study::symbols(const json& params) {
                         {"comment", value_of(t.kind, address_key(address), "comment")}});
     }
     const size_t count = list.size();
-    write_file(path, json{{"symbols", std::move(list)}}.dump(1) + "\n");
-    return {{"path", path}, {"symbols", count}};
+    json out = source();
+    const size_t functions = out["functions"].size();
+    out["symbols"] = std::move(list);
+    write_file(path, out.dump() + "\n");
+    return {{"path", path}, {"symbols", count}, {"functions", functions}};
 }
 
 }  // namespace sim::study

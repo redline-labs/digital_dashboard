@@ -538,7 +538,10 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     tree; knows no core
   study/            both of those for an agent and the command line, with what
                     the simulator was recorded doing: sim study blackbox, the
-                    re_* MCP tools -- docs/sims/study.md
+                    re_* MCP tools -- docs/sims/study.md. What it writes for the
+                    debugger (host/debug/source.h) has the C with its lines and
+                    where each variable is; a variable nothing holds is said to
+                    be unavailable, never guessed
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
                     plumbing; a board plugs in as a ServedBoard. debug/ is

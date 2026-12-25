@@ -97,9 +97,9 @@ code as C, with all that is known of it applied, to the re_* tools (it needs the
 same BLACKBOX_DUMP). re_worklist says what is left; re_function shows a function,
 who uses it and what it uses; re_annotate names and types things, all of a batch
 or none; re_undo takes a change back. Say on what evidence. To make sure of a
-guess, run blackbox_sim beside it: app_call(app="blackbox_study",
-method="symbols", params={"path": p}) writes the names, and the simulator takes
-them with extra_args ["--symbols", p], so sim_break and sim_backtrace know them.
+guess, run blackbox_sim beside it (extra_args ["--stepped"]) and call re_debug:
+the simulator then has the names and the C, for sim_break(function="NAME:LINE"),
+sim_step(lines=True), sim_source, sim_locals and sim_print.
 What the firmware really does tells more than its code: sim_profile(start), do
 one thing with the box, sim_profile(save, path), then re_runs(action="add",
 name="that thing", path). re_function and re_xrefs then show it beside the C.

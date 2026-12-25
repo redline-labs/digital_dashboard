@@ -13,6 +13,7 @@ add_library(sim_host STATIC
     debug/methods.cpp
     debug/names.cpp
     debug/session.cpp
+    debug/source.cpp
     debug/symbols.cpp
 )
 # Included as "host/server.h".
@@ -40,6 +41,11 @@ add_project_test(TARGET sim_host_test_channel_config LABELS sim_host unit)
 add_executable(sim_host_test_candump tests/test_candump.cpp)
 target_link_libraries(sim_host_test_candump PRIVATE sim_host mctest)
 add_project_test(TARGET sim_host_test_candump LABELS sim_host unit)
+
+# Debugging by the lines and variables of a firmware's C, over a CPU made up for it.
+add_executable(sim_host_test_source tests/test_source.cpp)
+target_link_libraries(sim_host_test_source PRIVATE sim_host mctest)
+add_project_test(TARGET sim_host_test_source LABELS sim_host unit)
 
 # A simulated device's Ethernet reaching the host: a gateway on a private subnet (ARP, DHCP, echo, TCP to the
 # device) and host ports forwarded through it. Workstation only, like everything under sims/.

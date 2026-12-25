@@ -57,6 +57,27 @@ std::optional<MemoryName> memory_name(const DebugTarget& target, const std::stri
     return out;
 }
 
+std::optional<Extent> memory_extent(DebugTarget& target, const std::string& name) {
+    if (target.source() != nullptr) {
+        std::string error;
+        if (const auto v = target.source()->evaluate(target, name, error)) {
+            return v->address ? std::optional(Extent{*v->address, *v->address + v->bytes.size()}) : std::nullopt;
+        }
+        if (!error.empty()) {
+            return std::nullopt;
+        }
+    }
+    const auto mem = memory_name(target, name);
+    if (!mem) {
+        return std::nullopt;
+    }
+    uint64_t size = mem->size;
+    if (const Symbol* const s = target.symbols().find(name); s != nullptr) {
+        size = s->size;  // the name alone is all of it
+    }
+    return Extent{mem->address, mem->address + size};
+}
+
 std::optional<double> read_name(DebugTarget& target, const std::string& name, std::string& error) {
     if (name == "t") {
         return target.seconds();
@@ -69,6 +90,18 @@ std::optional<double> read_name(DebugTarget& target, const std::string& name, st
     }
     if (!error.empty()) {
         return std::nullopt;
+    }
+    if (target.source() != nullptr) {
+        if (const auto value = target.source()->evaluate(target, name, error)) {
+            const auto number = target.source()->number(target, *value);
+            if (!number) {
+                error = name + ": a " + value->type + " is not a number; name a part of it";
+            }
+            return number;
+        }
+        if (!error.empty()) {
+            return std::nullopt;
+        }
     }
     if (const auto mem = memory_name(target, name)) {
         uint8_t bytes[4] = {};
@@ -99,6 +132,26 @@ std::string set_name(DebugTarget& target, const std::string& name, const nlohman
             return name + ": expected a number";
         }
         return target.write_register(name, uint64_t(*v)) ? "" : name + ": not writable";
+    }
+    if (target.source() != nullptr) {
+        std::string error;
+        if (const auto known = target.source()->evaluate(target, name, error)) {
+            if (!allow_write) {
+                return name + ": memory writes need --allow-write";
+            }
+            if (!known->address) {
+                return name + ": it is in a register; write that";
+            }
+            const auto v = parse_number(value);
+            const auto bytes = v ? target.source()->bytes_of(target, known->type, *v) : std::nullopt;
+            if (!bytes) {
+                return name + ": expected a number that fits a " + known->type;
+            }
+            return target.poke(*known->address, bytes->data(), bytes->size()) ? "" : name + ": not writable";
+        }
+        if (!error.empty()) {
+            return error;
+        }
     }
     if (const auto mem = memory_name(target, name)) {
         if (!allow_write) {

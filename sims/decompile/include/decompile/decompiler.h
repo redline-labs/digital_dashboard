@@ -40,6 +40,22 @@ struct Reference {
     auto operator<=>(const Reference&) const = default;
 };
 
+// Some of the code of a line of the C: the instructions up to one that completes what it says.
+struct Statement {
+    uint32_t line = 0;  // from 1
+    Range code{};
+    bool start = true;  // not if only more of the same line comes before it: the "b" of "a && b"
+};
+
+// Where a variable is while the program is about to run one of these instructions: in registers, the low part first, or
+// that far from what the stack pointer holds then.
+struct Holder {
+    std::vector<Range> code;
+    std::vector<std::string> registers;
+    std::string stack;
+    int32_t offset = 0;
+};
+
 struct Local {
     std::string name;
     std::string type;
@@ -47,6 +63,8 @@ struct Local {
     // that sets it, size), "stack:FFFA:2", or for one without storage "hash:1F00000012AB@C00210:2".
     std::string place;
     bool parameter = false;  // named and typed by the prototype
+    // Empty where nothing holds it as it is written. One in the stack is there before it was given a value, too.
+    std::vector<Holder> holders;
 };
 
 struct Function {
@@ -54,12 +72,29 @@ struct Function {
     std::vector<Local> locals;
     std::vector<Reference> references;   // in order, each once
     std::vector<Range> code;             // its instructions, in order
+    std::vector<Statement> statements;   // in the order of the code
     std::vector<std::string> parameters;  // their types, as expect_parameters takes them
     // Registers that a call may change by the convention, and that no instruction here does (the calls' own are not looked
     // at). Empty if it calls through a pointer.
     std::vector<std::string> kept;
     std::vector<std::string> warnings;   // the decompiler's own
     std::vector<std::string> not_found;  // places given to name_local that are not there now
+};
+
+// A type, as far as its own definition says; what it is made of, by name.
+struct Type {
+    enum class Kind : uint8_t { Unknown, Void, Bool, Signed, Unsigned, Float, Enum, Pointer, Array, Struct, Union, Code };
+    struct Member {
+        std::string name;
+        std::string type;
+        uint32_t offset = 0;
+    };
+    Kind kind = Kind::Unknown;
+    uint32_t size = 0;
+    std::string of;     // Pointer, Array
+    uint32_t count = 0;  // Array
+    std::vector<Member> members;
+    std::vector<std::pair<std::string, uint64_t>> values;  // Enum
 };
 
 // What is known of the program is said first (types before what uses them), then functions are decompiled. Every call
@@ -88,6 +123,8 @@ class Decompiler {
     void declare_data(uint32_t address, const std::string& name, const std::string& type);
     // Its size in bytes, for a type as declare_data takes it.
     uint32_t size_of(const std::string& type);
+    // Names in it are as this takes them. One it could not take is given as the "undefined" of its size.
+    Type describe(const std::string& type);
     // Interrupts or the hardware change it. Before the data there is declared.
     void declare_volatile(Range range);
 

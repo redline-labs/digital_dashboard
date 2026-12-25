@@ -24,6 +24,9 @@
 #include "translate.hh"
 #include "varmap.hh"
 
+#include "fetched.h"
+#include "source_map.h"
+
 namespace sim::decompile {
 
 namespace {
@@ -197,35 +200,6 @@ std::unique_ptr<ghidra::Element> compiler_spec(const Language& l) {
 
 // ---------------------------------------------------------------------------------- the program
 
-// An instruction, and the memory it says itself that it uses.
-struct Fetched {
-    uint32_t length = 0;
-    struct Access {
-        Reference::Kind kind{};
-        uint32_t to = 0;
-        uint32_t size = 0;
-    };
-    std::vector<Access> accesses;
-    std::vector<ghidra::Range> registers;  // that it changes
-    bool calls_a_pointer = false;
-};
-std::vector<Fetched::Access> accesses(const pcode::Block& meaning) {
-    std::vector<Fetched::Access> out;
-    for (const pcode::Op& op : meaning.ops()) {
-        using pcode::OpCode;
-        const bool goes_there = op.code == OpCode::Branch || op.code == OpCode::CBranch || op.code == OpCode::Call;
-        for (size_t k = goes_there ? 1 : 0; k < op.inputs; k++) {
-            if (op.in[k].space == pcode::Space::Ram) {
-                out.push_back({Reference::Kind::Read, op.in[k].offset, op.in[k].size});
-            }
-        }
-        if (op.out.size != 0 && op.out.space == pcode::Space::Ram) {
-            out.push_back({Reference::Kind::Write, op.out.offset, op.out.size});
-        }
-    }
-    return out;
-}
-
 // Ghidra has this list set by a prototype's XML alone, which can add to it and not take back.
 template <auto kMember>
 struct Reach {
@@ -233,6 +207,16 @@ struct Reach {
 };
 template struct Reach<&ghidra::FuncProto::effectlist>;
 std::vector<ghidra::EffectRecord>& effects_of(ghidra::FuncProto& prototype);
+
+// Nor does it let anybody else have the last word on what is printed.
+template <auto kEmit, auto kLowest>
+struct ReachPrinting {
+    friend ghidra::Emit*& lowest_of(ghidra::PrintLanguage& print) {
+        return dynamic_cast<ghidra::EmitPrettyPrint&>(*(print.*kEmit)).*kLowest;
+    }
+};
+template struct ReachPrinting<&ghidra::PrintLanguage::emit, &ghidra::EmitPrettyPrint::lowlevel>;
+ghidra::Emit*& lowest_of(ghidra::PrintLanguage& print);
 
 class Image : public ghidra::LoadImage {
    public:
@@ -344,19 +328,16 @@ class Translator : public ghidra::Translate {
     ghidra::int4 oneInstruction(ghidra::PcodeEmit& to, const ghidra::Address& at) const override {
         const Program::Instruction in = fetch(at);
         if (!in.meaning) {
-            fetched[uint32_t(at.getOffset())] = {in.length, {}, {}, false};
+            Fetched& unknown = fetched[uint32_t(at.getOffset())] = {};
+            unknown.length = in.length;
+            unknown.goes_on = false;
             throw ghidra::UnimplError("not described: " + in.text, ghidra::int4(in.length));
         }
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
         ghidra::AddrSpace* const registers = getSpaceByName(kRegister);
-        Fetched& known = fetched[uint32_t(at.getOffset())];
-        known = {in.length, accesses(*in.meaning), {}, false};
-        for (const pcode::Op& op : in.meaning->ops()) {
-            known.calls_a_pointer |= op.code == pcode::OpCode::CallInd;
-            if (op.out.size != 0 && op.out.space == pcode::Space::Register) {
-                known.registers.emplace_back(registers, op.out.offset, op.out.offset + op.out.size - 1);
-            }
-        }
+        const ghidra::VarnodeData& stack = getRegister(str(program_.language().stack_pointer));
+        fetched[uint32_t(at.getOffset())] = fetched_from(
+            in.length, *in.meaning, {uint32_t(stack.offset), uint32_t(stack.offset) + stack.size - 1});
         emit(*in.meaning, to, at, getConstantSpace(), ram, [&](const pcode::Varnode& v) {
             switch (v.space) {
                 case pcode::Space::Const: return in_space(getConstantSpace(), v.offset, v.size);
@@ -376,7 +357,7 @@ class Translator : public ghidra::Translate {
     }
 
     // The instructions that were asked for: flow is followed once, at the start of an analysis.
-    mutable std::map<uint32_t, Fetched> fetched;
+    mutable Code fetched;
 
    private:
     Program::Instruction fetch(const ghidra::Address& at) const {
@@ -475,7 +456,7 @@ class Machine : public ghidra::Architecture {
    public:
     explicit Machine(Program& program) : program_(program) { archid = str(program.language().name); }
 
-    std::map<uint32_t, Fetched>& fetched() { return static_cast<const Translator&>(*translate).fetched; }
+    Code& fetched() { return static_cast<const Translator&>(*translate).fetched; }
 
     void printWarning(const std::string& message) const override { SPDLOG_WARN("decompiler: {}", message); }
 
@@ -659,7 +640,7 @@ void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra
 
 // A value read from memory is, to the decompiler, read where it is used, and a word that is taken apart is read in parts.
 // What the instructions say themselves goes before that; the decompiler's stays for what only its analysis resolved.
-void by_instruction(const std::map<uint32_t, Fetched>& code, std::set<Reference>& references) {
+void by_instruction(const Code& code, std::set<Reference>& references) {
     using Kind = Reference::Kind;
     std::set<std::pair<Kind, uint32_t>> known;  // by the byte
     std::set<Reference> all;
@@ -696,6 +677,11 @@ struct Decompiler::Impl {
         store.registerTag(compiler.get());
         machine.init(store);
         machine.setPrintLanguage("c-language");
+        auto recorder = std::make_unique<LineRecorder>();
+        lines = recorder.get();
+        ghidra::Emit*& lowest = lowest_of(*machine.print);
+        delete lowest;
+        lowest = recorder.release();  // the printer deletes it
         // A constant is an address where its type says so. Otherwise -400 is the register at FE70h.
         machine.infer_pointers = false;
     }
@@ -718,6 +704,18 @@ struct Decompiler::Impl {
         return ghidra::parse_type(in, name, &machine);
     }
 
+    // As type() reads it, or if it has no such name, as so many bytes.
+    std::string type_name(ghidra::Datatype& t) {
+        std::ostringstream text;
+        t.printRaw(text);
+        bool readable = false;
+        try {
+            readable = type(text.str()) == &t;
+        } catch (const ghidra::LowlevelError&) {
+        }
+        return readable ? text.str() : "undefined" + std::to_string(t.getSize());
+    }
+
     ghidra::Varnode* find(ghidra::Funcdata& f, const Place& p);
     Place place_of(ghidra::Funcdata& f, ghidra::Symbol& symbol, ghidra::Varnode* v) const;
     // The variables that analysis found, with the names given to them.
@@ -737,6 +735,7 @@ struct Decompiler::Impl {
     std::unique_ptr<ghidra::Element> processor;
     std::unique_ptr<ghidra::Element> compiler;
     Machine machine;
+    LineRecorder* lines = nullptr;
     std::map<uint32_t, std::vector<Named>> named;  // by function
     std::set<const ghidra::Symbol*> declared;      // data
     std::map<uint32_t, std::vector<std::string>> expected;  // expect_parameters
@@ -754,15 +753,7 @@ void Decompiler::Impl::analyse(ghidra::Funcdata& f) {
 std::vector<std::string> Decompiler::Impl::parameters(const ghidra::FuncProto& prototype) {
     std::vector<std::string> out;
     for (int k = 0; k < prototype.numParams(); k++) {
-        ghidra::Datatype* const t = prototype.getParam(k)->getType();
-        std::ostringstream text;
-        t->printRaw(text);
-        bool readable = false;
-        try {
-            readable = type(text.str()) == t;
-        } catch (const ghidra::LowlevelError&) {  // one that has no name
-        }
-        out.push_back(readable ? text.str() : "undefined" + std::to_string(t->getSize()));
+        out.push_back(type_name(*prototype.getParam(k)->getType()));
     }
     return out;
 }
@@ -819,10 +810,9 @@ std::vector<std::string> Decompiler::Impl::kept() {
     for (const auto& names : {c.clobbered, c.arguments}) {
         for (const std::string_view name : names) {
             const ghidra::VarnodeData& r = machine.translate->getRegister(str(name));
-            const bool changed = std::ranges::any_of(code, [&r](const auto& entry) {
-                return std::ranges::any_of(entry.second.registers, [&r](const ghidra::Range& w) {
-                    return w.getFirst() < r.offset + r.size && r.offset <= w.getLast();
-                });
+            const Fetched::Bytes bytes{uint32_t(r.offset), uint32_t(r.offset) + r.size - 1};
+            const bool changed = std::ranges::any_of(code, [&bytes](const auto& entry) {
+                return std::ranges::any_of(entry.second.registers, [&bytes](const Fetched::Bytes& w) { return w.overlaps(bytes); });
             });
             if (!changed) {
                 out.push_back(str(name));
@@ -920,12 +910,11 @@ void Decompiler::Impl::locals(ghidra::Funcdata& f, uint32_t address, Function& o
         }
     }
     for (const auto& [symbol, v] : found) {
-        std::ostringstream type;
-        symbol->getType()->printRaw(type);
         const bool parameter = symbol->getCategory() == ghidra::Symbol::function_parameter;
         const Place place = place_of(f, *symbol, v);
         if (place.space != "hash" || place.offset != 0) {  // (a hash of 0: there is no telling it from others)
-            out.locals.push_back({symbol->getName(), type.str(), to_text(place), parameter});
+            out.locals.push_back({symbol->getName(), type_name(*symbol->getType()), to_text(place), parameter,
+                                  holders(f, machine.fetched(), *symbol, str(language.stack_pointer))});
         }
     }
     std::ranges::sort(out.locals, {}, &Local::name);
@@ -1007,6 +996,70 @@ void Decompiler::expect_kept(uint32_t address, const std::vector<std::string>& r
 
 uint32_t Decompiler::size_of(const std::string& type) {
     return guarded(("type " + type).c_str(), [&] { return uint32_t(impl_->type(type)->getSize()); });
+}
+
+Type Decompiler::describe(const std::string& text) {
+    return guarded(("type " + text).c_str(), [&] {
+        ghidra::Datatype& t = *impl_->type(text);
+        Type out;
+        out.size = uint32_t(t.getSize());
+        const auto members = [&](auto begin, auto end) {
+            for (auto it = begin; it != end; ++it) {
+                out.members.push_back({it->name, impl_->type_name(*it->type), uint32_t(it->offset)});
+            }
+        };
+        if (t.isEnumType()) {  // (its metatype is an integer's)
+            const auto& e = dynamic_cast<const ghidra::TypeEnum&>(t);
+            out.kind = Type::Kind::Enum;
+            for (auto it = e.beginEnum(); it != e.endEnum(); ++it) {
+                out.values.emplace_back(it->second, it->first);
+            }
+            return out;
+        }
+        switch (t.getMetatype()) {
+            case ghidra::TYPE_VOID: out.kind = Type::Kind::Void; break;
+            case ghidra::TYPE_BOOL: out.kind = Type::Kind::Bool; break;
+            case ghidra::TYPE_INT: out.kind = Type::Kind::Signed; break;
+            case ghidra::TYPE_UINT: out.kind = Type::Kind::Unsigned; break;
+            case ghidra::TYPE_FLOAT: out.kind = Type::Kind::Float; break;
+            case ghidra::TYPE_CODE: out.kind = Type::Kind::Code; break;
+            case ghidra::TYPE_PTR:
+                out.kind = Type::Kind::Pointer;
+                out.of = impl_->type_name(*dynamic_cast<const ghidra::TypePointer&>(t).getPtrTo());
+                break;
+            case ghidra::TYPE_ARRAY: {
+                const auto& a = dynamic_cast<const ghidra::TypeArray&>(t);
+                out.kind = Type::Kind::Array;
+                out.of = impl_->type_name(*a.getBase());
+                out.count = uint32_t(a.numElements());
+                break;
+            }
+            case ghidra::TYPE_STRUCT: {
+                const auto& s = dynamic_cast<const ghidra::TypeStruct&>(t);
+                out.kind = Type::Kind::Struct;
+                members(s.beginField(), s.endField());
+                break;
+            }
+            case ghidra::TYPE_UNION: {
+                const auto& u = dynamic_cast<const ghidra::TypeUnion&>(t);
+                out.kind = Type::Kind::Union;
+                for (int k = 0; k < u.numDepend(); k++) {
+                    out.members.push_back({u.getField(k)->name, impl_->type_name(*u.getField(k)->type), 0});
+                }
+                break;
+            }
+            case ghidra::TYPE_UNKNOWN:
+            case ghidra::TYPE_ENUM_INT:
+            case ghidra::TYPE_ENUM_UINT:
+            case ghidra::TYPE_SPACEBASE:
+            case ghidra::TYPE_PTRREL:
+            case ghidra::TYPE_PARTIALENUM:
+            case ghidra::TYPE_PARTIALSTRUCT:
+            case ghidra::TYPE_PARTIALUNION:
+                break;
+        }
+        return out;
+    });
 }
 
 void Decompiler::declare_data(uint32_t address, const std::string& name, const std::string& type) {
@@ -1120,8 +1173,14 @@ Function Decompiler::decompile(uint32_t address) {
 
         std::ostringstream os;
         m.print->setOutputStream(&os);
+        impl_->lines->start();
         m.print->docFunction(&f);
         out.c = os.str();
+        if (std::ranges::count(out.c, '\n') + 1 == ptrdiff_t(impl_->lines->lines())) {
+            out.statements = statements(f, m.fetched(), impl_->lines->tokens());
+        } else {
+            SPDLOG_WARN("decompiler: {:X} has line breaks inside a token: no line of it can be found", address);
+        }
         return out;
     });
 }
