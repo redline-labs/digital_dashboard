@@ -30,7 +30,7 @@ constexpr bool kPerThreadWriteToggle = true;
 constexpr bool kPerThreadWriteToggle = false;
 #endif
 
-// Only AArch64 has an instruction cache that is not coherent with data writes; x86-64 needs nothing.
+// Only AArch64 has an instruction cache that is not coherent with data writes (for x86-64 see serialise()).
 #if defined(__aarch64__)
 constexpr bool kNeedsInstructionCacheFlush = true;
 #else
@@ -61,6 +61,20 @@ void flush_instruction_cache(std::byte* begin, size_t size_bytes) {
     sys_icache_invalidate(begin, size_bytes);
 #else
     __builtin___clear_cache(reinterpret_cast<char*>(begin), reinterpret_cast<char*>(begin + size_bytes));
+#endif
+}
+
+// x86-64 notices by itself that code it is about to run was written, but only when it was written at the address it
+// runs from. Written through another mapping, it takes a serialising instruction first (Intel SDM vol. 3,
+// "Self-Modifying Code"); without one a processor may run a mix of the old bytes and the new. CPUID rather than
+// SERIALIZE, which older processors lack.
+void serialise() {
+#if defined(__x86_64__)
+    uint32_t eax = 0;
+    uint32_t ebx = 0;
+    uint32_t ecx = 0;
+    uint32_t edx = 0;
+    __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx) : : "memory");
 #endif
 }
 
@@ -203,6 +217,9 @@ void CodeMemory::patch_word(uint32_t* address, uint32_t word) {
     }
 
     flush_instruction_cache(reinterpret_cast<std::byte*>(address), sizeof(uint32_t));
+    if (mapped_twice_ && !patching_) {
+        serialise();
+    }
 }
 
 CodeMemory::PatchScope CodeMemory::begin_patching() {
@@ -224,6 +241,10 @@ CodeMemory::PatchScope::PatchScope(CodeMemory& memory) : memory_(memory) {
 CodeMemory::PatchScope::~PatchScope() {
     if constexpr (kPerThreadWriteToggle) {
         memory_.set_writable(false, 0, memory_.capacity_bytes_);
+    }
+
+    if (memory_.mapped_twice_) {
+        serialise();
     }
 
     memory_.patching_ = false;
@@ -271,6 +292,9 @@ CodeMemory::WritableScope::~WritableScope() {
 
     const size_t cold_begin = memory_.capacity_bytes_ - memory_.cold_used_bytes_;
     flush_instruction_cache(memory_.base_ + cold_begin, first_cold_offset_ - cold_begin);
+    if (memory_.mapped_twice_) {
+        serialise();
+    }
 }
 
 void CodeMemory::WritableScope::extend_writable_range(size_t begin, size_t end) {

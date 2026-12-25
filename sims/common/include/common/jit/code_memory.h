@@ -5,8 +5,9 @@
 //                  executing; sys_icache_invalidate when a scope closes.
 //   Linux          one memfd mapped twice: read+execute where the code runs, and read+write at another address
 //                  that only a scope hands out (executable_address() is where bytes written there run). No protection
-//                  ever changes, so installing code costs no system call. AArch64 also flushes the instruction cache
-//                  when a scope closes. Where memfd_create fails, as macOS x86-64:
+//                  ever changes, so installing code costs no system call. When a scope closes AArch64 also flushes the
+//                  instruction cache, and x86-64 executes a serialising instruction (code written at another
+//                  address than it runs from needs one). Where memfd_create fails, as macOS x86-64:
 //   macOS x86-64   (also under Rosetta 2): the pages a scope allocates in are mprotect()ed read+write until it
 //                  closes, and read+execute otherwise (only those pages: under Rosetta a protection change makes the
 //                  translations of the pages it covers go).
