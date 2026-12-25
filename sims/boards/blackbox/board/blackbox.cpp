@@ -17,6 +17,7 @@ using xc2300d::Port;
 
 constexpr uint16_t kEepromSelect = 1u << 14;  // P10.14, low: selected
 constexpr std::array<uint16_t, kFrequencyInputs> kFrequencyPins = {1u << 7, 1u << 8};  // P2.7, P2.8
+constexpr uint16_t kReset = 1u << 2;  // P2.2, open drain
 constexpr size_t kSerial = 0;     // U0C0
 constexpr size_t kEepromSpi = 2;  // U1C0
 }  // namespace
@@ -84,8 +85,14 @@ Blackbox::Blackbox(const Config& config)
         if (port == Port::P10 && ((before ^ after) & kEepromSelect) != 0) {
             eeprom_.select((after & kEepromSelect) == 0);
         }
+        // The firmware raises this pin before it makes it an output, and pulls it low where it wants to start again: after
+        // a factory write and at the end of a trap. The reset lets go of the pin.
+        if (port == Port::P2 && (before & ~after & kReset) != 0) {
+            soc.m.request_reset();
+        }
     };
     soc.ports->set_input(Port::P10, kEepromSelect, kEepromSelect);  // pulled up while the pin is an input
+    soc.ports->set_input(Port::P2, kReset, kReset);
     for (const AnalogInput& input : kAnalogInputs) {
         set_analog(input, input.rest);
     }

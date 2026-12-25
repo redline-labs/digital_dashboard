@@ -187,6 +187,22 @@ TEST(it_answers_on_the_serial_port_and_keeps_settings) {
     CHECK(again.size() == 38 && (again[8] | again[9] << 8) == 1234);
 }
 
+TEST(a_factory_write_starts_it_again_on_defaults) {
+    NEED_DUMP();
+    Running r;
+    r.run(1);
+    CHECK(r.set(106, 1234));
+    CHECK_EQ(r.box->m().reset_count(), 1u);
+    r.command({0x57, 0x46, 0x0A, 0xD2, 0x04, 0x12, 0x02});  // serial number 1234, hardware 18, two gates
+    r.run(1);
+    CHECK_EQ(r.box->m().reset_count(), 2u);
+    const auto settings = r.command({0x52, 0x02, 0x01});
+    CHECK_EQ(settings.size(), 38u);
+    CHECK(checksum_holds(settings, 36));
+    CHECK_EQ(settings[6] | settings[7] << 8, 1234);
+    CHECK_EQ(settings[8] | settings[9] << 8, 1400);
+}
+
 TEST(every_engine_does_the_same) {
     NEED_DUMP();
     std::vector<std::pair<CanFrame, uint64_t>> first;

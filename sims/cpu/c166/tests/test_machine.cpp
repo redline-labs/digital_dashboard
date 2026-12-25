@@ -169,6 +169,30 @@ TEST(a_misaligned_word_and_no_instruction_trap) {
     });
 }
 
+TEST(a_trap_flag_set_by_software_traps) {
+    struct Case {
+        uint16_t flag;
+        uint32_t vector;
+    };
+    for (const Case c : {Case{0x8000, 0x08}, Case{0x4000, 0x10}, Case{0x2000, 0x18}, Case{0x1000, 0x20}, Case{0x0080, 0x28},
+                         Case{0x0010, 0x28}, Case{0x0008, 0x28}, Case{0x0004, 0x28}, Case{0xC080, 0x08}}) {  // the first of several
+        on_every_engine([&c](Bench& b) {
+            for (const uint32_t vector : {0x08u, 0x10u, 0x18u, 0x20u, 0x28u}) {
+                b.code(kFlashBase + vector, {0xF7E6, uint16_t(vector), 0x00EA, 0x0700});  // MOV R7, #vector
+            }
+            // the handler: MOV R6, TFR; MOV TFR, ZEROS; ADD R5, #1; RETI
+            b.code(kHandler, {0xF6F2, 0xFFAC, 0x8EF6, 0xFFAC, 0x5108, 0x88FB});
+            b.code(kMain, {0xF1E6, c.flag, 0xF1F6, 0xFFAC, 0x34E0, kStay});  // MOV R1, #flag; MOV TFR, R1; MOV R4, #3
+            b.start();
+            b.run();
+            CHECK_EQ(b.r(7), c.vector);
+            CHECK_EQ(b.r(6), c.flag);
+            CHECK_EQ(b.r(5), 1);  // once: clearing it is no trap
+            CHECK_EQ(b.r(4), 3);  // and it went on
+        });
+    }
+}
+
 TEST(code_where_there_is_none_stops_the_run) {
     on_every_engine([](Bench& b) {
         b.code(kMain, {0x30FA, 0x0000});  // JMPS 30'0000h

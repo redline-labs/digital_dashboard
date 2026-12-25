@@ -37,6 +37,7 @@ constexpr auto kClock = std::to_array<ResetValue>({
 });
 
 model_gap::Once<1> watchdog_gap;
+model_gap::Once<1> loader_gap;
 }  // namespace
 
 Scu::Scu() : Device("soc.scu") {
@@ -137,6 +138,11 @@ void Scu::write(uint32_t address, uint16_t value, uint16_t mask) {
             set_reg(address, value & 0xFF01);
             if ((value & 0x0002) != 0) {  // SWRSTREQ
                 s_.by_software = true;
+                // SWBOOT: start as SWCFG says (UM table 11-2), of which bits 1:0 are 10 for the flash
+                if ((value & 0x0001) != 0 && (value >> 8 & 3) != 2) {
+                    model_gap::warn(loader_gap,
+                                    "xc2300d: a restart into the ROM's bootstrap loader (SWRSTCON = {:04X}); it starts from flash", value);
+                }
                 for (size_t i = 0; i < kClock.size(); i++) {  // the registers are cleared before reset() runs
                     s_.clock[i] = reg(kClock[i].address);
                 }

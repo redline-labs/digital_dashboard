@@ -343,7 +343,24 @@ void Machine::write_core_register(uint16_t address, uint16_t value) {
         case sfr::kMdc: s.mdc = value & 0xFF; return;
         case sfr::kPsw: write_psw(value); return;
         case sfr::kVecseg: s.vecseg = value & 0xFF; return;
-        case sfr::kTfr: s.tfr = value; return;
+        case sfr::kTfr: {
+            // A flag that software sets is a trap like the hardware's. (One left set is not taken again after RETI.)
+            struct Flags {
+                uint16_t mask;
+                uint8_t trap;
+            };
+            constexpr std::array<Flags, 5> kTraps{{{0x8000, 2}, {0x4000, 4}, {0x2000, 6}, {0x1000, 8}, {0x009C, 0x0A}}};
+            value &= 0xF09C;
+            const auto set = uint16_t(value & ~s.tfr);
+            s.tfr = value;
+            for (const Flags& f : kTraps) {
+                if ((set & f.mask) != 0) {
+                    raise_trap(f.trap, 0);
+                    return;
+                }
+            }
+            return;
+        }
         default: return;  // CSP, ZEROS and ONES cannot be written
     }
 }

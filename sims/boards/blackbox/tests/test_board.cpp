@@ -123,6 +123,23 @@ TEST(a_pwm_input_toggles_its_pin) {
     CHECK(near(high, 250, 10));
 }
 
+TEST(a_pin_of_the_chip_resets_it) {
+    constexpr uint32_t kOut = 0xFFA6, kIocr = 0xE844, kOmr = 0xE9C8, kRam = 0xD000;  // of port 2, P2.2
+    Served s;
+    c166::Machine& m = s.board->blackbox().m();
+    const uint64_t before = m.reset_count();
+    m.write16(kRam, 0x1234);
+    m.write16(kOut, 0x0004);
+    m.write16(kIocr, 0x00C0);  // open drain, and high
+    m.run_until(m.now() + 100);
+    CHECK_EQ(m.reset_count(), before);
+    m.write16(kOmr, 0x0400);  // low
+    m.run_until(m.now() + 100);
+    CHECK_EQ(m.reset_count(), before + 1);
+    CHECK_EQ(m.read16(kIocr), 0);       // so nothing holds it down,
+    CHECK_EQ(m.read16(kRam), 0x1234);  // and the memory was never without power
+}
+
 TEST(the_debugger_sees_the_program) {
     Served s;
     blackbox::BlackboxTarget t(s.board->blackbox(), common::Symbols{});

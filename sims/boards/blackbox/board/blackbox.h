@@ -2,8 +2,8 @@
 // and frequency inputs, the serial port behind its USB connector and its CAN bus.
 //
 // What is wired where was read out of the firmware, not off a schematic: the EEPROM is on U1C0 with P10.14 as its chip
-// select, CAN on node 0, the serial port on U0C0, the two frequency inputs on P2.7 and P2.8. No motor and no wastegate
-// are modelled: the outputs can be read, and the inputs stay where they are put.
+// select, CAN on node 0, the serial port on U0C0, the two frequency inputs on P2.7 and P2.8, the chip's own
+// reset on P2.2. No motor and no wastegate are modelled: the outputs can be read, and the inputs stay where they are put.
 #pragma once
 
 #include <array>

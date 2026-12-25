@@ -118,6 +118,11 @@ are that report's value for each converter count, so they are the firmware's ide
 of the input and not a measurement of the board. The three temperatures are
 volts at the converter.
 
+P2.2 low resets the chip. That too is read from the firmware, which pulls it low
+after a factory write and in a trap, and then waits; no schematic confirms it.
+The chip's own bootstrap loader, which the firmware can ask to restart into, is
+not there: the simulator logs a model gap and starts from flash.
+
 One dump has been run, as of 2026-12-24, and nothing has been compared with a
 real unit. The EEPROM of that unit was not read, so the box starts on its
 firmware's defaults.
