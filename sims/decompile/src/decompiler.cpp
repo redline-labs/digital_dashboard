@@ -8,6 +8,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -129,7 +130,7 @@ std::unique_ptr<ghidra::Element> processor_spec(const Language& l) {
     return spec;
 }
 
-void prototype_model(ghidra::Element* parent, const Convention& c) {
+void prototype_model(ghidra::Element* parent, const Language& l, const Convention& c) {
     auto* const convention = child(parent, "prototype", {{"name", str(c.name)}, {"extrapop", "0"}, {"stackshift", "0"}});
     const auto word = [](ghidra::Element* list, std::string_view name) {
         register_child(child(list, "pentry", {{"minsize", "1"}, {"maxsize", "2"}}), name);
@@ -148,14 +149,14 @@ void prototype_model(ghidra::Element* parent, const Convention& c) {
     }
     std::string before = c.stack_words == 0 ? "" : str(c.arguments.back());
     for (int k = 0; k < c.stack_words; k++) {
-        const std::string offset = std::to_string(2 * k);
+        const std::string offset = std::to_string(c.stack_arguments + 2 * k);
         const std::string here = "stack:" + offset + ":2";
         child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "2"}}), "addr", {{"offset", offset}, {"space", "stack"}});
         join(input, here, before);
         before = here;
     }
-    child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "500"}, {"align", "2"}}), "addr",
-          {{"offset", std::to_string(2 * c.stack_words)}, {"space", "stack"}});
+    child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "500"}, {"align", std::to_string(l.data_alignment)}}), "addr",
+          {{"offset", std::to_string(c.stack_arguments + 2 * c.stack_words)}, {"space", "stack"}});
     auto* const output = child(convention, "output");
     word(output, c.result);
     pair(output, c.long_result);
@@ -167,33 +168,42 @@ void prototype_model(ghidra::Element* parent, const Convention& c) {
     for (const std::string_view name : c.clobbered) {
         register_child(killed, name);
     }
+    if (c.stack_arguments != 0) {
+        // (without this a function's own is what is below the stack pointer, and what is at it an argument)
+        auto* const own = child(convention, "localrange");
+        child(own, "range", {{"space", "stack"}, {"first", "0"}, {"last", "0"}});
+        child(own, "range", {{"space", "stack"}, {"first", "0x8000"}, {"last", "0xffff"}});
+    }
 }
 
 std::unique_ptr<ghidra::Element> compiler_spec(const Language& l) {
     auto spec = root("compiler_spec");
     auto* const data = child(spec.get(), "data_organization");
-    constexpr std::array<std::pair<const char*, int>, 12> kSizes{{{"absolute_max_alignment", 0}, {"machine_alignment", 2},
-        {"default_alignment", 1}, {"default_pointer_alignment", 2}, {"pointer_size", 4}, {"short_size", 2},
+    const std::array<std::pair<const char*, int>, 12> sizes{{{"absolute_max_alignment", 0},
+        {"machine_alignment", l.data_alignment}, {"default_alignment", 1}, {"default_pointer_alignment", l.data_alignment},
+        {"pointer_size", l.pointer_size}, {"short_size", 2},
         {"integer_size", 2}, {"long_size", 4}, {"long_long_size", 8}, {"float_size", 4}, {"double_size", 4},
         {"long_double_size", 8}}};
-    for (const auto& [name, size] : kSizes) {
+    for (const auto& [name, size] : sizes) {
         child(data, name, {{"value", std::to_string(size)}});
     }
     auto* const alignments = child(data, "size_alignment_map");
     for (const int size : {1, 2, 4, 8}) {
-        child(alignments, "entry", {{"size", std::to_string(size)}, {"alignment", size == 1 ? "1" : "2"}});
+        child(alignments, "entry", {{"size", std::to_string(size)}, {"alignment", std::to_string(std::min(size, int(l.data_alignment)))}});
     }
 
     child(spec.get(), "enum", {{"size", "2"}, {"signed", "false"}});
 
     child(child(spec.get(), "global"), "range", {{"space", kRam}});
     child(spec.get(), "stackpointer", {{"register", str(l.stack_pointer)}, {"space", kRam}, {"growth", "negative"}});
-    child(spec.get(), "spacebase", {{"name", "sysstack"}, {"register", str(l.system_stack)}, {"space", kRam}});
+    if (!l.system_stack.empty()) {
+        child(spec.get(), "spacebase", {{"name", "sysstack"}, {"register", str(l.system_stack)}, {"space", kRam}});
+    }
     register_child(child(spec.get(), "returnaddress"), l.return_address);
 
     for (const Convention& c : l.conventions) {
         ghidra::Element* const parent = &c == l.conventions.data() ? child(spec.get(), "default_proto") : spec.get();
-        prototype_model(parent, c);
+        prototype_model(parent, l, c);
     }
     return spec;
 }
@@ -207,6 +217,20 @@ struct Reach {
 };
 template struct Reach<&ghidra::FuncProto::effectlist>;
 std::vector<ghidra::EffectRecord>& effects_of(ghidra::FuncProto& prototype);
+template <auto kMember>
+struct ReachModel {
+    friend std::vector<ghidra::EffectRecord>& effects_of(ghidra::ProtoModel& model) { return model.*kMember; }
+};
+template struct ReachModel<&ghidra::ProtoModel::effectlist>;
+std::vector<ghidra::EffectRecord>& effects_of(ghidra::ProtoModel& model);
+
+// A register pair and its low byte are at one address. Ghidra looks at the last that is there and sorts by the address
+// alone, which leaves it to chance whether the pair is found: the longer goes last.
+void sort_effects(std::vector<ghidra::EffectRecord>& effects) {
+    std::ranges::sort(effects, [](const ghidra::EffectRecord& a, const ghidra::EffectRecord& b) {
+        return a.getAddress() != b.getAddress() ? a.getAddress() < b.getAddress() : a.getSize() < b.getSize();
+    });
+}
 
 // Nor does it let anybody else have the last word on what is printed.
 template <auto kEmit, auto kLowest>
@@ -217,6 +241,20 @@ struct ReachPrinting {
 };
 template struct ReachPrinting<&ghidra::PrintLanguage::emit, &ghidra::EmitPrettyPrint::lowlevel>;
 ghidra::Emit*& lowest_of(ghidra::PrintLanguage& print);
+
+template <auto kSpace>
+struct ReachSpaces {
+    friend ghidra::AddrSpace*& data_space_of(ghidra::AddrSpaceManager& spaces) { return spaces.*kSpace; }
+};
+template struct ReachSpaces<&ghidra::AddrSpaceManager::defaultdataspace>;
+ghidra::AddrSpace*& data_space_of(ghidra::AddrSpaceManager& spaces);
+
+template <auto kSetFlags>
+struct ReachVarnode {
+    friend void set_flags(ghidra::Varnode& v, ghidra::uint4 flags) { (v.*kSetFlags)(flags); }
+};
+template struct ReachVarnode<&ghidra::Varnode::setFlags>;
+void set_flags(ghidra::Varnode& v, ghidra::uint4 flags);
 
 class Image : public ghidra::LoadImage {
    public:
@@ -451,14 +489,198 @@ class Injections : public ghidra::PcodeInjectLibrary {
     std::vector<ghidra::OpBehavior*> behaviors_;
 };
 
+// ------------------------------------------------------------------------------------- tables
+// table[i] with a near table is a load from i * 2 + 675h. Ghidra looks at that constant once, before the types that
+// show it to be the pointer there are known. This looks again when they are.
+class TableBases : public ghidra::Action {
+   public:
+    using Found = std::map<ghidra::Address, ghidra::Datatype*>;  // and what is read there
+
+    TableBases(Range where, Found& unnamed) : Action(0, "tablebases", kGroup), where_(where), unnamed_(unnamed) {}
+
+    Action* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new TableBases(where_, unnamed_) : nullptr;
+    }
+
+    ghidra::int4 apply(ghidra::Funcdata& f) override {
+        if (!f.hasTypeRecoveryStarted()) {
+            return 0;
+        }
+        for (ghidra::PcodeOp* const op : all(f, ghidra::CPUI_INT_ADD)) {
+            count += name(f, *op) ? 1 : 0;
+        }
+        for (ghidra::PcodeOp* const op : all(f, ghidra::CPUI_SUBPIECE)) {
+            count += shorten(f, *op) ? 1 : 0;
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "typerecovery";
+
+    static std::vector<ghidra::PcodeOp*> all(const ghidra::Funcdata& f, ghidra::OpCode code) {
+        std::vector<ghidra::PcodeOp*> out;
+        std::copy_if(f.beginOpAlive(), f.endOpAlive(), std::back_inserter(out),
+                     [code](const ghidra::PcodeOp* op) { return op->code() == code; });
+        return out;
+    }
+
+    // &global, as a near pointer that `op` becomes. Ghidra makes far ones, and then prints a cast at each use.
+    // The constant is the whole address, for whoever looks it up.
+    static void near_address(ghidra::Funcdata& f, ghidra::PcodeOp& op, ghidra::Datatype& globals, ghidra::uintb whole) {
+        const ghidra::Architecture& g = *f.getArch();
+        const ghidra::int4 size = op.getOut()->getSize();
+        ghidra::Varnode* const base = f.newConstant(size, 0);
+        base->updateType(g.types->getTypePointer(size, &globals, 1), true, true);
+        set_flags(*base, ghidra::Varnode::spacebase);
+        ghidra::Varnode* const offset = f.newConstant(4, whole);
+        offset->setSymbolCheck(ghidra::Varnode::symcheck_complete);
+        f.opSetOpcode(&op, ghidra::CPUI_PTRSUB);
+        f.opSetInput(&op, base, 0);
+        f.opSetInput(&op, offset, 1);
+    }
+
+    static bool shorten(ghidra::Funcdata& f, ghidra::PcodeOp& op) {
+        ghidra::Architecture& g = *f.getArch();
+        const ghidra::PcodeOp* const by = op.getIn(0)->getDef();
+        if (by == nullptr || by->code() != ghidra::CPUI_PTRSUB || !by->getIn(0)->isConstant() ||
+            !by->getIn(0)->isSpacebase() || !by->getIn(1)->isConstant() || op.getIn(1)->getOffset() != 0 ||
+            op.getOut()->getTypeDefFacing()->getMetatype() != ghidra::TYPE_PTR) {
+            return false;
+        }
+        const ghidra::uintb far = by->getIn(1)->getOffset();
+        ghidra::uintb whole = 0;
+        const ghidra::int4 size = op.getOut()->getSize();
+        if (g.resolveConstant(g.getDefaultDataSpace(), far & ghidra::calc_mask(size), size, op.getAddr(), whole).isInvalid() ||
+            whole != far) {
+            return false;  // the offset in another page
+        }
+        near_address(f, op, *static_cast<ghidra::TypePointer*>(by->getIn(0)->getType())->getPtrTo(), far);
+        return true;
+    }
+
+    bool name(ghidra::Funcdata& f, ghidra::PcodeOp& op) {
+        ghidra::Architecture& g = *f.getArch();
+        ghidra::AddrSpace* const space = g.getDefaultDataSpace();
+        const ghidra::int4 slot = op.getIn(1)->isConstant() ? 1 : 0;
+        const ghidra::Varnode& base = *op.getIn(slot);
+        const ghidra::Varnode& index = *op.getIn(1 - slot);
+        // A pointer that is extended is one into the first page, whatever a near one's is: an AVR's flash.
+        const ghidra::PcodeOp* const user = op.getOut()->loneDescend();
+        const bool extended = user != nullptr && user->code() == ghidra::CPUI_INT_ZEXT;
+        const ghidra::Datatype* const pointer = (extended ? user : &op)->getOut()->getTypeDefFacing();
+        if (!base.isConstant() || base.getOffset() == 0 || base.getSize() != space->getMinimumPtrSize() ||
+            index.isConstant() || index.isSpacebase() || pointer->getMetatype() != ghidra::TYPE_PTR ||
+            index.getTypeReadFacing(&op)->getMetatype() == ghidra::TYPE_PTR) {
+            return false;
+        }
+        ghidra::uintb whole = 0;
+        const ghidra::Address at =
+            g.resolveConstant(space, base.getOffset(), extended ? user->getOut()->getSize() : base.getSize(), op.getAddr(), whole);
+        if (at.isInvalid()) {
+            return false;
+        }
+        const ghidra::Scope& globals = *g.symboltab->getGlobalScope();
+        const ghidra::MapEntry* const entry = globals.queryContainer(at, 1, ghidra::Address());
+        if (entry == nullptr) {
+            if (at.getOffset() >= where_.first && at.getOffset() <= where_.last) {
+                unnamed_.try_emplace(at, static_cast<const ghidra::TypePointer*>(pointer)->getPtrTo());
+            }
+            return false;
+        }
+        // Inside of a table is a field of its elements, or table[i - 1]. Inside of a number is chance.
+        const ghidra::type_metatype of = entry->getSymbol()->getType()->getMetatype();
+        const auto inside = ghidra::int4(at.getOffset() - entry->getAddr().getOffset());
+        if (inside != 0 && of != ghidra::TYPE_ARRAY && of != ghidra::TYPE_STRUCT) {
+            return false;
+        }
+        const auto before = [&](ghidra::OpCode code) -> ghidra::PcodeOp& {
+            ghidra::PcodeOp* const made = f.newOp(2, op.getAddr());
+            f.opSetOpcode(made, code);
+            f.newUniqueOut(base.getSize(), made);
+            f.opInsertBefore(made, &op);
+            return *made;
+        };
+        ghidra::PcodeOp* table = nullptr;
+        {
+            ghidra::PcodeOp& made = before(ghidra::CPUI_PTRSUB);
+            near_address(f, made, *g.types->getTypeSpacebase(space, globals.getId()), whole - ghidra::uintb(inside));
+            const ghidra::Symbol& symbol = *entry->getSymbol();
+            made.getOut()->updateType(g.types->getTypePointerStripArray(base.getSize(), symbol.getType(), 1),
+                                      symbol.isTypeLocked() && of != ghidra::TYPE_UNKNOWN, false);
+            table = &made;
+        }
+        if (inside != 0) {
+            ghidra::PcodeOp& made = before(ghidra::CPUI_INT_ADD);
+            ghidra::Varnode* const offset = f.newConstant(base.getSize(), ghidra::uintb(inside));
+            offset->setSymbolCheck(ghidra::Varnode::symcheck_complete);
+            f.opSetInput(&made, table->getOut(), 0);
+            f.opSetInput(&made, offset, 1);
+            table = &made;
+        }
+        f.opSetInput(&op, table->getOut(), slot);
+        if (slot == 1) {
+            f.opSwapInput(&op, 0, 1);
+        }
+        return true;
+    }
+
+    Range where_;
+    Found& unnamed_;
+};
+
+// Half of a register pair, saved on the stack for the caller, is no variable of the function. Ghidra knows that of a
+// register that is saved whole.
+class SavedHalves : public ghidra::Action {
+   public:
+    SavedHalves() : Action(0, "savedhalves", kGroup) {}
+    Action* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new SavedHalves : nullptr;
+    }
+    ghidra::int4 apply(ghidra::Funcdata& f) override {
+        ghidra::ScopeLocal& locals = *f.getScopeLocal();
+        for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
+            const ghidra::PcodeOp& half = **it;
+            if (half.code() != ghidra::CPUI_SUBPIECE || !half.getIn(0)->isInput() || !half.getIn(0)->isUnaffected()) {
+                continue;
+            }
+            for (auto use = half.getOut()->beginDescend(); use != half.getOut()->endDescend(); ++use) {
+                ghidra::Varnode* const to = (*use)->getOut();
+                if ((*use)->code() == ghidra::CPUI_COPY && locals.isUnaffectedStorage(to)) {
+                    locals.markNotMapped(to->getSpace(), to->getOffset(), to->getSize(), false);
+                }
+            }
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "localrecovery";
+};
+
 // ---------------------------------------------------------------------------------- all of it
 class Machine : public ghidra::Architecture {
    public:
     explicit Machine(Program& program) : program_(program) { archid = str(program.language().name); }
 
     Code& fetched() { return static_cast<const Translator&>(*translate).fetched; }
+    int pointer_size() const { return program_.language().pointer_size; }
+    TableBases::Found unnamed_tables;
 
     void printWarning(const std::string& message) const override { SPDLOG_WARN("decompiler: {}", message); }
+
+    // What `parse` makes of C. A pointer in it is as wide as the addresses of the data space, says Ghidra; where the
+    // language's are near ones, that of the stack has the width.
+    template <class F>
+    auto parsed(F&& parse) {
+        ghidra::AddrSpace*& space = data_space_of(*this);
+        const auto back = [&space](ghidra::AddrSpace* data) { space = data; };
+        const std::unique_ptr<ghidra::AddrSpace, decltype(back)> restoring(space, back);
+        if (space->getAddrSize() != uint32_t{program_.language().pointer_size}) {
+            space = getStackSpace();
+        }
+        return parse();
+    }
 
    private:
     using Store = ghidra::DocumentStorage;
@@ -494,6 +716,15 @@ class Machine : public ghidra::Architecture {
     void buildSpecFile(Store&) override {}
     void modifySpaces(ghidra::Translate*) override {}
     void resolveArchitecture() override {}
+    void buildAction(Store&) override {
+        allacts.universalAction(this);
+        // (as all of Ghidra's actions, before it takes those that decompiling needs)
+        ghidra::Action* const loop = allacts.setCurrent("universal")->getSubAction("mainloop");
+        auto& group = dynamic_cast<ghidra::ActionGroup&>(*loop);
+        group.addAction(new TableBases(program_.language().tables, unnamed_tables));
+        group.addAction(new SavedHalves);
+        allacts.resetDefaults();
+    }
 
     Program& program_;
 };
@@ -588,7 +819,8 @@ std::optional<ghidra::Address> resolved(const ghidra::PcodeOp& op, uint64_t poin
 // A pointer that is a constant, not one of the globals' addresses already: what it points to.
 std::optional<ghidra::Address> pointed_to(const ghidra::PcodeOp& op, int slot) {
     const ghidra::Varnode* const v = op.getIn(slot);
-    if (!v->isConstant() || v->getSize() != 4 || v->getOffset() == 0 || op.code() == ghidra::CPUI_PTRSUB ||
+    const int size = static_cast<const Machine&>(*op.getParent()->getFuncdata()->getArch()).pointer_size();
+    if (!v->isConstant() || v->getSize() != size || v->getOffset() == 0 || op.code() == ghidra::CPUI_PTRSUB ||
         v->getHigh()->getType()->getMetatype() != ghidra::TYPE_PTR) {
         return std::nullopt;
     }
@@ -629,7 +861,7 @@ void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra
         const ghidra::PcodeOp* const user = op.getOut()->loneDescend();
         const bool load = user != nullptr && user->code() == ghidra::CPUI_LOAD;
         const bool store = user != nullptr && user->code() == ghidra::CPUI_STORE && user->getIn(1) == op.getOut();
-        if (const auto to = resolved(op, op.getIn(1)->getOffset(), op.getIn(0)->getSize())) {
+        if (const auto to = resolved(op, op.getIn(1)->getOffset(), op.getIn(1)->getSize())) {
             add_of(load || store ? *user : op, load ? Kind::Read : store ? Kind::Write : Kind::Address, to->getOffset());
         }
     }
@@ -677,6 +909,9 @@ struct Decompiler::Impl {
         store.registerTag(compiler.get());
         machine.init(store);
         machine.setPrintLanguage("c-language");
+        for (const auto& [name, model] : machine.protoModels) {
+            sort_effects(effects_of(*model));
+        }
         auto recorder = std::make_unique<LineRecorder>();
         lines = recorder.get();
         ghidra::Emit*& lowest = lowest_of(*machine.print);
@@ -701,7 +936,7 @@ struct Decompiler::Impl {
         const size_t bracket = std::min(text.find('['), text.size());
         std::istringstream in(text.substr(0, bracket) + " x" + text.substr(bracket));
         std::string name;
-        return ghidra::parse_type(in, name, &machine);
+        return machine.parsed([&] { return ghidra::parse_type(in, name, &machine); });
     }
 
     // As type() reads it, or if it has no such name, as so many bytes.
@@ -791,12 +1026,14 @@ void Decompiler::Impl::expect_kept(ghidra::FuncProto& prototype, const std::vect
     }
     const size_t count = all.size();
     for (auto it = prototype.effectBegin(); it != prototype.effectEnd(); ++it) {
-        if (std::none_of(all.begin(), all.begin() + ptrdiff_t(count),
-                         [&](const ghidra::EffectRecord& e) { return e.getAddress() == it->getAddress(); })) {
+        // (one that is to be changed goes, also as the low half of a long result)
+        const bool replaced = std::any_of(all.begin(), all.begin() + ptrdiff_t(count),
+                                          [&](const ghidra::EffectRecord& e) { return e.getAddress() == it->getAddress(); });
+        if (!replaced || it->getType() == ghidra::EffectRecord::unaffected) {
             all.push_back(*it);
         }
     }
-    std::ranges::sort(all, ghidra::EffectRecord::compareByAddress);
+    sort_effects(all);
     effects = std::move(all);
 }
 
@@ -823,7 +1060,7 @@ std::vector<std::string> Decompiler::Impl::kept() {
 }
 
 bool Decompiler::Impl::add_pointed_to(ghidra::Funcdata& f) {
-    std::map<ghidra::Address, ghidra::Datatype*> wanted;
+    TableBases::Found wanted = std::exchange(machine.unnamed_tables, {});
     for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
         for (int k = 0; k < (*it)->numInput(); k++) {
             if (const auto to = pointed_to(**it, k)) {
@@ -843,6 +1080,8 @@ bool Decompiler::Impl::add_pointed_to(ghidra::Funcdata& f) {
                                                                      ghidra::Varnode::addrtied | ghidra::Varnode::persist);
             globals().addSymbol(name, t, to, ghidra::Address());
             added = true;
+        } else if (const auto* const known = globals().findOverlap(to, 1); known != nullptr && !declared.contains(known->getSymbol())) {
+            added = true;  // the function's own accesses showed it, after the pointer was looked at
         }
     }
     return added;
@@ -914,7 +1153,7 @@ void Decompiler::Impl::locals(ghidra::Funcdata& f, uint32_t address, Function& o
         const Place place = place_of(f, *symbol, v);
         if (place.space != "hash" || place.offset != 0) {  // (a hash of 0: there is no telling it from others)
             out.locals.push_back({symbol->getName(), type_name(*symbol->getType()), to_text(place), parameter,
-                                  holders(f, machine.fetched(), *symbol, str(language.stack_pointer))});
+                                  holders(f, machine.fetched(), *symbol, language)});
         }
     }
     std::ranges::sort(out.locals, {}, &Local::name);
@@ -935,7 +1174,7 @@ void Decompiler::add_types(std::vector<std::pair<std::string, std::string>> defi
             try {
                 guarded(("type " + name).c_str(), [&] {
                     std::istringstream in(text);
-                    ghidra::parse_C(&impl_->machine, in);
+                    impl_->machine.parsed([&] { ghidra::parse_C(&impl_->machine, in); });
                 });
             } catch (const std::runtime_error& e) {
                 if (first_problem.empty()) {
@@ -966,7 +1205,7 @@ void Decompiler::declare_function(uint32_t address, const std::string& name, con
         }
         std::istringstream in(text);
         ghidra::PrototypePieces pieces;
-        ghidra::parse_protopieces(pieces, in, &impl_->machine);
+        impl_->machine.parsed([&] { ghidra::parse_protopieces(pieces, in, &impl_->machine); });
         f.getFuncProto().setPieces(pieces);
         if (f.getFuncProto().hasInputErrors()) {
             throw std::runtime_error("no place in the convention for its arguments");
@@ -1140,6 +1379,7 @@ Function Decompiler::decompile(uint32_t address) {
         };
         const std::unique_ptr<Machine, decltype(leave)> leaving(&m, leave);
         m.fetched().clear();
+        m.unnamed_tables.clear();
         impl_->analyse(f);
         if (impl_->add_pointed_to(f)) {
             m.clearAnalysis(&f);

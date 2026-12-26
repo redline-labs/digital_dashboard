@@ -197,6 +197,7 @@ std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all) co
             d->declare_function(root, it == things.end() ? "" : field(it->second, "name"), "void f(void)");
         }
     }
+    std::vector<decompile::Range> taken;
     each(Kind::Data, [&](const std::string& key, const auto& fields) {
         const std::string type = field(fields, "type");
         std::string name = field(fields, "name");
@@ -204,9 +205,18 @@ std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all) co
             name = "DAT_" + key;
         }
         if (!name.empty()) {
-            d->declare_data(address_of(key), name, type);
+            const uint32_t at = address_of(key);
+            d->declare_data(at, name, type);
+            taken.push_back({at, at + (type.empty() ? 2 : d->size_of(type)) - 1});
         }
     });
+    for (const decompile::ChipRegister& r : program_.language().chip_registers) {
+        if (std::ranges::none_of(taken, [&r](const decompile::Range& t) {
+                return t.first < r.address + r.size && r.address <= t.last;
+            })) {
+            d->declare_data(r.address, std::string(r.name), std::string(r.type()));
+        }
+    }
     each(Kind::Comment, [&](const std::string& key, const auto& fields) {
         const auto [function, at] = split_key(key);
         d->comment(function, address_of(at), field(fields, "text"));
@@ -250,7 +260,7 @@ void Study::adopt(Annotations all) {
         if (kind != Kind::Function && kind != Kind::Data) {
             continue;
         }
-        Thing t{address_of(key), 1, kind, value_of(kind, key, "name")};
+        Thing t{address_of(key), 1, kind, value_of(kind, key, "name"), ""};
         if (kind == Kind::Data) {
             const std::string type = value_of(kind, key, "type");
             t.size = type.empty() ? 2 : decompiler_->size_of(type);
@@ -261,6 +271,13 @@ void Study::adopt(Annotations all) {
         // a function that is annotated as data as well stays a function
         if (const auto it = things_.find(t.address); it == things_.end() || kind == Kind::Function) {
             things_[t.address] = std::move(t);
+        }
+    }
+    for (const decompile::ChipRegister& r : program_.language().chip_registers) {
+        const auto next = things_.lower_bound(r.address);
+        if (thing_at(r.address) == nullptr && (next == things_.end() || next->first >= r.address + r.size)) {
+            things_[r.address] = {r.address, r.size, Kind::Data, std::string(r.name), r.type()};
+            by_name_.try_emplace(std::string(r.name), r.address);
         }
     }
     for (const auto& [address, a] : analyses_) {
@@ -1336,7 +1353,7 @@ json Study::source() const {
         if (t.name.empty() && type.empty()) {
             continue;
         }
-        type = type.empty() ? "undefined2" : type;
+        type = !type.empty() ? type : !t.type.empty() ? std::string(t.type) : "undefined2";
         data.push_back({address, t.name.empty() ? "DAT_" + key : t.name, type});
         wanted.push_back(type);
     }

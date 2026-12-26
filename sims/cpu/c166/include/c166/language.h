@@ -102,6 +102,7 @@ constexpr decompile::Language keil_language(std::string_view name, std::span<con
             .registers = language::kRegisters,
             .user_operations = language::kUserOperations,
             .volatile_ranges = volatile_ranges,
+            .chip_registers = {},
             .segment = language::kUserOperations[kSegmentOp],
             .expand_segment = language::expand_segment,
             .near_page = "DPP2",

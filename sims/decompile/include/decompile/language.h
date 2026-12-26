@@ -27,6 +27,14 @@ struct Range {  // of addresses, both ends included
     uint32_t last;
 };
 
+// A register of the chip in memory, under the name its manual has for it: of 1, 2 or 4 bytes
+struct ChipRegister {
+    std::string_view name;
+    uint32_t address;
+    uint8_t size;
+    constexpr std::string_view type() const { return size == 1 ? "uint8_t" : size == 2 ? "uint16_t" : "uint32_t"; }
+};
+
 struct RegisterPair {
     std::string_view high;
     std::string_view low;
@@ -40,20 +48,30 @@ struct Convention {
     // How many words of the stack follow the last register as if they were registers too, so that a long can have its low
     // half there and its high half on the stack. Zero if such a long is all on the stack.
     uint8_t stack_words = 0;
+    // How far from the stack pointer, as a function finds it, its first argument on the stack is. Not zero if the return
+    // address is there too and the stack pointer is at the first free byte: a function's own.
+    uint8_t stack_arguments = 0;
     std::string_view result;
     RegisterPair long_result;
     std::span<const std::string_view> preserved;
     std::span<const std::string_view> clobbered;
 };
 
-// Little-endian, integers and near pointers of 16 bits, longs and pointers of 32.
+// Little-endian, integers and near pointers of 16 bits, longs and far pointers of 32.
 struct Language {
     std::string_view name;
     uint8_t alignment;  // of instructions
+    uint8_t pointer_size = 4;    // of a pointer that is declared: 4 for a far one, 2 for a near one
+    uint8_t data_alignment = 2;  // the most that anything has in a struct
+    uint8_t register_size = 2;   // of the widest that is not a pair of others: a debugger knows no pairs
     std::span<const Register> registers;
     // what a pcode CallOther names, by its number
     std::span<const std::string_view> user_operations;
     std::span<const Range> volatile_ranges;
+    std::span<const ChipRegister> chip_registers;  // none lies in another
+    // Where a near constant that something is added to is the start of a table. Outside of it, and by default anywhere,
+    // it is one only if something has been declared there.
+    Range tables{1, 0};
 
     // The user operation that makes an address of a page and an offset, both words, and what it is in P-code.
     std::string_view segment;
@@ -65,7 +83,7 @@ struct Language {
 
     std::string_view program_counter;
     std::string_view stack_pointer;   // where the compiler keeps variables
-    std::string_view system_stack;    // where it saves registers, if that is another
+    std::string_view system_stack;    // where it saves registers, if that is another; else empty
     std::string_view return_address;
 
     // the calling conventions; the first is that of a function of which nothing is said
@@ -111,7 +129,7 @@ constexpr bool names_registers_only(const Language& l) {
         }
     }
     return !l.conventions.empty() && known(l.program_counter) && known(l.near_page) &&
-           known(l.stack_pointer) && known(l.system_stack) &&
+           known(l.stack_pointer) && (l.system_stack.empty() || known(l.system_stack)) &&
            known(l.return_address);
 }
 

@@ -69,6 +69,7 @@ class Study {
         uint32_t size = 1;
         annotations::Kind kind{};
         std::string name;
+        std::string_view type;  // of a register of the chip, of which the store says nothing
     };
     using Place = std::pair<annotations::Kind, std::string>;
     using Fields = std::map<std::string, const annotations::Annotation*, std::less<>>;

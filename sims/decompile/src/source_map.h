@@ -46,6 +46,6 @@ class LineRecorder : public ghidra::EmitNoMarkup {
 // Both of a function that was just analysed; the first after it was printed.
 std::vector<Statement> statements(ghidra::Funcdata& f, const Code& code, const std::vector<LineRecorder::Token>& tokens);
 // `stack`: the stack pointer's name.
-std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra::Symbol& variable, const std::string& stack);
+std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra::Symbol& variable, const Language& language);
 
 }  // namespace sim::decompile

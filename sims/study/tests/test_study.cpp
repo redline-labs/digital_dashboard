@@ -27,6 +27,12 @@ constexpr std::array<decompile::Range, 1> kRegisters{{{0xF000, 0xF1FF}}};
 constexpr c166::LiftContext kPages{.dpp = {0, 0x304, 3, 3}, .near_page = 3, .ext_value = std::nullopt};
 constexpr auto kPagePointers = c166::page_pointers(kPages);
 constexpr decompile::Language kLanguage = c166::keil_language("test", kRegisters, kPagePointers);
+constexpr std::array<decompile::ChipRegister, 2> kNamed{{{"COUNT", 0xF0C0, 2}, {"MODE", 0xF0C2, 1}}};
+constexpr decompile::Language kWithNames = [] {
+    decompile::Language l = kLanguage;
+    l.chip_registers = kNamed;
+    return l;
+}();
 
 constexpr uint32_t kTask = 0xC0'1000;    // called by nothing
 constexpr uint32_t kHelper = 0xC0'1020;  // by the task
@@ -99,13 +105,14 @@ struct Scratch {
 
 // One agent's: a process of its own, as far as the file can tell.
 struct Session {
-    c166::Program program{kLanguage, kPages, read};
+    c166::Program program;
     annotations::Store store;
     study::Study study;
     agent_control::Dispatcher dispatcher{"test"};
 
-    explicit Session(const std::filesystem::path& file, std::vector<uint32_t> roots = {kTask})
-        : store(file, kFirmware), study(program, std::move(roots), store) {
+    explicit Session(const std::filesystem::path& file, std::vector<uint32_t> roots = {kTask},
+                     const decompile::Language& language = kLanguage)
+        : program(language, kPages, read), store(file, kFirmware), study(program, std::move(roots), store) {
         study::register_methods(dispatcher, study);
     }
     json reply(const std::string& method, const json& params) {
@@ -181,6 +188,25 @@ TEST(what_the_hardware_calls_returns_nothing) {
     says(told.c("C010A0"), "void func_0x00c010a0(void)");
     Session not_told(scratch.directory / "a.db");
     says(not_told.c("C010A0"), "in_r4");  // it is a guess otherwise
+}
+
+TEST(a_register_of_the_chip_has_its_name_until_it_is_given_another) {
+    Scratch scratch;
+    Session s(scratch.directory / "a.db", {kTask}, kWithNames);
+    CHECK(s("function", {{"at", "C01020"}})["c"].get<std::string>().contains("COUNT"));
+    CHECK_EQ(s("xrefs", {{"at", "COUNT"}})["count"], 1);
+    CHECK_EQ(s("status")["data"], 0);  // nobody has said anything
+    s.annotate({{"kind", "data"}, {"at", "F0C0"}, {"name", "speed_timer"}, {"type", "uint16_t"}});
+    const std::string c = s("function", {{"at", "C01020"}})["c"];
+    CHECK(c.contains("speed_timer") && !c.contains("COUNT"));
+    CHECK(s.refusal("xrefs", {{"at", "COUNT"}}).contains("COUNT"));
+    // over both of them
+    s.annotate({{"kind", "data"}, {"at", "F0C0"}, {"name", "both"}, {"type", "uint32_t"}});
+    CHECK(s.refusal("xrefs", {{"at", "MODE"}}).contains("MODE"));
+    for (const int change : {2, 1}) {
+        s("undo", {{"change", change}, {"author", "tester"}});
+    }
+    CHECK_EQ(s("xrefs", {{"at", "COUNT"}})["count"], 1);
 }
 
 TEST(an_argument_that_is_only_handed_on) {

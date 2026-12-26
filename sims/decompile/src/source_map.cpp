@@ -207,8 +207,8 @@ class Finder {
     }
 
     // All `size` bytes of it, in registers of one size, the low part first
-    std::vector<std::string> registers(const Held& held, uint32_t size) const {
-        for (uint32_t each = size; each > 0; each /= 2) {
+    std::vector<std::string> registers(const Held& held, uint32_t size, uint32_t widest) const {
+        for (uint32_t each = std::min(size, widest); each > 0; each /= 2) {
             std::vector<std::string> out;
             for (uint32_t part = 0; part < size; part += each) {
                 for (const auto& [byte, holds] : held) {
@@ -404,7 +404,7 @@ std::vector<Statement> statements(ghidra::Funcdata& f, const Code& code, const s
 
 // ---------------------------------------------------------------------------------- where variables are
 
-std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra::Symbol& variable, const std::string& stack) {
+std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra::Symbol& variable, const Language& language) {
     std::vector<Holder> out;
     const Ways ways = ways_through(f, code);
     const auto entry = uint32_t(f.getAddress().getOffset());
@@ -429,7 +429,7 @@ std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra:
             }
         }
         for (auto& [offset, ranges] : by_offset) {
-            out.push_back({std::move(ranges), {}, stack, offset});
+            out.push_back({std::move(ranges), {}, std::string(language.stack_pointer), offset});
         }
         return out;
     }
@@ -506,7 +506,7 @@ std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra:
         });
     std::map<std::vector<std::string>, std::vector<Range>> by_registers;
     for (const auto& [at, before] : held) {
-        if (std::vector<std::string> names = finder.registers(meet(at, before), size); !names.empty()) {
+        if (std::vector<std::string> names = finder.registers(meet(at, before), size, language.register_size); !names.empty()) {
             add_to(by_registers[std::move(names)], at, code.at(at).length);
         }
     }
