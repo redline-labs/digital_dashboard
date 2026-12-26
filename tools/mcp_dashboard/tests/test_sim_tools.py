@@ -14,7 +14,8 @@ import pytest
 
 from redline_mcp import server as srv
 from redline_mcp import sim_tools as sim
-from redline_mcp.supervisor import APPS, SIMULATORS, LaunchError, binary_for
+from redline_mcp import supervisor
+from redline_mcp.supervisor import LaunchError, apps, binary_for, boards, simulators
 
 
 def _built() -> bool:
@@ -257,6 +258,7 @@ def test_grayhill3k_keys_leds_and_the_debugger(grayhill3k_stepped):
     j(sim.sim_run(seconds=0.2))
     boot = next(f for f in j(sim.sim_can_recv())["frames"] if f["data"] == "00")
     node = boot["id"] - 0x700
+    assert boot["from_device"] is True and boot["port"] == "CAN"
     j(sim.sim_can_send(id=0, data=f"01{node:02X}"))
     # indicator 2 of key 1
     j(sim.sim_can_send(id=0x200 + node, data="0200000000000000"))
@@ -308,6 +310,7 @@ def test_blackbox_frames_inputs_and_the_debugger(blackbox_stepped):
     assert j(sim.sim_inputs())["supply.v"] == pytest.approx(12.0, abs=0.01)
     j(srv.app_call(app="blackbox_sim", method="input.set", params={"input": "supply.v", "value": 13.8}))
     assert j(sim.sim_inputs())["supply.v"] == pytest.approx(13.8, abs=0.01)
+    assert any(s["name"] == "supply.v" and s["settable"] for s in j(sim.sim_io()))
     # its serial port answers a ping
     since = j(srv.app_call(app="blackbox_sim", method="serial"))["next"]
     j(srv.app_call(app="blackbox_sim", method="serial.send", params={"data": "5001"}))
@@ -339,7 +342,64 @@ def test_two_boards_run_together_and_board_says_which(grayhill3k_stepped, blackb
     assert "No board 'nope'" in status(board="nope")
 
 
+# ---------------------------------------------------------------------------- which boards there are
+
+
+@needs_sim
 def test_every_simulator_is_the_one_executable():
-    assert {"pdm32_sim", "blackbox_sim"} <= set(SIMULATORS)
-    for app in SIMULATORS:
-        assert APPS[app].default_args == ("serve", app.removesuffix("_sim"))
+    assert {"pdm32_sim", "blackbox_sim"} <= set(simulators())
+    for app in simulators():
+        assert apps()[app].default_args == ("serve", app.removesuffix("_sim"))
+        assert not apps()[app].pickable
+
+
+@pytest.fixture
+def made_up(tmp_path, monkeypatch):
+    """made_up(rows): `sim`, as far as `sim list --json` goes, listing those; None: failing."""
+    binary = tmp_path / supervisor.SIM_BINARY
+    binary.parent.mkdir(parents=True)
+    monkeypatch.setenv("REDLINE_BUILD_DIR", str(tmp_path))
+    monkeypatch.setattr(supervisor, "_boards_cache", None)
+
+    def write(rows):
+        said = "exit 1" if rows is None else f"echo run >> {tmp_path}/runs; cat <<'E'\n{json.dumps(rows)}\nE"
+        binary.write_text(f"#!/bin/sh\n{said}\n")
+        binary.chmod(0o755)
+
+    return write
+
+
+ROW = {"board": "toaster", "app": "toaster_sim", "summary": "A toaster", "verbs": ["serve", "run", "study"],
+       "options": [{"key": "bread", "help": "The bread", "required": True}], "can": [], "serial": [],
+       "signals": [{"name": "crumbs"}], "notes": "Hot."}
+
+
+def test_a_board_needs_no_edit_here(made_up, tmp_path):
+    made_up([ROW])
+    assert simulators() == ("toaster_sim",) and apps()["toaster_study"].default_args == ("study", "toaster")
+    [row] = j(sim.sim_boards())
+    assert row["signals"] == 1 and row["options"][0]["key"] == "bread" and row["notes"] == "Hot."
+    assert j(sim.sim_boards("toaster"))["signals"] == [{"name": "crumbs"}]
+    assert j(sim.sim_boards("toaster_sim"))["app"] == "toaster_sim"
+    assert "Known: toaster" in sim.sim_boards("kettle")
+    assert "toaster" in sim.with_board(sim.sim_status)(board="kettle")
+    # asked once, until it is rebuilt
+    assert (tmp_path / "runs").read_text().count("run") == 1
+    made_up([ROW, {**ROW, "board": "kettle", "verbs": ["serve", "run"]}])
+    assert simulators() == ("toaster_sim", "kettle_sim") and "kettle_study" not in apps()
+
+
+def test_a_sim_that_cannot_be_asked(made_up):
+    # nothing built: the rest still launches, and the reason is given
+    assert "scope" in apps() and simulators() == ()
+    assert "Build it first" in sim.sim_boards()
+    with pytest.raises(LaunchError, match="Unknown app 'toaster_sim'.*Build it first"):
+        supervisor.spec_for("toaster_sim")
+    for rows in (None, {"board": "toaster"}, [{"board": "toaster"}], ["toaster"]):
+        made_up(rows)
+        assert simulators() == () and boards().problem
+    # one that was there stays while the binary is being replaced: it may be running
+    made_up([ROW])
+    assert simulators() == ("toaster_sim",)
+    made_up(None)
+    assert simulators() == ("toaster_sim",)

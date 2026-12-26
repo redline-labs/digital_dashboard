@@ -17,7 +17,7 @@ from pydantic import Field
 from typing_extensions import TypedDict
 
 from .client import AgentError
-from .supervisor import STUDIES, LaunchError
+from .supervisor import LaunchError, studies
 
 # The server's _call, _fail and the running apps, set by register(), as in sim_tools.
 _server: dict[str, Any] = {}
@@ -64,9 +64,9 @@ class Edit(TypedDict, total=False):
 
 
 def ask(method: str, params: dict[str, Any] | None = None) -> Any:
-    running = [app for app in _server["running"]() if app in STUDIES]
+    running = [app for app in _server["running"]() if app in studies()]
     if not running:
-        raise LaunchError(f"No study is running. Call app_launch(app=\"{STUDIES[0]}\") first.")
+        raise LaunchError(f"No study is running. Call app_launch(app=...) with one of: {', '.join(studies()) or 'none is built'}.")
     if len(running) > 1:
         raise LaunchError(f"{' and '.join(sorted(running))} are running; quit all but one.")
     body = {k: v for k, v in (params or {}).items() if v is not None}
@@ -192,7 +192,7 @@ def re_debug() -> str:
         with tempfile.TemporaryDirectory(prefix="redline-re-") as directory:
             path = str(Path(directory) / "source.json")
             ask("symbols", {"path": path})
-            study = next(app for app in _server["running"]() if app in STUDIES)
+            study = next(app for app in _server["running"]() if app in studies())
             simulator = study.removesuffix("_study") + "_sim"
             if simulator not in _server["running"]():
                 raise LaunchError(f'{simulator} is not running. Call app_launch(app="{simulator}") first.')

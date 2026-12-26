@@ -14,7 +14,7 @@ import pytest
 from redline_mcp import re_tools as re
 from redline_mcp import server as srv
 from redline_mcp import sim_tools as sim
-from redline_mcp.supervisor import APPS, SIMULATORS, STUDIES, LaunchError, binary_for
+from redline_mcp.supervisor import LaunchError, apps, binary_for, simulators, studies
 
 
 def _built() -> bool:
@@ -40,10 +40,11 @@ def j(text: str):
     return json.loads(text)
 
 
+@needs_study
 def test_a_study_is_not_a_simulator():
-    assert "blackbox_study" in STUDIES
-    assert not set(STUDIES) & set(SIMULATORS)
-    assert not APPS["blackbox_study"].pickable
+    assert "blackbox_study" in studies()
+    assert not set(studies()) & set(simulators())
+    assert not apps()["blackbox_study"].pickable
 
 
 def test_no_study_is_said_plainly():

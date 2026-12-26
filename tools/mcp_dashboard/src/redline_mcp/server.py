@@ -20,9 +20,9 @@ from .supervisor import AppName, LaunchError, Supervisor
 APP_FIELD = Field(
     default=None,
     description=(
-        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', 'pdm32_sim', 'm150_sim', 'bd992_sim', "
-        "'grayhill3k_sim' or 'blackbox_sim' (the simulator, for app_logs/app_call/app_methods). Optional when only one app is "
-        "running ('blackbox_study' too); a simulator is never the default. There is at most one instance of each type."
+        "Which app to target: 'dashboard', 'editor', 'scope', 'switchboard', or a simulator, 'BOARD_sim' or "
+        "'BOARD_study' (sim_boards lists the boards), for app_logs/app_call/app_methods. Optional when only one app is "
+        "running; a simulator is never the default. There is at most one instance of each type."
     ),
 )
 
@@ -49,48 +49,23 @@ select, form, set_fields, reset, submit (returns a call_id), result, history.
 map_server is a supervised NODE: launch it, read it with app_logs, quit it, and
 nothing else -- it is headless and has no control socket.
 
-SIMULATORS stand in for hardware. Different boards run together (one of each):
-the sim_* tools then need board="pdm32" to say which. pdm32_sim runs MoTeC's PDM32 firmware on an
-emulated MCU and puts its CAN on the bus exactly where can_bridge would put a
-real PDM's (vehicle/can0/rx, /tx), so motec_pdm, scope and the dashboard cannot
-tell the difference. It needs the firmware image (extra_args
-["--firmware", path]); a scenario wires its loads and inputs:
+SIMULATORS stand in for hardware: BOARD_sim runs a real device's own firmware on an
+emulated one and puts its CAN on the bus exactly where can_bridge would put the
+real device's (vehicle/can0/rx, /tx by default), so nodes, scope and the
+dashboard cannot tell the difference. sim_boards lists the boards, the options
+each takes and notes on driving it. The firmware images are not in the tree: their
+paths go in extra_args, under the option sim_boards names. For example:
 
     app_launch(app="pdm32_sim",
                extra_args=["--firmware", "/path/to/pdm.hex",
                            "--scenario", "sims/boards/pdm32/scenarios/short_output.json"])
 
-Drive it with the sim_* tools: sim_set_input / sim_set_load / sim_set_battery
-change what is wired to the connector, sim_read / sim_outputs / sim_signals
-read it back, sim_break / sim_watch debug the firmware. It runs in real time;
-add "--stepped" to extra_args for time that moves only on sim_run / sim_step.
-
-m150_sim runs an M1 application on an emulated MoTeC M150 (an MPC5554), its
-CAN1 on vehicle/can0. It needs a flash image built outside the tree
-(extra_args ["--image", path]) and, for names, the image's ELF
-files (extra_args ["--symbols", "kernel.elf,app.elf"]). The same sim_* debugger
-tools drive it, plus sim_console for its log; the connector tools are the PDM's.
-
-bd992_sim boots a Trimble BD992's .timg (extra_args ["--timg", path]) on an
-emulated Zynq-7010: two Cortex-A9 cores, so sim_registers and
-sim_step follow one selected core (the one that stopped; sim_set name "core" to
-change it). CAN1 is on vehicle/can0. sim_console has what the serial ports
-printed; app_call methods serial / serial.send read and feed a port as hex.
-A blank unit keeps its CAN pins on a serial function: once the application runs
-(about 6 s simulated), app_call serial.send {port: "pl.uart0", data:
-"02004803" "00FE01" "4A03"} (the receiver's DCOL mux-select, answered 06) moves
-them to CAN, and it claims J1939 address 0xDA at 250 kbit/s.
-
-grayhill3k_sim is a Grayhill 3K CANopen keypad (an ATmega32C1) on vehicle/can0,
-for nodes/grayhill_keypad to talk to. It needs the flash and EEPROM read off one
-(extra_args ["--flash", path, "--eeprom", path]). sim_press_key presses its keys, sim_leds reads its
-indicators and brightnesses.
-
-blackbox_sim is a Turbosmart Black Box (an electronic wastegate controller, on an
-XC2331D) on vehicle/can0. It needs the flash read off one (extra_args
-["--dump", directory]). sim_inputs lists what is on its analog and PWM
-inputs; app_call input.set {input: "supply.v", value: 13.8} changes one, and
-serial / serial.send are the port behind its USB connector, as hex.
+Drive it with the sim_* tools: sim_io lists its signals, sim_read and sim_write
+read and set them, sim_can_send / sim_can_recv are its buses, sim_break /
+sim_watch / sim_step debug the firmware. What only one board has is there too,
+through app_call (app_methods lists it). It runs in real time; add "--stepped" to
+extra_args for time that moves only on sim_run / sim_step. Different boards run
+together (one of each): the sim_* tools then need board="pdm32" to say which.
 
 WORKING OUT A FIRMWARE. app_launch(app="blackbox_study") serves the Black Box's
 code as C, with all that is known of it applied, to the re_* tools (it needs the
@@ -189,7 +164,10 @@ def _screenshot_content(result: dict[str, Any]) -> list[Any]:
 
 @mcp.tool()
 def app_launch(
-    app: Annotated[AppName, Field(description="Which app to launch.")],
+    app: Annotated[AppName, Field(
+            description="dashboard, editor, scope, switchboard, map_server, bd992_mock, carplay_sim, or a simulated "
+            "board: BOARD_sim, BOARD_study (sim_boards)."
+        )],
     config: Annotated[
         str | None,
         Field(
@@ -215,6 +193,9 @@ def app_launch(
       * map_server -- a headless node, supervised only: launch it, read it with
         app_logs, quit it. It has no control socket, so ui_/input_/widget_ calls
         do not apply to it and say so.
+
+    and the simulators, BOARD_sim, which have a control socket but no widgets: the
+    sim_* tools are theirs, and sim_boards says what extra_args each needs.
 
     Launch a node when the app under test needs it. A map widget with no
     map_server behind it draws its background and reports "No reply from

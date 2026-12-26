@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import json
 import os
 import pathlib
 import signal
@@ -33,22 +34,19 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Literal
 
 from .client import AgentClient
 
-AppName = Literal[
-    "dashboard", "editor", "scope", "switchboard", "map_server", "bd992_mock", "carplay_sim", "pdm32_sim",
-    "m150_sim", "bd992_sim", "grayhill3k_sim", "blackbox_sim",
-    "blackbox_study",
-]
+# A name in apps(). Not a closed Literal: which simulators there are is `sim`'s to say, and it can be rebuilt with
+# another board while this server runs.
+AppName = str
 
 
 @dataclass(frozen=True)
 class AppSpec:
     """How to start one process and how to know it came up.
 
-    A table rather than a chain of `if app ==`, because the four differ along
+    A table rather than a chain of `if app ==`, because they differ along
     axes that cut across each other -- where the binary lives, whether there is
     a control socket, what "ready" looks like -- and a chain would grow a branch
     per axis per app.
@@ -84,9 +82,10 @@ class AppSpec:
 
 
 # Every simulated board is this one executable, which runs one of them per process: `sim serve BOARD`. Each is an app of
-# its own here, so different boards run side by side.
+# its own here, BOARD_sim, so different boards run side by side; `sim study BOARD`, its firmware as C, is BOARD_study.
 SIM_BINARY = "sims/app/sim"
 
+# The apps that are not a board. The boards are `sim`'s to list: apps().
 APPS: dict[str, AppSpec] = {
     "dashboard": AppSpec(
         binaries=("apps/dashboard/dashboard",),
@@ -136,87 +135,83 @@ APPS: dict[str, AppSpec] = {
         ready_marker="[sim] H.264 parameter sets",
         default_args=("--simulate",),
     ),
-    "pdm32_sim": AppSpec(
-        binaries=(SIM_BINARY,),
-        # It answers JSON-RPC on --mcp, but with simulator methods (sim_* tools,
-        # app_call), not ui_/input_ ones; it has no widgets.
-        controllable=True,
-        pickable=False,
-        ready_marker="AGENT_READY",
-        # Needs the firmware:
-        # extra_args=["--firmware", path]. A scenario sets up loads and inputs:
-        # extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"].
-        # Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve", "pdm32"),
-    ),
-    "m150_sim": AppSpec(
-        binaries=(SIM_BINARY,),
-        # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
-        controllable=True,
-        pickable=False,
-        ready_marker="AGENT_READY",
-        # Needs a flash image built outside the tree:
-        # extra_args=["--image", path]; ["--symbols", "kernel.elf,app.elf"] for names. Add "--stepped" for time
-        # that moves only on sim_run / sim_step.
-        default_args=("serve", "m150"),
-    ),
-    "bd992_sim": AppSpec(
-        binaries=(SIM_BINARY,),
-        # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
-        controllable=True,
-        pickable=False,
-        ready_marker="AGENT_READY",
-        # Needs the vendor's .timg, kept outside the tree:
-        # extra_args=["--timg", path]. Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve", "bd992"),
-    ),
-    "grayhill3k_sim": AppSpec(
-        binaries=(SIM_BINARY,),
-        # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
-        controllable=True,
-        pickable=False,
-        ready_marker="AGENT_READY",
-        # Needs the images read off a keypad, kept outside the tree:
-        # extra_args=["--flash", path, "--eeprom", path]; ["--variant", "12"] for another
-        # board than the 15-key one. Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve", "grayhill3k"),
-    ),
-    "blackbox_sim": AppSpec(
-        binaries=(SIM_BINARY,),
-        # Like pdm32_sim: simulator methods on --mcp (sim_* tools, app_call), no widgets.
-        controllable=True,
-        pickable=False,
-        ready_marker="AGENT_READY",
-        # Needs the flash read off a unit, kept outside the tree:
-        # extra_args=["--dump", directory]. Add "--stepped" for time that moves only on sim_run / sim_step.
-        default_args=("serve", "blackbox"),
-    ),
-    "blackbox_study": AppSpec(
-        binaries=(SIM_BINARY,),
-        # The firmware as C and what is known of it, not a device: the re_* tools, app_call. Nothing runs.
-        controllable=True,
-        pickable=False,
-        ready_marker="AGENT_READY",
-        # Needs the dump, as blackbox_sim does. extra_args=["--store", path] keeps the annotations somewhere else than
-        # in the user's data directory.
-        default_args=("study", "blackbox"),
-    ),
 }
 
 
-def _verb(verb: str) -> tuple[str, ...]:
-    return tuple(n for n, spec in APPS.items() if spec.binaries == (SIM_BINARY,) and spec.default_args[0] == verb)
+@dataclass(frozen=True)
+class Boards:
+    """What `sim` can run, as it says itself: `sim list --json`, by board."""
+
+    rows: dict[str, dict]
+    # Why there are none, when there are none.
+    problem: str = ""
+
+    def with_verb(self, verb: str) -> tuple[str, ...]:
+        return tuple(board for board, row in self.rows.items() if verb in row["verbs"])
 
 
-SIMULATORS: tuple[str, ...] = _verb("serve")
-STUDIES: tuple[str, ...] = _verb("study")
+_boards_cache: tuple[tuple[str, int, int], Boards] | None = None
+
+
+def boards() -> Boards:
+    """The simulated boards. Asks the binary again only when it has been rebuilt."""
+    global _boards_cache
+    try:
+        binary = _find((SIM_BINARY,), "sim")
+        stat = binary.stat()
+        key = (str(binary), stat.st_mtime_ns, stat.st_size)
+        if _boards_cache is not None and _boards_cache[0] == key:
+            return _boards_cache[1]
+        listed = subprocess.run(
+            [str(binary), "list", "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+            check=True,
+        )
+        found = Boards({row["board"]: row for row in json.loads(listed.stdout)})
+        found.with_verb("serve")  # a row without its verbs is no answer either
+    except (LaunchError, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        # Not built, or in the middle of being: what it last said still holds for the ones that are running. Asked again
+        # at the next call.
+        return _boards_cache[1] if _boards_cache is not None else Boards({}, f"no simulators: {exc}")
+    _boards_cache = (key, found)
+    return found
+
+
+def simulators() -> tuple[str, ...]:
+    return tuple(f"{board}_sim" for board in boards().with_verb("serve"))
+
+
+def studies() -> tuple[str, ...]:
+    return tuple(f"{board}_study" for board in boards().with_verb("study"))
+
+
+def _sim_spec(verb: str, board: str) -> AppSpec:
+    # It answers JSON-RPC on --mcp, but with methods of its own (the sim_* and re_* tools, app_call), not ui_/input_
+    # ones; it has no widgets.
+    return AppSpec(
+        binaries=(SIM_BINARY,), controllable=True, pickable=False, ready_marker="AGENT_READY",
+        default_args=(verb, board),
+    )
+
+
+def apps() -> dict[str, AppSpec]:
+    """Everything that can be launched, by name."""
+    found = boards()
+    return {
+        **APPS,
+        **{f"{board}_sim": _sim_spec("serve", board) for board in found.with_verb("serve")},
+        **{f"{board}_study": _sim_spec("study", board) for board in found.with_verb("study")},
+    }
 
 
 def spec_for(app: AppName) -> AppSpec:
-    try:
+    if app in APPS:  # these launch whether or not `sim` can be asked
         return APPS[app]
-    except KeyError:
-        raise LaunchError(f"Unknown app '{app}'. Known: {', '.join(sorted(APPS))}") from None
+    known = apps()
+    if app in known:
+        return known[app]
+    problem = boards().problem
+    raise LaunchError(f"Unknown app '{app}'. Known: {', '.join(sorted(known))}" + (f" ({problem})" if problem else ""))
+
 
 # How long to wait for a process to report readiness before giving up on a
 # launch. Generous because a debug build loading a large config on a cold page
@@ -243,6 +238,7 @@ class Instance:
     client: AgentClient
     started_at: float
     controllable: bool = True
+    pickable: bool = True
     # BOTH streams, interleaved in arrival order. spdlog writes to stdout and
     # Qt to stderr, and splitting them would put a node's whole log on one side
     # and an app's crash on the other.
@@ -286,16 +282,20 @@ def _repo_root() -> pathlib.Path:
 
 
 def binary_for(app: AppName) -> pathlib.Path:
+    return _find(spec_for(app).binaries, app)
+
+
+def _find(binaries: tuple[str, ...], name: str) -> pathlib.Path:
     root = _repo_root()
     build = pathlib.Path(os.environ.get("REDLINE_BUILD_DIR", root / "build"))
-    candidates = [build / rel for rel in spec_for(app).binaries]
+    candidates = [build / rel for rel in binaries]
 
     for candidate in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
 
     raise LaunchError(
-        f"No {app} binary found. Looked in: {', '.join(str(c) for c in candidates)}. "
+        f"No {name} binary found. Looked in: {', '.join(str(c) for c in candidates)}. "
         f"Build it first: cmake --build {build} --target {candidates[0].name}"
     )
 
@@ -360,6 +360,7 @@ class Supervisor:
                 client=AgentClient(socket_path),
                 started_at=time.time(),
                 controllable=spec.controllable,
+                pickable=spec.pickable,
             )
 
             ready = threading.Event()
@@ -423,7 +424,7 @@ class Supervisor:
                 # make every existing no-app call ambiguous the moment one is
                 # running, which is exactly when they are most useful.
                 pickable = {
-                    n: i for n, i in live.items() if i.controllable and spec_for(n).pickable
+                    n: i for n, i in live.items() if i.controllable and i.pickable
                 }
                 if not pickable:
                     raise LaunchError("No application is running. Call app_launch first.")

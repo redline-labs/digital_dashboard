@@ -1,15 +1,13 @@
-"""Typed tools for the simulators under sims/: pdm32_sim, m150_sim, bd992_sim,
-grayhill3k_sim and blackbox_sim.
+"""Typed tools for the simulators under sims/, BOARD_sim each; sim_boards lists them.
 
-Each is a thin wrapper over one of the simulator's agent methods (app_methods
+Which boards there are, what they take and what they are called by is `sim`'s to say (supervisor.boards()): nothing
+here has to be edited for a new one. Each tool is a thin wrapper over one of the simulator's agent methods (app_methods
 lists them all; app_call reaches any without a wrapper here). Every simulator
-has the same debugger (sims/host/debug): run, step, finish, breakpoints, watches,
-read/write by name, registers, disassembly, backtrace, memory, snapshots. The
-connector tools are the PDM's own; the console is the M150's; the keys and LEDs
-are the keypad's.
+has the same debugger (sims/host/debug), named signals and CAN log. A few tools at
+the end wrap methods that only one board has, and say whose.
 
 The tools act on the simulator that is running. A simulator is launched like
-anything else -- app_launch(app="pdm32_sim", ...) -- and at most one of each
+anything else -- app_launch(app="BOARD_sim", ...) -- and at most one of each
 runs: a second one would be two of the same device answering as one. Different
 boards run together, on one bus as in a car; every tool then takes `board` to say
 which one is meant.
@@ -26,7 +24,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from .client import AgentError
-from .supervisor import SIMULATORS, LaunchError
+from .supervisor import LaunchError, boards, simulators
 
 # The server's _call, _fail and the running apps, set by register(): this module is imported by it, not the other
 # way round.
@@ -37,19 +35,22 @@ _server: dict[str, Any] = {}
 _board: ContextVar[str | None] = ContextVar("sim_board", default=None)
 
 
+def _known() -> str:
+    found = boards()
+    return f"Known: {', '.join(found.with_verb('serve'))}" if found.rows else found.problem
+
+
 def target() -> str:
     """The simulator the tools act on: the one named, else the one running."""
     named = _board.get()
     if named is not None:
-        app = named if named.endswith("_sim") else f"{named}_sim"
-        if app not in SIMULATORS:
-            raise LaunchError(f"No board '{named}'. Known: {', '.join(a.removesuffix('_sim') for a in SIMULATORS)}")
-        return app
-    running = [app for app in _server["running"]() if app in SIMULATORS]
+        board = named.removesuffix("_sim")
+        if f"{board}_sim" not in simulators():
+            raise LaunchError(f"No board '{named}'. " + _known())
+        return f"{board}_sim"
+    running = [app for app in _server["running"]() if app in simulators()]
     if not running:
-        raise LaunchError(
-            f"No simulator is running ({', '.join(SIMULATORS)}). Call app_launch(app=...) with one of them first."
-        )
+        raise LaunchError(f"No simulator is running. Call app_launch(app=...) with one first. {_known()}")
     if len(running) > 1:
         raise LaunchError(
             f"{' and '.join(sorted(running))} are running; pass board= to say which one you mean."
@@ -67,10 +68,33 @@ def sim(method: str, params: dict[str, Any] | None = None, timeout_ms: int | Non
         return _server["fail"](exc)
 
 
+def sim_boards(
+    board: Annotated[str | None, Field(description="Only this one, with its signals.")] = None,
+) -> str:
+    """The boards that can be simulated, running or not: the app to launch, its options (each is --KEY in extra_args, or
+    KEY in the config's own section; the firmware images are never in the tree, so ask for their paths), its CAN ports
+    and the bus each goes to by default, its serial ports, and notes on driving it. Every board also takes --stepped
+    (time moves only on sim_run and sim_step), --symbols, --engine, --allow-write."""
+    found = boards()
+    if not found.rows:
+        return f"LaunchError: {found.problem}"
+    if board is not None:
+        row = found.rows.get(board.removesuffix("_sim"))
+        return json.dumps(row, indent=2) if row else f"LaunchError: No board '{board}'. {_known()}"
+    # The PDM has hundreds of signals: how many here, which with board=.
+    return json.dumps([{**row, "signals": len(row["signals"])} for row in found.rows.values()], indent=2)
+
+
 def sim_status() -> str:
-    """The simulated device: sim time, pc and function, and its own state (the PDM: CPU and firmware run mode,
-    resets, CAN counters; the M150: MSR, engine counters, each CAN controller's bit rate and frames)."""
+    """The simulated device: sim time, pc and function, engine, each CAN port's bit rate and frames, how many bytes each
+    serial port sent, and what the board adds of its own."""
     return sim("status")
+
+
+def sim_io() -> str:
+    """Every named signal of the device -- its pins, inputs, outputs, buses -- with its value and unit, and for one that
+    can be set its range. sim_read and sim_write take the names."""
+    return sim("io")
 
 
 def sim_run(
@@ -170,7 +194,8 @@ def sim_outputs() -> str:
 
 
 def sim_inputs() -> str:
-    """PDM32: every input: connector volts, open or driven, the firmware's 8-bit reading."""
+    """PDM32: every input: connector volts, open or driven, the firmware's 8-bit reading. Black Box: what is on its
+    analog and PWM inputs."""
     return sim("inputs")
 
 
@@ -179,12 +204,9 @@ def sim_read(
         list[str],
         Field(
             description=(
-                "t; a register by its assembler name (pc, sp; PDM a x hx ccr; M150 r0..r31 lr ctr cr msr); "
-                "a firmware symbol SYMBOL, SYMBOL[k], SYMBOL.w/.l/.f (16/32-bit, float); $addr; and the device's "
-                "own: PDM out[N].pin/v/i/tj/load/status, in[N].v/raw, can:SIGNAL, dev.REG; "
-                "M150 can1.bit_rate/sent/received, interrupts, waiting; "
-                "BD992 (little-endian) core (selected, settable), can0/can1.bit_rate/sent/received, pl_configured, "
-                "waiting."
+                "t; a register by its assembler name (pc, sp, r3); a signal by the name sim_io has; a firmware symbol "
+                "SYMBOL, SYMBOL[k], SYMBOL.w/.l/.f (16/32-bit, float); $addr. The PDM also has can:SIGNAL (its data "
+                "stream) and DEVICE.REGISTER."
             )
         ),
     ],
@@ -196,10 +218,9 @@ def sim_read(
 def sim_write(
     name: Annotated[
         str,
-        Field(description="The device's settable names (PDM in[N].v, out[N].load, battery), or with --allow-write "
-                          "a memory name or a register."),
+        Field(description="A settable signal (sim_io), or with --allow-write a memory name or a register."),
     ],
-    value: Annotated[Any, Field(description="A number, or 'open'/'short'/'lamp:R' where it applies.")],
+    value: Annotated[Any, Field(description="A number; for the PDM's in[N].v also 'open', for its out[N].load 'open', 'short', 'lamp:R'.")],
 ) -> str:
     """Set a name."""
     return sim("write", {"name": name, "value": value})
@@ -208,7 +229,7 @@ def sim_write(
 def sim_can_send(
     id: Annotated[int, Field(ge=0, le=0x1FFFFFFF, description="Identifier; above 0x7FF is extended.")],
     data: Annotated[str, Field(description="Up to 8 bytes as hex, e.g. '0102A0'.")] = "",
-    port: Annotated[str | None, Field(description="M150: CAN1, CAN2 or CAN3 (default CAN1).")] = None,
+    port: Annotated[str | None, Field(description="Which CAN port, by its name in sim_boards. Default the first.")] = None,
 ) -> str:
     """Put a frame on the device's bus directly, at the current simulated instant. (Publishing on the tx topic --
     vehicle/can0/tx by default -- does the same from the bus side.)"""
@@ -220,8 +241,8 @@ def sim_can_recv(
     limit: Annotated[int, Field(ge=1, le=10000)] = 100,
     id: Annotated[int | None, Field(description="Only this identifier.")] = None,
 ) -> str:
-    """Frames logged on the device's buses, both directions (t, id, data; the PDM's from_pdm, the M150's port and
-    from_ecu, the Black Box's port and from_device), and the next index."""
+    """Frames logged on the device's buses, both directions (t, port, id, data, and from_device: whether it sent it), and
+    the next index."""
     return sim("can.recv", {"since": since, "limit": limit, "id": id})
 
 
@@ -232,7 +253,7 @@ def sim_signals(filter: Annotated[str | None, Field(description="A substring of 
 
 def sim_break(
     function: Annotated[str | None, Field(description="A firmware function name (sim_names lists them), or with its C loaded (re_debug) a line of it: 'control:47'.")] = None,
-    pc: Annotated[str | None, Field(description="Or an address, '0xA99C' / '0x00100108'.")] = None,
+    pc: Annotated[str | None, Field(description="Or an address, '0xA99C'.")] = None,
     condition: Annotated[str | None, Field(description="NAME OP NUMBER [&& ...].")] = None,
     action: Annotated[Literal["stop", "record"], Field(description="Stop, or record and carry on.")] = "stop",
     record: Annotated[list[str] | None, Field(description="Names to record at each hit.")] = None,
@@ -282,7 +303,7 @@ def sim_registers() -> str:
 
 
 def sim_console(lines: Annotated[int, Field(ge=1, le=200)] = 50) -> str:
-    """M150: the last lines of its console (the kernel's and the application's log)."""
+    """The last lines of text the device printed, on a board that prints any (m150, bd992)."""
     return sim("console", {"lines": lines})
 
 
@@ -347,6 +368,7 @@ def sim_leds() -> str:
 
 TOOLS = (
     sim_status,
+    sim_io,
     sim_run,
     sim_step,
     sim_source,
@@ -395,7 +417,7 @@ def with_board(tool):
         finally:
             _board.reset(token)
 
-    description = "Which simulator, when more than one runs: " + ", ".join(a.removesuffix("_sim") for a in SIMULATORS)
+    description = "Which simulator, when more than one runs: its name in sim_boards."
     annotation = Annotated[str | None, Field(description=description)]
     signature = inspect.signature(tool, eval_str=True)
     board = inspect.Parameter("board", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=annotation)
@@ -410,5 +432,6 @@ def register(mcp, call, fail, running) -> None:
     _server["call"] = call
     _server["fail"] = fail
     _server["running"] = running
+    mcp.tool()(sim_boards)  # about all of them, so it has a `board` of its own
     for tool in TOOLS:
         mcp.tool()(with_board(tool))
