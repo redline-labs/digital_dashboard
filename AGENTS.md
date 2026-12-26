@@ -143,7 +143,9 @@ discovery seeing only live traffic, and what `accepted: false` and
   SoC, the parts on the PCB, and what is wired to them. A SoC or a board is
   never configured at run time: a variant or a respin is a new type, and its
   composition is described in constexpr tables checked by `static_assert`
-  (memory map, interrupt wiring, the board's buses). On-die IP used by more than
+  (memory map, interrupt wiring, the board's buses). The SoC maps its devices
+  from the tables in its `map.h` (`common/soc_map.h`); a device never maps
+  itself, because the checks see only what is in a table. On-die IP used by more than
   one SoC goes in `peripherals/`, a part on the PCB in `devices/`, an
   outside-world model (a load, a sensor) in `plant/`, and a firmware container
   format in `firmware/` -- each when its first user arrives, generalised only as

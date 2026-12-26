@@ -30,6 +30,7 @@ and a probe that assembles and runs a tiny host function.
 | `common/can_bus.h` | `CanBus`, `CanNode`, the bus `Tap` and `BusFault`. |
 | `common/snapshot_io.h` | `put_value`/`get_value` for trivially copyable state. |
 | `common/model_gap.h` | `model_gap::warn`: logged once per site, the first time a run touches something the model does not implement. |
+| `common/soc_map.h` | A SoC's address map and interrupt wiring as constexpr tables, and the checks that nothing overlaps, no module is left out and no interrupt source is wired twice. |
 | `common/run.h` | Why a machine stopped (`Stop`, `StopKind`) and what it watches (`DataWatch`, whose end is exclusive), for every core. |
 | `common/debug/target.h` | (`sim_common_debug`) `DebugTarget`: what the debugger in `sims/host/debug` asks of a device. |
 | `common/debug/core_target.h`, `common/debug/registers.h` | (`sim_common_debug`) `CoreTarget`, the part of it that is the same on every core, the `DebuggedMachine` concept a core's `Machine` must meet, and a core's registers as a constexpr table. |
@@ -57,6 +58,7 @@ errors) does so on its own side.
 
 `sim_common_test_timed` checks the schedule's order and its repeated passes;
 `sim_common_test_jit_probe` runs generated code on the host;
+`sim_common_test_soc_map` holds the checks to mistakes made on purpose, and
 `sim_common_test_core_target` and `sim_common_test_engine_diff` check the shared debugger half
 and the engine comparison. The rest is exercised
 through [hc08](hc08.html#tests), [e200](e200.html#tests) and

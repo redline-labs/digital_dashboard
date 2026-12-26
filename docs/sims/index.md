@@ -105,6 +105,14 @@ decoder, stack and snapshots) comes with the core, as its `target.h`; the board
 adds the names only it has, and any methods of its own. Its
 row in `sims/app/boards.h` puts it in `sim` and in the MCP server.
 
+A SoC wires itself from constexpr tables in its `map.h`
+(`sims/common/include/common/soc_map.h` has the row types and the checks): which
+module has which registers, what is only a stub, and which interrupt source each
+line is. Two areas that overlap, a module without registers or a source wired
+twice does not compile. On the AVR and C166, whose peripherals share one register
+area, a row also says which accesses the device hears of; the rest is storage the
+engines read directly.
+
 A device with Ethernet is cabled to a gateway (`sims/host/net`), a small router
 on 10.0.2.0/24 with ARP, a DHCP server, ping and TCP. Host ports are forwarded
 through it to the device's ports, so a browser or a node on the host connects

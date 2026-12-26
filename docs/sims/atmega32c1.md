@@ -27,6 +27,7 @@ first use of one of their registers is logged as a `model gap:` warning.
 | `atmega32c1/can.h` | The CAN controller as a node on a [common](common.html) bus. |
 | `atmega32c1/timer.h`, `atmega32c1/eeprom.h`, `atmega32c1/system.h` | One per module. |
 | `atmega32c1/registers.h` | The register addresses. |
+| `atmega32c1/map.h` | Which peripheral has which registers and vectors, checked at compile time. |
 
 ## Behaviour worth knowing
 

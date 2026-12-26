@@ -22,7 +22,8 @@ reset vector after it.
 
 | Header | |
 | --- | --- |
-| `mpc55xx/soc.h` | `Mpc5554`: the memory map, the modules, `load_flash`, `reset`/`bam_boot`; the INTC source numbers of the FlexCAN buffers. |
+| `mpc55xx/soc.h` | `Mpc5554`: the modules, `load_flash`, `reset`/`bam_boot`. |
+| `mpc55xx/map.h` | The memory map with the modules and stubs, and the INTC source numbers of the FlexCAN buffers, checked at compile time. |
 | `mpc55xx/intc.h` | `Intc`: software vector mode, priorities, the acknowledge and end-of-interrupt LIFO, software interrupts. |
 | `mpc55xx/flexcan.h` | `FlexCan`: freeze and disable, bit timing, 64 buffers, transmit by ID or buffer, receive through the masks, flags and interrupts. |
 | `mpc55xx/esci.h` | `Esci`: a console; what is written to the data register goes to `on_byte`. |
