@@ -30,13 +30,12 @@ set(BLACKBOX_DUMP "" CACHE PATH "a directory with a Black Box's flash dump (flas
 
 add_executable(blackbox_test_firmware tests/test_firmware.cpp)
 target_link_libraries(blackbox_test_firmware PRIVATE blackbox_top mctest)
-add_project_test(TARGET blackbox_test_firmware LABELS blackbox unit)
-set_tests_properties(blackbox_test_firmware PROPERTIES ENVIRONMENT "BLACKBOX_DUMP=${BLACKBOX_DUMP}")
+add_project_test(TARGET blackbox_test_firmware LABELS blackbox unit ARGS "--dump=${BLACKBOX_DUMP}")
 
 # serve in-process over zenoh. Skips without the dump or a zenoh session.
 add_executable(blackbox_test_serve tests/test_serve.cpp)
-target_link_libraries(blackbox_test_serve PRIVATE blackbox_top zenoh_pub_sub schemas capnp spdlog::spdlog)
-add_project_test(TARGET blackbox_test_serve LABELS blackbox net slow ENVIRONMENT "BLACKBOX_DUMP=${BLACKBOX_DUMP}")
+target_link_libraries(blackbox_test_serve PRIVATE blackbox_top mctest_options zenoh_pub_sub schemas capnp spdlog::spdlog)
+add_project_test(TARGET blackbox_test_serve LABELS blackbox net slow ARGS "--dump=${BLACKBOX_DUMP}")
 
 # The engines on the real firmware. A measurement, not a test.
 add_executable(blackbox_bench bench/bench_core.cpp)

@@ -2,11 +2,8 @@
 // vendor's .timg: a breakpoint at the application's entry (taken from the container), the registers and disassembly
 // of the core that stopped, a step; a data watch that stops on the boot monitor's first write to a PL UART's line
 // control register, read back in the target's byte order; and a snapshot that replays the same. Skipped without
-// BD992_TIMG.
+// --timg.
 #include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,6 +12,8 @@
 
 #include "agent_control/dispatcher.h"
 #include "bd992/top/served.h"
+#include "common/files.h"
+#include "images.h"
 #include "mctest/test.h"
 #include "timg/timg.h"
 
@@ -29,12 +28,11 @@ struct Fixture {
     int id = 0;
 
     bool open() {
-        const char* timg = std::getenv("BD992_TIMG");
-        if (!timg || !*timg) {
+        const std::string& timg = sim::bd992::test::kTimg.value();
+        if (timg.empty()) {
             return false;
         }
-        std::ifstream in(timg, std::ios::binary);
-        const std::vector<uint8_t> file((std::istreambuf_iterator<char>(in)), {});
+        const std::vector<uint8_t> file = sim::common::read_file(timg);
         sim::firmware::timg::Image image;
         if (sim::firmware::timg::parse(file, &image) != sim::firmware::timg::Error::None) {
             return false;
@@ -61,7 +59,7 @@ struct Fixture {
 #define NEED_TIMG(f)                           \
     Fixture f;                                 \
     if (!f.open()) {                           \
-        mctest::skip("BD992_TIMG not set");    \
+        mctest::skip("no --timg");              \
         return;                                \
     }
 

@@ -2,12 +2,12 @@
 // share; the receiver's own DCOL command (0x48, mux select) on a serial port moves them to CAN, as a user would with
 // the configuration tools. Then the firmware opens its CAN port at 250 kbit/s and claims its J1939 address, and it
 // must answer a J1939 request for that claim -- a frame received, taken from the controller and acted on. Slow;
-// skipped without BD992_TIMG.
-#include <cstdlib>
+// skipped without --timg.
 #include <string>
 #include <vector>
 
 #include "bd992/board/bd992.h"
+#include "images.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -32,9 +32,9 @@ constexpr uint32_t kAddressClaimed = 0x18EEFFDA;  // PGN 0xEE00 to everyone, fro
 }  // namespace
 
 TEST(bd992_can_opens_claims_its_address_and_answers_a_request) {
-    const char* path = std::getenv("BD992_TIMG");
-    if (!path || !*path) {
-        mctest::skip("BD992_TIMG not set");
+    const std::string& path = bd992::test::kTimg.value();
+    if (path.empty()) {
+        mctest::skip("no --timg");
         return;
     }
     bd992::Board b;

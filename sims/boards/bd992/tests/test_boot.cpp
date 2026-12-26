@@ -5,27 +5,25 @@
 // stay there: every baseband epoch taken in time once its handler is installed (the OS ticks from it), the FFT
 // sample DMA moving data, and neither core's watchdog expiring -- each of the three stopped the run before the board
 // modelled what it waits for. Its Ethernet MAC is up too, configured from the link the PHY negotiated: with no PHY
-// answering, the firmware resets one that is not there and waits on it for ever. Skipped without BD992_TIMG.
-#include <cstdlib>
+// answering, the firmware resets one that is not there and waits on it for ever. Skipped without --timg.
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <vector>
 
 #include "bd992/board/bd992.h"
+#include "common/files.h"
+#include "images.h"
 #include "mctest/test.h"
 #include "timg/timg.h"
 
 using namespace sim;
 
 TEST(bd992_boots_to_the_application) {
-    const char* path = std::getenv("BD992_TIMG");
-    if (!path || !*path) {
-        mctest::skip("BD992_TIMG not set");
+    const std::string& path = bd992::test::kTimg.value();
+    if (path.empty()) {
+        mctest::skip("no --timg");
         return;
     }
-    std::ifstream in(path, std::ios::binary);
-    const std::vector<uint8_t> file((std::istreambuf_iterator<char>(in)), {});
+    const std::vector<uint8_t> file = common::read_file(path);
     firmware::timg::Image image;
     CHECK(firmware::timg::parse(file, &image) == firmware::timg::Error::None);
     std::vector<uint8_t> app;
@@ -49,9 +47,9 @@ TEST(bd992_boots_to_the_application) {
 }
 
 TEST(bd992_application_reaches_its_steady_state) {
-    const char* path = std::getenv("BD992_TIMG");
-    if (!path || !*path) {
-        mctest::skip("BD992_TIMG not set");
+    const std::string& path = bd992::test::kTimg.value();
+    if (path.empty()) {
+        mctest::skip("no --timg");
         return;
     }
     bd992::Board b;
@@ -80,9 +78,9 @@ TEST(bd992_application_reaches_its_steady_state) {
 // that clock's precision spins until it sees it move. With the clock held still, that task starved a core, a
 // software watchdog halted the receiver at about 71 s, and the CPU watchdog expired after it.
 TEST(bd992_application_runs_past_its_first_minute) {
-    const char* path = std::getenv("BD992_TIMG");
-    if (!path || !*path) {
-        mctest::skip("BD992_TIMG not set");
+    const std::string& path = bd992::test::kTimg.value();
+    if (path.empty()) {
+        mctest::skip("no --timg");
         return;
     }
     bd992::Board b;

@@ -1,12 +1,11 @@
 // `sim serve m150` in-process, on a real zenoh session and an image built outside the tree: the application's 0x123
 // arrives on CAN1's rx topic every 10 ms, an LTC frame published on its tx topic reaches the application and changes
-// what it sends, and the methods answer from the running simulation. Skips without M150_IMAGE or a zenoh session.
+// what it sends, and the methods answer from the running simulation. Skips without --image or a zenoh session.
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <string>
@@ -17,6 +16,7 @@
 
 #include "can_frame.capnp.h"
 #include "host/server.h"
+#include "images.h"
 #include "m150/top/served.h"
 #include "pub_sub/can_frame.h"
 #include "pub_sub/session_manager.h"
@@ -36,11 +36,15 @@ void check(bool condition, const std::string& what) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     spdlog::set_level(spdlog::level::warn);
-    const char* image = std::getenv("M150_IMAGE");
-    if (!image || !*image) {
-        std::fprintf(stderr, "SKIP: M150_IMAGE not set\n");
+    const auto others = mctest::parse_options(argc, argv);
+    if (!others || !others->empty()) {
+        return 2;
+    }
+    const std::string& image = sim::m150::test::kImage.value();
+    if (image.empty()) {
+        std::fprintf(stderr, "SKIP: no --image\n");
         return PROJECT_TEST_SKIP_CODE;
     }
     if (!pub_sub::SessionManager::getOrCreate()) {

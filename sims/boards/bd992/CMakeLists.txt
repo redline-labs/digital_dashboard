@@ -26,29 +26,29 @@ add_project_test(TARGET bd992_sim_test_board LABELS bd992_sim unit)
 set(BD992_TIMG "" CACHE FILEPATH "a BD992 .timg (the vendor's firmware, kept outside the tree)")
 add_executable(bd992_sim_test_boot tests/test_boot.cpp)
 target_link_libraries(bd992_sim_test_boot PRIVATE bd992_sim_board mctest)
-add_project_test(TARGET bd992_sim_test_boot LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+add_project_test(TARGET bd992_sim_test_boot LABELS bd992_sim slow ARGS "--timg=${BD992_TIMG}")
 
 # The firmware's CAN: moved onto the pins by its own serial command, then its J1939 address claim and an answer
 # to a request. Slow; skips without BD992_TIMG.
 add_executable(bd992_sim_test_can tests/test_can.cpp)
 target_link_libraries(bd992_sim_test_can PRIVATE bd992_sim_board mctest)
-add_project_test(TARGET bd992_sim_test_can LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+add_project_test(TARGET bd992_sim_test_can LABELS bd992_sim slow ARGS "--timg=${BD992_TIMG}")
 
 # The firmware's Ethernet: its MAC from the EEPROM, a DHCP lease, a TCP connection to its stream port. Slow;
 # skips without BD992_TIMG.
 add_executable(bd992_sim_test_ethernet tests/test_ethernet.cpp)
 target_link_libraries(bd992_sim_test_ethernet PRIVATE bd992_sim_board sim_host_net mctest)
-add_project_test(TARGET bd992_sim_test_ethernet LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+add_project_test(TARGET bd992_sim_test_ethernet LABELS bd992_sim slow ARGS "--timg=${BD992_TIMG}")
 
 # The JIT held to the block engine on the vendor's firmware, register for register, into the application. Slow;
 # skips without BD992_TIMG.
 add_executable(bd992_sim_test_engines tests/test_engines.cpp)
 target_link_libraries(bd992_sim_test_engines PRIVATE bd992_sim_board mctest)
-add_project_test(TARGET bd992_sim_test_engines LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+add_project_test(TARGET bd992_sim_test_engines LABELS bd992_sim slow ARGS "--timg=${BD992_TIMG}")
 
 # The shared debugger on the BD992 through its agent methods: a breakpoint at the application's entry, registers
 # and disassembly on the core that stopped, a step, a data watch on a PL UART register, a snapshot that replays the
 # same. Slow; skips without BD992_TIMG.
 add_executable(bd992_sim_test_debug tests/test_debug.cpp)
 target_link_libraries(bd992_sim_test_debug PRIVATE bd992_sim_top sim_timg mctest)
-add_project_test(TARGET bd992_sim_test_debug LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
+add_project_test(TARGET bd992_sim_test_debug LABELS bd992_sim slow ARGS "--timg=${BD992_TIMG}")

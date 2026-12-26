@@ -2,7 +2,7 @@
 // shorted at 2 s) runs for `--seconds` of sim time in one run_until per engine; reports wall time, simulated bus
 // cycles per second, the real-time factor and the JIT's statistics.
 //
-//   pdm32_bench [--seconds S] [--engine interp|block|jit|all] [--firmware HEX] [--repeat N]
+//   pdm32_bench --firmware HEX [--seconds S] [--engine interp|block|jit|all] [--repeat N]
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -39,6 +39,10 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (firmware.empty()) {
+        std::fprintf(stderr, "pdm32_bench: --firmware is required\n");
+        return 2;
+    }
     const Scenario scenario = load_scenario(std::string(PDM32_SCENARIO_DIR) + "/short_output.json");
     for (const char* name : {"interp", "block", "jit"}) {
         if (engine != "all" && engine != name) {

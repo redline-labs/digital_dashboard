@@ -22,9 +22,7 @@ reads them off a keypad over CAN.
 ## Running it
 
 ```bash
-export GRAYHILL3K_FLASH=/path/to/flash.bin
-export GRAYHILL3K_EEPROM=/path/to/eeprom.bin
-build/sims/app/sim serve grayhill3k
+build/sims/app/sim serve grayhill3k --flash /path/to/flash.bin --eeprom /path/to/eeprom.bin
 ```
 
 | Verb | What it does |
@@ -36,8 +34,8 @@ build/sims/app/sim serve grayhill3k
 
 | Option | Meaning |
 |---|---|
-| `--flash FILE` | The flash image, raw. Default `$GRAYHILL3K_FLASH`. |
-| `--eeprom FILE` | The EEPROM image, raw. Default `$GRAYHILL3K_EEPROM`; without either the EEPROM is erased. |
+| `--flash FILE` | The flash image, raw. Required. |
+| `--eeprom FILE` | The EEPROM image, raw. Without it the EEPROM is erased. |
 | `--eeprom-out FILE` | Writes the EEPROM to this file at exit, with what the keypad stored in it. |
 | `--variant NAME` | The board: `8`, `8b`, `12`, `15` or `20` keys. Default `15`. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit` on x86-64, `block` elsewhere. |
@@ -116,8 +114,8 @@ than on a real bus and the keypad never goes error-passive or bus-off.
 
 On an x86-64 server core the 15-key firmware runs at about 950 times real time
 on the JIT, against 36 on the interpreter. `serve` runs in real time and uses
-a fraction of a percent of a core for the CPU itself. `grayhill3k_bench`
-measures it.
+a fraction of a percent of a core for the CPU itself. `grayhill3k_bench
+--flash FILE --eeprom FILE` measures it.
 
 ## Tests
 
@@ -135,8 +133,7 @@ that way, it checks that the two differ in the serial number alone.
 
 ## Troubleshooting
 
-**It exits with "no flash image".** Pass `--flash`, put `flash:` in the config,
-or set `GRAYHILL3K_FLASH`.
+**It exits with "no flash image".** Pass `--flash`, or put `flash:` in the config.
 
 **"the firmware shifts N indicators a row and this board has M".** The EEPROM
 says how many keys the keypad has, and it disagrees with `--variant`, or no

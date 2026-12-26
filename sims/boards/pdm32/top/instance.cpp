@@ -1,6 +1,5 @@
 #include "pdm32/top/instance.h"
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -18,16 +17,6 @@
 #include "hc08/image.h"
 
 namespace sim::pdm32 {
-
-std::string default_firmware_path() {
-    if (const char* env = std::getenv("PDM_FIRMWARE_HEX"); env && *env) {
-        return env;
-    }
-    if (const char* home = std::getenv("HOME")) {
-        return std::string(home) + "/src/motec/MoTeC/PDM Manager/1.9/pdm.hex";
-    }
-    return "pdm.hex";
-}
 
 std::string default_symbols_path() {
     return core::paths::resource("sims/boards/pdm32/firmware/pdm_v191.symbols.json");
@@ -90,7 +79,7 @@ Instance::~Instance() = default;
 Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(hc08::MachineConfig{.engine = cfg.engine}) {
     target_ = std::make_unique<Pdm32Target>(*this);
     if (cfg.firmware_path.empty()) {
-        cfg.firmware_path = default_firmware_path();
+        throw std::runtime_error("no firmware image: --firmware, or firmware: in the config");
     }
     if (cfg.symbols_path.empty()) {
         cfg.symbols_path = default_symbols_path();

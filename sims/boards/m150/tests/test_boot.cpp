@@ -1,12 +1,12 @@
 // The M150 boots an image built outside the tree and runs it: the image's application transmits on CAN A, and what it
-// transmits follows what it receives. Skipped without M150_IMAGE (the research tree's emu/m150_mvp builds an image:
+// transmits follows what it receives. Skipped without --image (the research tree's emu/m150_mvp builds an image:
 // its kernel with the test application, which sends ltc_lambda(0) * 1000 on 0x123 every 10 ms and reads LTC #1 on
 // 0x460). Every engine must give the same frames at the same times.
-#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "images.h"
 #include "mctest/test.h"
 #include "host/candump.h"
 #include "m150/board/m150.h"
@@ -15,10 +15,7 @@ using namespace sim;
 
 namespace {
 
-const char* image() {
-    const char* path = std::getenv("M150_IMAGE");
-    return (path && *path) ? path : nullptr;
-}
+using m150::test::kImage;
 
 struct Run {
     std::vector<std::string> frames;  // on CAN A, from the board
@@ -42,7 +39,7 @@ Run run(e200::Engine engine, double seconds, bool with_ltc) {
     e200::MachineConfig cfg;
     cfg.engine = engine;
     m150::Board board(cfg);
-    board.load_flash_file(image());
+    board.load_flash_file(kImage.value());
     Run r;
     board.soc.esci_a->on_byte = [&r](uint8_t b) { r.console += char(b); };
     const uint64_t hz = board.m.cfg.core_hz;
@@ -73,8 +70,8 @@ size_t count_with(const std::vector<std::string>& frames, const std::string& tai
 }  // namespace
 
 TEST(m150_boots_the_image_and_transmits) {
-    if (!image()) {
-        mctest::skip("M150_IMAGE not set");
+    if (kImage.value().empty()) {
+        mctest::skip("no --image");
         return;
     }
     const Run r = run(e200::Engine::Jit, 1.0, false);
@@ -86,8 +83,8 @@ TEST(m150_boots_the_image_and_transmits) {
 }
 
 TEST(m150_application_answers_what_it_receives) {
-    if (!image()) {
-        mctest::skip("M150_IMAGE not set");
+    if (kImage.value().empty()) {
+        mctest::skip("no --image");
         return;
     }
     const Run r = run(e200::Engine::Jit, 1.0, true);
@@ -97,8 +94,8 @@ TEST(m150_application_answers_what_it_receives) {
 }
 
 TEST(m150_every_engine_gives_the_same_frames) {
-    if (!image()) {
-        mctest::skip("M150_IMAGE not set");
+    if (kImage.value().empty()) {
+        mctest::skip("no --image");
         return;
     }
     const Run jit = run(e200::Engine::Jit, 0.6, true);

@@ -143,7 +143,7 @@ APPS: dict[str, AppSpec] = {
         controllable=True,
         pickable=False,
         ready_marker="AGENT_READY",
-        # Needs the firmware: PDM_FIRMWARE_HEX in the server's environment, or
+        # Needs the firmware:
         # extra_args=["--firmware", path]. A scenario sets up loads and inputs:
         # extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"].
         # Add "--stepped" for time that moves only on sim_run / sim_step.
@@ -155,7 +155,7 @@ APPS: dict[str, AppSpec] = {
         controllable=True,
         pickable=False,
         ready_marker="AGENT_READY",
-        # Needs a flash image built outside the tree: M150_IMAGE in the server's environment, or
+        # Needs a flash image built outside the tree:
         # extra_args=["--image", path]; ["--symbols", "kernel.elf,app.elf"] for names. Add "--stepped" for time
         # that moves only on sim_run / sim_step.
         default_args=("serve", "m150"),
@@ -166,7 +166,7 @@ APPS: dict[str, AppSpec] = {
         controllable=True,
         pickable=False,
         ready_marker="AGENT_READY",
-        # Needs the vendor's .timg, kept outside the tree: BD992_TIMG in the server's environment, or
+        # Needs the vendor's .timg, kept outside the tree:
         # extra_args=["--timg", path]. Add "--stepped" for time that moves only on sim_run / sim_step.
         default_args=("serve", "bd992"),
     ),
@@ -176,8 +176,8 @@ APPS: dict[str, AppSpec] = {
         controllable=True,
         pickable=False,
         ready_marker="AGENT_READY",
-        # Needs the images read off a keypad, kept outside the tree: GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM in the
-        # server's environment, or extra_args=["--flash", path, "--eeprom", path]; ["--variant", "12"] for another
+        # Needs the images read off a keypad, kept outside the tree:
+        # extra_args=["--flash", path, "--eeprom", path]; ["--variant", "12"] for another
         # board than the 15-key one. Add "--stepped" for time that moves only on sim_run / sim_step.
         default_args=("serve", "grayhill3k"),
     ),
@@ -187,7 +187,7 @@ APPS: dict[str, AppSpec] = {
         controllable=True,
         pickable=False,
         ready_marker="AGENT_READY",
-        # Needs the flash read off a unit, kept outside the tree: BLACKBOX_DUMP in the server's environment, or
+        # Needs the flash read off a unit, kept outside the tree:
         # extra_args=["--dump", directory]. Add "--stepped" for time that moves only on sim_run / sim_step.
         default_args=("serve", "blackbox"),
     ),

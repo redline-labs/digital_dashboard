@@ -1,7 +1,6 @@
 // The keypad running the firmware read off a real 15-key one, over CAN as its EDS describes it: it boots, sends its
 // heartbeats, answers SDO, reports each key at its own bit and lights the indicator it is told to -- and does all of it
-// the same, to the cycle, on every engine. Skips without GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM.
-#include <cstdlib>
+// the same, to the cycle, on every engine. Skips without --flash and --eeprom.
 #include <map>
 #include <memory>
 #include <string>
@@ -11,6 +10,7 @@
 
 #include "agent_control/dispatcher.h"
 #include "grayhill3k/top/served.h"
+#include "images.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -19,15 +19,13 @@ using common::CanFrame;
 
 namespace {
 
-const char* image(const char* name) {
-    const char* const path = std::getenv(name);
-    return path != nullptr && *path != '\0' ? path : nullptr;
-}
+using grayhill3k::test::kEeprom;
+using grayhill3k::test::kFlash;
 
-#define NEED_IMAGES()                                                                \
-    if (!image("GRAYHILL3K_FLASH") || !image("GRAYHILL3K_EEPROM")) {                 \
-        mctest::skip("GRAYHILL3K_FLASH or GRAYHILL3K_EEPROM not set");               \
-        return;                                                                      \
+#define NEED_IMAGES()                                               \
+    if (kFlash.value().empty() || kEeprom.value().empty()) {        \
+        mctest::skip("no --flash or no --eeprom");                  \
+        return;                                                     \
     }
 
 CanFrame frame(uint32_t id, std::initializer_list<uint8_t> data) {
@@ -62,8 +60,8 @@ struct Running {
 
     explicit Running(avr::Engine engine = avr::kDefaultEngine) {
         grayhill3k::KeypadOptions options;
-        options.flash = image("GRAYHILL3K_FLASH");
-        options.eeprom = image("GRAYHILL3K_EEPROM");
+        options.flash = kFlash.value();
+        options.eeprom = kEeprom.value();
         options.engine = engine;
         keypad = grayhill3k::make_keypad(options);
         keypad->can_bus.attach(bus);
@@ -214,7 +212,7 @@ TEST(keypad_every_engine_does_the_same_to_the_cycle) {
 TEST(keypad_without_an_eeprom_stays_quiet_or_boots_but_never_faults) {
     NEED_IMAGES();
     grayhill3k::KeypadOptions options;
-    options.flash = image("GRAYHILL3K_FLASH");
+    options.flash = kFlash.value();
     const auto keypad = grayhill3k::make_keypad(options);
     CHECK(keypad->m().run_until(5 * grayhill3k::kClockHz).kind == avr::StopKind::Limit);
 }
@@ -222,8 +220,8 @@ TEST(keypad_without_an_eeprom_stays_quiet_or_boots_but_never_faults) {
 TEST(keypad_through_the_agent_methods) {
     NEED_IMAGES();
     grayhill3k::KeypadOptions options;
-    options.flash = image("GRAYHILL3K_FLASH");
-    options.eeprom = image("GRAYHILL3K_EEPROM");
+    options.flash = kFlash.value();
+    options.eeprom = kEeprom.value();
     grayhill3k::KeypadServed device(options);
     agent_control::Dispatcher dispatcher("grayhill3k_sim");
     device.register_methods(dispatcher, common::ServerHooks{});

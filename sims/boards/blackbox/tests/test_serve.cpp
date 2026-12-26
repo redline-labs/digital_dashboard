@@ -1,11 +1,10 @@
 // `sim serve blackbox` in-process, on a real zenoh session, in real time: the box's frames arrive on its rx topic at the rate the
-// real one sends them, and a target published on its tx topic is received. Skips without BLACKBOX_DUMP or a zenoh session.
+// real one sends them, and a target published on its tx topic is received. Skips without --dump or a zenoh session.
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -19,6 +18,7 @@
 #include "blackbox/top/served.h"
 #include "can_frame.capnp.h"
 #include "host/server.h"
+#include "images.h"
 #include "pub_sub/can_frame.h"
 #include "pub_sub/session_manager.h"
 #include "pub_sub/zenoh_publisher.h"
@@ -48,11 +48,15 @@ bool wait_for(const std::function<bool()>& condition, double seconds) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     spdlog::set_level(spdlog::level::warn);
-    const char* dump = std::getenv("BLACKBOX_DUMP");
-    if (!dump || !*dump) {
-        std::fprintf(stderr, "SKIP: BLACKBOX_DUMP not set\n");
+    const auto others = mctest::parse_options(argc, argv);
+    if (!others || !others->empty()) {
+        return 2;
+    }
+    const std::string& dump = sim::blackbox::test::kDump.value();
+    if (dump.empty()) {
+        std::fprintf(stderr, "SKIP: no --dump\n");
         return PROJECT_TEST_SKIP_CODE;
     }
     if (!pub_sub::SessionManager::getOrCreate()) {

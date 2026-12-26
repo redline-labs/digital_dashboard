@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -27,9 +26,9 @@ namespace sim::grayhill3k::cli {
 namespace {
 
 void addDeviceOptions(cxxopts::Options& options) {
-    options.add_options()("flash", "A raw image of the keypad's flash; default $GRAYHILL3K_FLASH",
+    options.add_options()("flash", "A raw image of the keypad's flash",
                           cxxopts::value<std::string>())(
-        "eeprom", "A raw image of its EEPROM; default $GRAYHILL3K_EEPROM, else erased", cxxopts::value<std::string>())(
+        "eeprom", "A raw image of its EEPROM; default erased", cxxopts::value<std::string>())(
         "eeprom-out", "Write the EEPROM here at the end, with what the keypad stored in it",
         cxxopts::value<std::string>())(
         "variant", "The board: 8, 8b, 12, 15 or 20 keys (default 15); the EEPROM must be of the same",
@@ -37,21 +36,17 @@ void addDeviceOptions(cxxopts::Options& options) {
                                        cxxopts::value<std::string>());
 }
 
-// The images, the variant and the engine, from `value` (an option or a config's key) or the environment. False, having
-// said why, when they do not make a keypad.
+// The images, the variant and the engine, from `value` (an option or a config's key). False, having said why,
+// when they do not make a keypad.
 template <class Value>
 bool device_options(Value value, KeypadOptions& out) {
-    const auto or_env = [](std::string text, const char* name) {
-        const char* env = text.empty() ? std::getenv(name) : nullptr;
-        return env ? std::string(env) : text;
-    };
-    out.flash = or_env(value("flash"), "GRAYHILL3K_FLASH");
-    out.eeprom = or_env(value("eeprom"), "GRAYHILL3K_EEPROM");
+    out.flash = value("flash");
+    out.eeprom = value("eeprom");
     if (const std::string variant = value("variant"); !variant.empty()) {
         out.variant = variant;
     }
     if (out.flash.empty()) {
-        SPDLOG_ERROR("no flash image: --flash, flash: in the config, or $GRAYHILL3K_FLASH");
+        SPDLOG_ERROR("no flash image: --flash, or flash: in the config");
         return false;
     }
     if (const std::string text = value("engine"); !text.empty()) {

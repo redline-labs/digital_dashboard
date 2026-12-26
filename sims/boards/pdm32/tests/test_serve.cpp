@@ -37,8 +37,12 @@ void check(bool condition, const std::string& what) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     spdlog::set_level(spdlog::level::warn);
+    const auto others = mctest::parse_options(argc, argv);
+    if (!others || !others->empty()) {
+        return 2;
+    }
     if (sim::pdm32::test::firmware_hex().empty()) {
         std::fprintf(stderr, "SKIP: no firmware image\n");
         return PROJECT_TEST_SKIP_CODE;
@@ -58,6 +62,7 @@ int main() {
     options.config = default_serve_config(options.schema);
     options.config.can[0].bridge.rxKey = prefix + "/rx";
     options.config.can[0].bridge.txKey = prefix + "/tx";
+    options.config.device["firmware"] = sim::pdm32::test::firmware_hex();
     options.config.device["scenario"] = std::string(PDM32_SCENARIO_DIR) + "/short_output.json";
 
     std::mutex mutex;

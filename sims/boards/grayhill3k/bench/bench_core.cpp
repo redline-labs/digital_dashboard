@@ -2,10 +2,9 @@
 // and asked over SDO at a fixed rhythm for `--seconds` of simulated time; reports wall time, simulated
 // cycles per second, and what the JIT did.
 //
-//   grayhill3k_bench [--seconds S] [--engine interp|block|jit|all] [--repeat N]     ($GRAYHILL3K_FLASH, _EEPROM)
+//   grayhill3k_bench --flash FILE --eeprom FILE [--seconds S] [--engine interp|block|jit|all] [--repeat N]
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 
 #include <spdlog/spdlog.h>
@@ -40,6 +39,8 @@ int main(int argc, char** argv) {
     double seconds = 60;
     std::string engine = "all";
     int repeat = 3;
+    std::string flash;
+    std::string eeprom;
     for (int k = 1; k + 1 < argc; k += 2) {
         const std::string a = argv[k];
         if (a == "--seconds") {
@@ -48,13 +49,15 @@ int main(int argc, char** argv) {
             engine = argv[k + 1];
         } else if (a == "--repeat") {
             repeat = std::stoi(argv[k + 1]);
+        } else if (a == "--flash") {
+            flash = argv[k + 1];
+        } else if (a == "--eeprom") {
+            eeprom = argv[k + 1];
         }
     }
-    const char* flash = std::getenv("GRAYHILL3K_FLASH");
-    const char* eeprom = std::getenv("GRAYHILL3K_EEPROM");
-    if (flash == nullptr || eeprom == nullptr) {
-        std::fprintf(stderr, "grayhill3k_bench: set GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM\n");
-        return 1;
+    if (flash.empty() || eeprom.empty()) {
+        std::fprintf(stderr, "grayhill3k_bench: --flash and --eeprom are required\n");
+        return 2;
     }
 
     for (const char* name : {"interp", "block", "jit"}) {

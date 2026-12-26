@@ -1,15 +1,15 @@
 // The M150 under the shared debugger (host/debug), through its agent methods as an agent would call them, on an image
 // built outside the tree with its ELF files' symbols: a breakpoint on a function, registers, disassembly and a named
 // backtrace, step, step over a call and finish, a data watch that stops on a write, and a snapshot that replays the
-// same. Skipped without M150_IMAGE and M150_SYMBOLS (the kernel's and the test application's ELF files; the
+// same. Skipped without --image and --symbols (the kernel's and the test application's ELF files; the
 // application: emu/ppcrun/testfw in the research tree, whose fw_main calls can_init and writes `lam` every 10 ms).
-#include <cstdlib>
 #include <memory>
 #include <string>
 
 #include <nlohmann/json.hpp>
 
 #include "agent_control/dispatcher.h"
+#include "images.h"
 #include "mctest/test.h"
 #include "m150/top/served.h"
 
@@ -17,15 +17,17 @@ using json = nlohmann::json;
 
 namespace {
 
+const mctest::Option kSymbols{"symbols", "the image's ELF files, comma-separated (kernel, application)"};
+
 struct Fixture {
     std::unique_ptr<sim::m150::M150Served> device;
     agent_control::Dispatcher dispatcher{"m150_sim"};
     int id = 0;
 
     bool open() {
-        const char* image = std::getenv("M150_IMAGE");
-        const char* symbols = std::getenv("M150_SYMBOLS");
-        if (!image || !*image || !symbols || !*symbols) {
+        const std::string& image = sim::m150::test::kImage.value();
+        const std::string& symbols = kSymbols.value();
+        if (image.empty() || symbols.empty()) {
             return false;
         }
         sim::m150::M150Options o;
@@ -50,7 +52,7 @@ struct Fixture {
 #define NEED_IMAGE(f)                                  \
     Fixture f;                                         \
     if (!f.open()) {                                   \
-        mctest::skip("M150_IMAGE or M150_SYMBOLS not set"); \
+        mctest::skip("no --image or no --symbols");      \
         return;                                        \
     }
 

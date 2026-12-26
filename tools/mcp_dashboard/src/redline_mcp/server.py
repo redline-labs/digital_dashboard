@@ -53,11 +53,12 @@ SIMULATORS stand in for hardware. Different boards run together (one of each):
 the sim_* tools then need board="pdm32" to say which. pdm32_sim runs MoTeC's PDM32 firmware on an
 emulated MCU and puts its CAN on the bus exactly where can_bridge would put a
 real PDM's (vehicle/can0/rx, /tx), so motec_pdm, scope and the dashboard cannot
-tell the difference. It needs the firmware image (PDM_FIRMWARE_HEX, or
-extra_args ["--firmware", path]); a scenario wires its loads and inputs:
+tell the difference. It needs the firmware image (extra_args
+["--firmware", path]); a scenario wires its loads and inputs:
 
     app_launch(app="pdm32_sim",
-               extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"])
+               extra_args=["--firmware", "/path/to/pdm.hex",
+                           "--scenario", "sims/boards/pdm32/scenarios/short_output.json"])
 
 Drive it with the sim_* tools: sim_set_input / sim_set_load / sim_set_battery
 change what is wired to the connector, sim_read / sim_outputs / sim_signals
@@ -66,12 +67,12 @@ add "--stepped" to extra_args for time that moves only on sim_run / sim_step.
 
 m150_sim runs an M1 application on an emulated MoTeC M150 (an MPC5554), its
 CAN1 on vehicle/can0. It needs a flash image built outside the tree
-(M150_IMAGE, or extra_args ["--image", path]) and, for names, the image's ELF
+(extra_args ["--image", path]) and, for names, the image's ELF
 files (extra_args ["--symbols", "kernel.elf,app.elf"]). The same sim_* debugger
 tools drive it, plus sim_console for its log; the connector tools are the PDM's.
 
-bd992_sim boots a Trimble BD992's .timg (BD992_TIMG, or extra_args ["--timg",
-path]) on an emulated Zynq-7010: two Cortex-A9 cores, so sim_registers and
+bd992_sim boots a Trimble BD992's .timg (extra_args ["--timg", path]) on an
+emulated Zynq-7010: two Cortex-A9 cores, so sim_registers and
 sim_step follow one selected core (the one that stopped; sim_set name "core" to
 change it). CAN1 is on vehicle/can0. sim_console has what the serial ports
 printed; app_call methods serial / serial.send read and feed a port as hex.
@@ -82,19 +83,18 @@ them to CAN, and it claims J1939 address 0xDA at 250 kbit/s.
 
 grayhill3k_sim is a Grayhill 3K CANopen keypad (an ATmega32C1) on vehicle/can0,
 for nodes/grayhill_keypad to talk to. It needs the flash and EEPROM read off one
-(GRAYHILL3K_FLASH, GRAYHILL3K_EEPROM, or extra_args ["--flash", path,
-"--eeprom", path]). sim_press_key presses its keys, sim_leds reads its
+(extra_args ["--flash", path, "--eeprom", path]). sim_press_key presses its keys, sim_leds reads its
 indicators and brightnesses.
 
 blackbox_sim is a Turbosmart Black Box (an electronic wastegate controller, on an
-XC2331D) on vehicle/can0. It needs the flash read off one (BLACKBOX_DUMP, or
-extra_args ["--dump", directory]). sim_inputs lists what is on its analog and PWM
+XC2331D) on vehicle/can0. It needs the flash read off one (extra_args
+["--dump", directory]). sim_inputs lists what is on its analog and PWM
 inputs; app_call input.set {input: "supply.v", value: 13.8} changes one, and
 serial / serial.send are the port behind its USB connector, as hex.
 
 WORKING OUT A FIRMWARE. app_launch(app="blackbox_study") serves the Black Box's
 code as C, with all that is known of it applied, to the re_* tools (it needs the
-same BLACKBOX_DUMP). re_worklist says what is left; re_function shows a function,
+same --dump). re_worklist says what is left; re_function shows a function,
 who uses it and what it uses; re_annotate names and types things, all of a batch
 or none; re_undo takes a change back. Say on what evidence. To make sure of a
 guess, run blackbox_sim beside it (extra_args ["--stepped"]) and call re_debug:

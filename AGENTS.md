@@ -155,8 +155,9 @@ discovery seeing only live traffic, and what `accepted: false` and
   `pdm_flash_dump` reads off a unit (`*.hex`, `*.s19`, `dumps/` are ignored).
   Nor do annotations of it: `sim study` keeps those in the user's data
   directory, and its tests assemble their own program.
-  Tests that need an image skip without it (`PDM_FIRMWARE_HEX`,
-  `GRAYHILL3K_FLASH`, `BLACKBOX_DUMP`). A hardware
+  An image is always named on the command line (`--firmware`, `--dump`), never
+  by an environment variable; a test declares the same as a `mctest::Option`,
+  which ctest passes from a CMake cache variable, and skips without it. A hardware
   description is structure, not code: `sims/boards/m150/board/topology/m150.cpp`
   holds the M150's, as tables we maintain (the vendor's description file is
   not in the tree and nothing regenerates from it). See docs/sims/.

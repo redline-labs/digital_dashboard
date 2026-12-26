@@ -19,9 +19,12 @@
 #include "pdm_flash_dump/session.h"
 #include "host/server.h"
 #include "pdm32/top/served.h"
+#include "mctest/options.h"
 #include "pub_sub/session_manager.h"
 
 namespace {
+
+const mctest::Option kFirmware{"firmware", "the PDM application image (S-records), PDM Manager's pdm.hex"};
 
 int failures = 0;
 
@@ -39,9 +42,13 @@ nlohmann::json call(sim::common::BoardServer& server, const std::string& method)
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     spdlog::set_level(spdlog::level::warn);
-    if (!std::filesystem::exists(sim::pdm32::default_firmware_path())) {
+    const auto others = mctest::parse_options(argc, argv);
+    if (!others || !others->empty()) {
+        return 2;
+    }
+    if (!std::filesystem::exists(kFirmware.value())) {
         std::fprintf(stderr, "SKIP: no firmware image\n");
         return PROJECT_TEST_SKIP_CODE;
     }
@@ -59,6 +66,7 @@ int main() {
     options.config = default_serve_config(options.schema);
     options.config.can[0].bridge.rxKey = prefix + "/rx";
     options.config.can[0].bridge.txKey = prefix + "/tx";
+    options.config.device["firmware"] = kFirmware.value();
     options.config.device["scenario"] = scenario_path;
     BoardServer server(options, std::make_unique<Pdm32Served>(pdm32_session_options(options.config, false)));
     std::atomic<bool> ready{false};

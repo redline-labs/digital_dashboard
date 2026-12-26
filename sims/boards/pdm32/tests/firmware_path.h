@@ -1,17 +1,19 @@
-// The PDM application image for the tests that run it, where the simulator itself would look for it
-// (default_firmware_path), or empty when it is not there: the image is MoTeC's and not in the tree, and the tests
-// that need it skip.
+// The PDM application image for the tests that run it, or empty when none was named or it is not there: the image is
+// MoTeC's and not in the tree, and the tests that need it skip.
 #pragma once
 
 #include <filesystem>
 #include <string>
 
-#include "pdm32/top/instance.h"
+#include "mctest/options.h"
 
 namespace sim::pdm32::test {
 
+inline const mctest::Option kFirmware{"firmware", "the PDM application image (S-records), PDM Manager's pdm.hex"};
+
 inline std::string firmware_hex() {
-    const std::string path = default_firmware_path();
+    // CMake's default is where PDM Manager's files usually are, which is not on every machine
+    const std::string& path = kFirmware.value();
     return std::filesystem::exists(path) ? path : std::string();
 }
 

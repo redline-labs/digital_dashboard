@@ -1,12 +1,11 @@
 // `sim serve grayhill3k` in-process, on a real zenoh session: the keypad's frames arrive on its rx topic, an NMT start
 // published on its tx topic makes it operational, and a key pressed through the agent methods comes out as a button
-// report, in real time. Skips without GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM or a zenoh session.
+// report, in real time. Skips without --flash and --eeprom or a zenoh session.
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -20,6 +19,7 @@
 #include "can_frame.capnp.h"
 #include "grayhill3k/top/served.h"
 #include "host/server.h"
+#include "images.h"
 #include "pub_sub/can_frame.h"
 #include "pub_sub/session_manager.h"
 #include "pub_sub/zenoh_publisher.h"
@@ -49,12 +49,16 @@ bool wait_for(const std::function<bool()>& condition, double seconds) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     spdlog::set_level(spdlog::level::warn);
-    const char* flash = std::getenv("GRAYHILL3K_FLASH");
-    const char* eeprom = std::getenv("GRAYHILL3K_EEPROM");
-    if (!flash || !*flash || !eeprom || !*eeprom) {
-        std::fprintf(stderr, "SKIP: GRAYHILL3K_FLASH or GRAYHILL3K_EEPROM not set\n");
+    const auto others = mctest::parse_options(argc, argv);
+    if (!others || !others->empty()) {
+        return 2;
+    }
+    const std::string& flash = sim::grayhill3k::test::kFlash.value();
+    const std::string& eeprom = sim::grayhill3k::test::kEeprom.value();
+    if (flash.empty() || eeprom.empty()) {
+        std::fprintf(stderr, "SKIP: no --flash or no --eeprom\n");
         return PROJECT_TEST_SKIP_CODE;
     }
     if (!pub_sub::SessionManager::getOrCreate()) {

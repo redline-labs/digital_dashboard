@@ -21,8 +21,8 @@ It needs the PDM32 application image (`pdm.hex`) that ships with PDM Manager
 ## Running it
 
 ```bash
-export PDM_FIRMWARE_HEX="$HOME/src/motec/MoTeC/PDM Manager/1.9/pdm.hex"
-build/sims/app/sim serve pdm32 --scenario sims/boards/pdm32/scenarios/short_output.json
+build/sims/app/sim serve pdm32 --firmware /path/to/pdm.hex \
+    --scenario sims/boards/pdm32/scenarios/short_output.json
 ```
 
 The PDM boots, reads its configuration, and starts its data stream: messages
@@ -41,7 +41,7 @@ configuration. `nodes/motec_pdm` decodes them as it would a real unit's.
 |---|---|
 | `-c FILE` | The serve configuration, below. Optional. |
 | `--scenario FILE` | What is wired to the connector, the configuration it builds, and timed events. |
-| `--firmware FILE` | The application image. Default `$PDM_FIRMWARE_HEX`, then PDM Manager's install path. |
+| `--firmware FILE` | The application image. Required. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit`. |
 | `--stepped` | Simulated time moves only when an agent calls `run` or `step`, not with the wall clock. |
 | `--allow-write` | Lets agents write firmware memory. |
@@ -86,7 +86,7 @@ turns an output on, the output is then shorted, and the firmware reports the
 fault on its stream.
 
 ```bash
-build/sims/app/sim run pdm32 sims/boards/pdm32/scenarios/short_output.json
+build/sims/app/sim run pdm32 --firmware /path/to/pdm.hex sims/boards/pdm32/scenarios/short_output.json
 ```
 
 ## What is real and what is not
@@ -110,7 +110,8 @@ launched like any app:
 
 ```text
 app_launch(app="pdm32_sim",
-           extra_args=["--scenario", "sims/boards/pdm32/scenarios/short_output.json"])
+           extra_args=["--firmware", "/path/to/pdm.hex",
+                       "--scenario", "sims/boards/pdm32/scenarios/short_output.json"])
 ```
 
 Its debugger is the one every simulator shares (see [Simulators](index.html)).
@@ -127,8 +128,8 @@ topics would be two devices answering as one.
 
 ## Troubleshooting
 
-**It exits at once with "cannot open".** The firmware image is not where it
-looked. Set `PDM_FIRMWARE_HEX` or pass `--firmware`.
+**It exits at once with "no firmware image" or "cannot read".** Pass
+`--firmware`, or put `firmware:` in the config.
 
 **It logs that it is behind the wall clock.** The emulator could not keep up, or
 an agent call held it. It carries on from where it is rather than replaying the

@@ -1,11 +1,10 @@
 // grayhill_keypad_reconfigure's plans applied to a keypad running its own firmware: the shipped example, which has to
 // survive a power cycle and leave the serial number alone, and a move to another node ID. Skips without
-// GRAYHILL3K_FLASH and GRAYHILL3K_EEPROM; the comparison with a keypad that was set up by other means also needs
-// GRAYHILL3K_EEPROM_CONFIGURED, that keypad's EEPROM.
+// --flash and --eeprom; the comparison with a keypad that was set up by other means also needs
+// --eeprom-configured, that keypad's EEPROM.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <deque>
 #include <fstream>
 #include <initializer_list>
@@ -18,6 +17,7 @@
 #include "canopen/sdo.h"
 #include "common/files.h"
 #include "grayhill3k/top/served.h"
+#include "images.h"
 #include "mctest/test.h"
 #include "reconfigure_apply.h"
 #include "reconfigure_config.h"
@@ -28,16 +28,15 @@ using common::CanFrame;
 
 namespace {
 
-const char* image(const char* name) {
-    const char* const path = std::getenv(name);
-    return path != nullptr && *path != '\0' ? path : nullptr;
-}
+using grayhill3k::test::kEeprom;
+using grayhill3k::test::kFlash;
+const mctest::Option kConfigured{"eeprom-configured", "the EEPROM of a keypad set up as the shipped example says"};
 
 // False, and the test is marked skipped, if one of the images is not there.
-bool have_images(std::initializer_list<const char*> names) {
-    for (const char* const name : names) {
-        if (image(name) == nullptr) {
-            mctest::skip((std::string(name) + " not set").c_str());
+bool have_images(std::initializer_list<const mctest::Option*> images) {
+    for (const mctest::Option* const image : images) {
+        if (image->value().empty()) {
+            mctest::skip(("no --" + image->name()).c_str());
             return false;
         }
     }
@@ -49,7 +48,7 @@ class KeypadBus final : public canopen::Bus, private common::CanNode {
    public:
     explicit KeypadBus(const std::string& eeprom) {
         grayhill3k::KeypadOptions options;
-        options.flash = image("GRAYHILL3K_FLASH");
+        options.flash = kFlash.value();
         options.eeprom = eeprom;
         keypad_ = grayhill3k::make_keypad(options);
         keypad_->can_bus.attach(*this);
@@ -139,10 +138,10 @@ constexpr uint8_t kNode = 0x0A;  // the example's `current`
 }  // namespace
 
 TEST(example_survives_a_power_cycle) {
-    if (!have_images({"GRAYHILL3K_FLASH", "GRAYHILL3K_EEPROM"})) {
+    if (!have_images({&kFlash, &kEeprom})) {
         return;
     }
-    KeypadBus bus(image("GRAYHILL3K_EEPROM"));
+    KeypadBus bus(kEeprom.value());
     const uint64_t serial = read_object(bus, kNode, 0x1018, 4);
     CHECK_EQ(apply(example(), bus, false), grayhill::exit_code::kOk);
 
@@ -161,11 +160,11 @@ TEST(example_survives_a_power_cycle) {
 }
 
 TEST(example_leaves_the_eeprom_of_a_configured_keypad) {
-    if (!have_images({"GRAYHILL3K_FLASH", "GRAYHILL3K_EEPROM", "GRAYHILL3K_EEPROM_CONFIGURED"})) {
+    if (!have_images({&kFlash, &kEeprom, &kConfigured})) {
         return;
     }
-    KeypadBus bus(image("GRAYHILL3K_EEPROM"));
-    KeypadBus reference(image("GRAYHILL3K_EEPROM_CONFIGURED"));
+    KeypadBus bus(kEeprom.value());
+    KeypadBus reference(kConfigured.value());
     CHECK_EQ(apply(example(), bus, false), grayhill::exit_code::kOk);
 
     // Two keypads have two serial numbers, and nothing else may differ: at every difference each holds the same byte
@@ -173,7 +172,7 @@ TEST(example_leaves_the_eeprom_of_a_configured_keypad) {
     const uint64_t ours = read_object(bus, kNode, 0x1018, 4);
     const uint64_t theirs = read_object(reference, kNode, 0x1018, 4);
     const std::vector<uint8_t> after = bus.eeprom();
-    const std::vector<uint8_t> wanted = common::read_file(image("GRAYHILL3K_EEPROM_CONFIGURED"));
+    const std::vector<uint8_t> wanted = common::read_file(kConfigured.value());
     CHECK_EQ(after.size(), wanted.size());
     size_t unexplained = 0;
     for (size_t i = 0; i < std::min(after.size(), wanted.size()); i++) {
@@ -187,10 +186,10 @@ TEST(example_leaves_the_eeprom_of_a_configured_keypad) {
 }
 
 TEST(keypad_is_followed_to_another_node_id) {
-    if (!have_images({"GRAYHILL3K_FLASH", "GRAYHILL3K_EEPROM"})) {
+    if (!have_images({&kFlash, &kEeprom})) {
         return;
     }
-    KeypadBus bus(image("GRAYHILL3K_EEPROM"));
+    KeypadBus bus(kEeprom.value());
     const std::string yaml = "current: {node_id: 0x0A, bitrate: 1000000}\ntarget: {node_id: 0x0B}\n";
     CHECK_EQ(apply(yaml, bus, false), grayhill::exit_code::kUsageError);  // LSS, and nobody said it is alone
     CHECK_EQ(apply(yaml, bus, true), grayhill::exit_code::kOk);

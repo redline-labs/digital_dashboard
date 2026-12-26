@@ -23,18 +23,9 @@ namespace sim::m150::cli {
 namespace {
 
 void addImageOption(cxxopts::Options& options) {
-    options.add_options()("image", "A raw image of the internal flash (a kernel and an M1 application); default "
-                                   "$M150_IMAGE",
+    options.add_options()("image", "A raw image of the internal flash (a kernel and an M1 application)",
                           cxxopts::value<std::string>())(
         "engine", "CPU engine: interp, block or jit (default jit)", cxxopts::value<std::string>());
-}
-
-std::string image_or_env(const std::string& image) {
-    if (!image.empty()) {
-        return image;
-    }
-    const char* env = std::getenv("M150_IMAGE");
-    return env ? env : "";
 }
 
 }  // namespace
@@ -72,11 +63,11 @@ int runServe(::cli::Context& context) {
         agent_control::installLogRing();
     }
 
-    const std::string image = image_or_env(options.config.device_value("image"));
+    const std::string image = options.config.device_value("image");
     const std::string engine_text = options.config.device_value("engine");
     const auto engine = parse_engine(engine_text.empty() ? "jit" : engine_text);
     if (image.empty() || !engine) {
-        SPDLOG_ERROR(image.empty() ? "no image: --image, image: in the config, or $M150_IMAGE"
+        SPDLOG_ERROR(image.empty() ? "no image: --image, or image: in the config"
                                    : "engine: not interp, block or jit");
         return ::cli::kFailure;
     }
@@ -121,10 +112,10 @@ void addRunOptions(cxxopts::Options& options) {
 }
 
 int runRun(::cli::Context& context) {
-    const std::string image = image_or_env(context.stringOr("image", ""));
+    const std::string image = context.stringOr("image", "");
     const auto engine = parse_engine(context.stringOr("engine", "jit"));
     if (image.empty() || !engine) {
-        std::fprintf(stderr, "sim run m150: %s\n", image.empty() ? "no image" : "engine: not interp, block or jit");
+        std::fprintf(stderr, "sim run m150: %s\n", image.empty() ? "no image: --image" : "engine: not interp, block or jit");
         return ::cli::kUsage;
     }
     e200::MachineConfig cfg;

@@ -38,8 +38,7 @@ add_project_test(TARGET m150_test_topology LABELS m150 unit)
 set(M150_IMAGE "" CACHE FILEPATH "a raw M150 internal-flash image (kernel and application)")
 add_executable(m150_test_boot tests/test_boot.cpp)
 target_link_libraries(m150_test_boot PRIVATE m150_top mctest)
-add_project_test(TARGET m150_test_boot LABELS m150 unit)
-set_tests_properties(m150_test_boot PROPERTIES ENVIRONMENT "M150_IMAGE=${M150_IMAGE}")
+add_project_test(TARGET m150_test_boot LABELS m150 unit ARGS "--image=${M150_IMAGE}")
 
 # The shared debugger on the M150 through its agent methods: breakpoints,
 # registers, disassembly, backtrace, step/over/finish, watches, snapshots.
@@ -47,12 +46,12 @@ set_tests_properties(m150_test_boot PROPERTIES ENVIRONMENT "M150_IMAGE=${M150_IM
 set(M150_SYMBOLS "" CACHE STRING "the M150 image's ELF files, comma-separated (kernel, application)")
 add_executable(m150_test_debug tests/test_debug.cpp)
 target_link_libraries(m150_test_debug PRIVATE m150_top mctest)
-add_project_test(TARGET m150_test_debug LABELS m150 unit)
-set_tests_properties(m150_test_debug PROPERTIES ENVIRONMENT "M150_IMAGE=${M150_IMAGE};M150_SYMBOLS=${M150_SYMBOLS}")
+add_project_test(TARGET m150_test_debug LABELS m150 unit
+    ARGS "--image=${M150_IMAGE}" "--symbols=${M150_SYMBOLS}")
 
 # serve in-process over zenoh: the application's frames on CAN1's rx topic,
 # frames from its tx topic into the application, the methods. Skips without
 # M150_IMAGE or a zenoh session.
 add_executable(m150_test_serve tests/test_serve.cpp)
-target_link_libraries(m150_test_serve PRIVATE m150_top zenoh_pub_sub schemas capnp spdlog::spdlog)
-add_project_test(TARGET m150_test_serve LABELS m150 net slow ENVIRONMENT "M150_IMAGE=${M150_IMAGE}")
+target_link_libraries(m150_test_serve PRIVATE m150_top mctest_options zenoh_pub_sub schemas capnp spdlog::spdlog)
+add_project_test(TARGET m150_test_serve LABELS m150 net slow ARGS "--image=${M150_IMAGE}")

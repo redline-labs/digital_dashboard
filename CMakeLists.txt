@@ -272,7 +272,7 @@ add_subdirectory(models)
 # as load-bearing.
 # Emulators standing in for hardware. Workstation-only like tools/, and under
 # the same warning block for the same reason. Before tools/, whose PDM32 dump
-# tool reads PDM_FIRMWARE_HEX, which sims/boards/pdm32 declares.
+# test uses PDM_FIRMWARE_HEX, which sims/boards/pdm32 declares.
 add_subdirectory(sims)
 add_subdirectory(tools)
 

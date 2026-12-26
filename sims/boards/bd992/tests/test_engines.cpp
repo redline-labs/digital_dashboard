@@ -2,17 +2,16 @@
 // both cores, every core register, the counts and the application's memory must be the same at each checkpoint. The
 // engine diff holds the JIT to the interpreter on random programs; this holds it on the code it exists to run --
 // eCos's scheduler, the spinlocks between the cores, the monitor inflating the image it then jumps to. Skipped
-// without BD992_TIMG.
+// without --timg.
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <vector>
 
 #include "armv7/jit.h"
 #include "bd992/board/bd992.h"
+#include "common/files.h"
+#include "images.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -69,12 +68,8 @@ void same_run(bd992::Board& a, bd992::Board& b, const char* names) {
 }
 
 std::vector<uint8_t> timg() {
-    const char* path = std::getenv("BD992_TIMG");
-    if (!path || !*path) {
-        return {};
-    }
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
+    const std::string& path = bd992::test::kTimg.value();
+    return path.empty() ? std::vector<uint8_t>{} : common::read_file(path);
 }
 
 }  // namespace
@@ -82,7 +77,7 @@ std::vector<uint8_t> timg() {
 TEST(bd992_block_engine_runs_the_firmware_as_the_interpreter_does) {
     const std::vector<uint8_t> file = timg();
     if (file.empty()) {
-        mctest::skip("BD992_TIMG not set");
+        mctest::skip("no --timg");
         return;
     }
     auto interp = booted(armv7::Engine::Interpreter, file);
@@ -93,7 +88,7 @@ TEST(bd992_block_engine_runs_the_firmware_as_the_interpreter_does) {
 TEST(bd992_jit_runs_the_firmware_as_the_block_engine_does) {
     const std::vector<uint8_t> file = timg();
     if (file.empty()) {
-        mctest::skip("BD992_TIMG not set");
+        mctest::skip("no --timg");
         return;
     }
     if (!armv7::jit::host_supported()) {

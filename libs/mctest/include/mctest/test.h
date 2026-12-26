@@ -11,6 +11,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "mctest/options.h"
+
 namespace mctest {
 struct Case {
     const char* name;
@@ -90,13 +92,18 @@ inline void check(bool ok, const std::string& what) {
     }
 }
 
-// The runner: every TEST, or those whose name contains the first argument. Returns the exit status.
+// The runner: every TEST, or those whose name contains the one argument that is not an Option. Returns the exit status.
 inline int run(int argc, char** argv) {
+    const auto filter = parse_options(argc, argv);
+    if (!filter || filter->size() > 1) {
+        std::fprintf(stderr, "usage: [NAME] [--option value]...: one name, or a part of it, and this program's options\n");
+        return 2;
+    }
     int run_count = 0;
     int skipped_tests = 0;
 
     for (const Case& test_case : cases()) {
-        if (argc > 1 && std::strstr(test_case.name, argv[1]) == nullptr) {
+        if (!filter->empty() && std::strstr(test_case.name, filter->front().c_str()) == nullptr) {
             continue;
         }
 

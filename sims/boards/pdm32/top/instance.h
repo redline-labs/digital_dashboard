@@ -22,7 +22,7 @@
 namespace sim::pdm32 {
 
 struct InstanceConfig {
-    std::string firmware_path;  // S-records; default: $PDM_FIRMWARE_HEX, else the build's PDM_FIRMWARE_HEX
+    std::string firmware_path;  // S-records
     config::ImageSet images;
     hc08::CpuEngine engine = hc08::kDefaultCpuEngine;
     std::string symbols_path;  // default: firmware/pdm_v191.symbols.json in the repository
@@ -31,7 +31,6 @@ struct InstanceConfig {
 };
 
 // The paths the defaults resolve to.
-std::string default_firmware_path();
 std::string default_symbols_path();
 std::string default_dbc_path();
 

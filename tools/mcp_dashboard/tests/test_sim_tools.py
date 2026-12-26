@@ -1,14 +1,13 @@
 """The sim_* tools against a real pdm32_sim, through the supervisor as an agent reaches it.
 
-Skipped unless the simulator is built and the PDM firmware image is present: the
-image is MoTeC's and not in the tree. Run with
-`uv run --with pytest pytest tests` from tools/mcp_dashboard.
+Skipped unless the simulator is built and its firmware image is named: none is in
+the tree. From tools/mcp_dashboard, with the options conftest.py lists:
+`uv run --with pytest pytest tests --pdm32-firmware /path/to/pdm.hex`.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -16,8 +15,6 @@ import pytest
 from redline_mcp import server as srv
 from redline_mcp import sim_tools as sim
 from redline_mcp.supervisor import APPS, SIMULATORS, LaunchError, binary_for
-
-FIRMWARE = os.environ.get("PDM_FIRMWARE_HEX") or os.path.expanduser("~/src/motec/MoTeC/PDM Manager/1.9/pdm.hex")
 
 
 def _built() -> bool:
@@ -28,18 +25,16 @@ def _built() -> bool:
     return True
 
 
-needs_sim = pytest.mark.skipif(
-    not _built() or not Path(FIRMWARE).exists(), reason="pdm32_sim not built, or no firmware image"
-)
+needs_sim = pytest.mark.skipif(not _built(), reason="pdm32_sim not built")
 
 
 @pytest.fixture
-def stepped():
+def stepped(image):
     srv.supervisor.launch(
         "pdm32_sim",
         extra_args=[
             "--stepped",
-            "--firmware", FIRMWARE,
+            "--firmware", image("--pdm32-firmware"),
             "--scenario", "sims/boards/pdm32/scenarios/short_output.json",
             # Its own topics, so a test run never lands on a bench's vehicle/can0.
             "-c", str(Path(__file__).with_name("pdm32_test.yaml")),
@@ -100,9 +95,6 @@ def test_a_simulator_is_never_the_default_app(stepped):
 
 # ---------------------------------------------------------------------------- m150_sim
 
-M150_IMAGE = os.environ.get("M150_IMAGE", "")
-M150_SYMBOLS = os.environ.get("M150_SYMBOLS", "")
-
 
 def _m150_built() -> bool:
     try:
@@ -112,20 +104,17 @@ def _m150_built() -> bool:
     return True
 
 
-needs_m150 = pytest.mark.skipif(
-    not _m150_built() or not M150_IMAGE or not Path(M150_IMAGE).exists() or not M150_SYMBOLS,
-    reason="m150_sim not built, or no M150_IMAGE / M150_SYMBOLS",
-)
+needs_m150 = pytest.mark.skipif(not _m150_built(), reason="m150_sim not built")
 
 
 @pytest.fixture
-def m150_stepped():
+def m150_stepped(image):
     srv.supervisor.launch(
         "m150_sim",
         extra_args=[
             "--stepped",
-            "--image", M150_IMAGE,
-            "--symbols", M150_SYMBOLS,
+            "--image", image("--m150-image"),
+            "--symbols", image("--m150-symbols"),
             "-c", str(Path(__file__).with_name("m150_test.yaml")),
         ],
     )
@@ -156,8 +145,6 @@ def test_m150_the_same_debugger_tools(m150_stepped):
 
 # ---------------------------------------------------------------------------- bd992_sim
 
-BD992_TIMG = os.environ.get("BD992_TIMG", "")
-
 
 def _bd992_built() -> bool:
     try:
@@ -167,17 +154,15 @@ def _bd992_built() -> bool:
     return True
 
 
-needs_bd992 = pytest.mark.skipif(
-    not _bd992_built() or not BD992_TIMG or not Path(BD992_TIMG).exists(),
-    reason="bd992_sim not built, or no BD992_TIMG",
-)
+needs_bd992 = pytest.mark.skipif(not _bd992_built(), reason="bd992_sim not built")
 
 
 @pytest.fixture
-def bd992_stepped():
+def bd992_stepped(image):
     srv.supervisor.launch(
         "bd992_sim",
-        extra_args=["--stepped", "--timg", BD992_TIMG, "-c", str(Path(__file__).with_name("bd992_test.yaml"))],
+        extra_args=["--stepped", "--timg", image("--bd992-timg"),
+                    "-c", str(Path(__file__).with_name("bd992_test.yaml"))],
     )
     yield
     srv.supervisor.quit("bd992_sim")
@@ -240,9 +225,6 @@ def test_bd992_can_through_the_agent_tools(bd992_stepped):
 
 # ---------------------------------------------------------------------------- grayhill3k_sim
 
-GRAYHILL3K_FLASH = os.environ.get("GRAYHILL3K_FLASH", "")
-GRAYHILL3K_EEPROM = os.environ.get("GRAYHILL3K_EEPROM", "")
-
 
 def _grayhill3k_built() -> bool:
     try:
@@ -252,24 +234,17 @@ def _grayhill3k_built() -> bool:
     return True
 
 
-needs_grayhill3k = pytest.mark.skipif(
-    not _grayhill3k_built()
-    or not GRAYHILL3K_FLASH
-    or not Path(GRAYHILL3K_FLASH).exists()
-    or not GRAYHILL3K_EEPROM
-    or not Path(GRAYHILL3K_EEPROM).exists(),
-    reason="grayhill3k_sim not built, or no GRAYHILL3K_FLASH / GRAYHILL3K_EEPROM",
-)
+needs_grayhill3k = pytest.mark.skipif(not _grayhill3k_built(), reason="grayhill3k_sim not built")
 
 
 @pytest.fixture
-def grayhill3k_stepped():
+def grayhill3k_stepped(image):
     srv.supervisor.launch(
         "grayhill3k_sim",
         extra_args=[
             "--stepped",
-            "--flash", GRAYHILL3K_FLASH,
-            "--eeprom", GRAYHILL3K_EEPROM,
+            "--flash", image("--grayhill3k-flash"),
+            "--eeprom", image("--grayhill3k-eeprom"),
             "-c", str(Path(__file__).with_name("grayhill3k_test.yaml")),
         ],
     )
@@ -302,8 +277,6 @@ def test_grayhill3k_keys_leds_and_the_debugger(grayhill3k_stepped):
 
 # ---------------------------------------------------------------------------- blackbox_sim
 
-BLACKBOX_DUMP = os.environ.get("BLACKBOX_DUMP", "")
-
 
 def _blackbox_built() -> bool:
     try:
@@ -313,17 +286,15 @@ def _blackbox_built() -> bool:
     return True
 
 
-needs_blackbox = pytest.mark.skipif(
-    not _blackbox_built() or not BLACKBOX_DUMP or not Path(BLACKBOX_DUMP).is_dir(),
-    reason="blackbox_sim not built, or no BLACKBOX_DUMP",
-)
+needs_blackbox = pytest.mark.skipif(not _blackbox_built(), reason="blackbox_sim not built")
 
 
 @pytest.fixture
-def blackbox_stepped():
+def blackbox_stepped(image):
     srv.supervisor.launch(
         "blackbox_sim",
-        extra_args=["--stepped", "--dump", BLACKBOX_DUMP, "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
+        extra_args=["--stepped", "--dump", image("--blackbox-dump"),
+                    "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
     )
     yield
     srv.supervisor.quit("blackbox_sim")

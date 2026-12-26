@@ -67,7 +67,7 @@ struct Scenario {
 Scenario parse_scenario(const nlohmann::json& j, const std::string& origin = "<scenario>");
 Scenario load_scenario(const std::string& path);
 
-// The InstanceConfig a scenario asks for (firmware from `firmware_path` or the default).
+// The InstanceConfig a scenario asks for (firmware from `firmware_path`).
 InstanceConfig instance_config_for(const Scenario& scenario, const std::string& firmware_path);
 
 // Applies the scenario's initial harness and schedules its events on the instance.

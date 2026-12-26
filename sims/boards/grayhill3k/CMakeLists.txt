@@ -27,12 +27,11 @@ add_project_test(TARGET grayhill3k_test_board LABELS grayhill3k unit)
 # Images read off a keypad, kept outside the tree; the tests that need them skip without.
 set(GRAYHILL3K_FLASH "" CACHE FILEPATH "a raw image of a Grayhill 3K keypad's flash")
 set(GRAYHILL3K_EEPROM "" CACHE FILEPATH "a raw image of the same 15-key keypad's EEPROM")
-set(_grayhill3k_env "GRAYHILL3K_FLASH=${GRAYHILL3K_FLASH};GRAYHILL3K_EEPROM=${GRAYHILL3K_EEPROM}")
+set(_grayhill3k_images "--flash=${GRAYHILL3K_FLASH}" "--eeprom=${GRAYHILL3K_EEPROM}")
 
 add_executable(grayhill3k_test_firmware tests/test_firmware.cpp)
 target_link_libraries(grayhill3k_test_firmware PRIVATE grayhill3k_top mctest)
-add_project_test(TARGET grayhill3k_test_firmware LABELS grayhill3k unit)
-set_tests_properties(grayhill3k_test_firmware PROPERTIES ENVIRONMENT "${_grayhill3k_env}")
+add_project_test(TARGET grayhill3k_test_firmware LABELS grayhill3k unit ARGS ${_grayhill3k_images})
 
 # grayhill_keypad_reconfigure's plan for the shipped example, applied to the firmware. The other EEPROM image is of a
 # keypad that already is as the example says; with it the two EEPROMs are compared.
@@ -43,15 +42,14 @@ target_link_libraries(grayhill3k_test_reconfigure PRIVATE grayhill3k_top grayhil
 target_compile_definitions(grayhill3k_test_reconfigure PRIVATE
     GRAYHILL_EDS_PATH="${CMAKE_SOURCE_DIR}/eds/grayhill/DS401_3K_C.eds"
     GRAYHILL_EXAMPLE_CONFIG="${CMAKE_SOURCE_DIR}/configs/grayhill_keypad/reconfigure.example.yaml")
-add_project_test(TARGET grayhill3k_test_reconfigure LABELS grayhill3k grayhill unit)
-set_tests_properties(grayhill3k_test_reconfigure PROPERTIES ENVIRONMENT
-    "${_grayhill3k_env};GRAYHILL3K_EEPROM_CONFIGURED=${GRAYHILL3K_EEPROM_CONFIGURED}")
+add_project_test(TARGET grayhill3k_test_reconfigure LABELS grayhill3k grayhill unit
+    ARGS ${_grayhill3k_images} "--eeprom-configured=${GRAYHILL3K_EEPROM_CONFIGURED}")
 
 # serve in-process over zenoh, with nodes/grayhill_keypad's side of the conversation. Skips without the images or a
 # zenoh session.
 add_executable(grayhill3k_test_serve tests/test_serve.cpp)
-target_link_libraries(grayhill3k_test_serve PRIVATE grayhill3k_top zenoh_pub_sub schemas capnp spdlog::spdlog)
-add_project_test(TARGET grayhill3k_test_serve LABELS grayhill3k net slow ENVIRONMENT ${_grayhill3k_env})
+target_link_libraries(grayhill3k_test_serve PRIVATE grayhill3k_top mctest_options zenoh_pub_sub schemas capnp spdlog::spdlog)
+add_project_test(TARGET grayhill3k_test_serve LABELS grayhill3k net slow ARGS ${_grayhill3k_images})
 
 # The engines on the real firmware. A measurement, not a test.
 add_executable(grayhill3k_bench bench/bench_core.cpp)

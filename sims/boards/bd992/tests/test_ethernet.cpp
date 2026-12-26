@@ -1,12 +1,12 @@
 // The firmware's Ethernet, on the vendor's image: it takes its MAC address from the board's EEPROM, brings the MAC up
 // through the PHY, and asks for an address with DHCP -- a broadcast DISCOVER from that MAC, UDP from port 68 to 67.
 // Each of the EEPROM, the PHY and the I2C controller's read once kept it off the wire. Slow; skipped without
-// BD992_TIMG.
-#include <cstdlib>
+// --timg.
 #include <memory>
 #include <vector>
 
 #include "bd992/board/bd992.h"
+#include "images.h"
 #include "mctest/test.h"
 #include "net/gateway.h"
 #include "net/link.h"
@@ -29,9 +29,9 @@ bool is_dhcp_discover(const std::vector<uint8_t>& f) {
 }  // namespace
 
 TEST(bd992_ethernet_takes_its_mac_from_the_eeprom_and_asks_for_an_address) {
-    const char* path = std::getenv("BD992_TIMG");
-    if (!path || !*path) {
-        mctest::skip("BD992_TIMG not set");
+    const std::string& path = bd992::test::kTimg.value();
+    if (path.empty()) {
+        mctest::skip("no --timg");
         return;
     }
     bd992::Board b;
@@ -62,9 +62,9 @@ TEST(bd992_ethernet_takes_its_mac_from_the_eeprom_and_asks_for_an_address) {
 // bd992_bridge's) is accepted -- the round trip a node on the host makes through `serve --forward`. A connection
 // made before the port listens is refused with a reset, so it is tried again.
 TEST(bd992_ethernet_leases_an_address_and_accepts_on_its_stream_port) {
-    const char* path = std::getenv("BD992_TIMG");
-    if (!path || !*path) {
-        mctest::skip("BD992_TIMG not set");
+    const std::string& path = bd992::test::kTimg.value();
+    if (path.empty()) {
+        mctest::skip("no --timg");
         return;
     }
     bd992::Board b;

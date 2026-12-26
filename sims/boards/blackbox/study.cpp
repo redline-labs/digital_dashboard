@@ -1,5 +1,4 @@
 // sim study blackbox: working out the firmware.
-#include <cstdlib>
 #include <string>
 
 #include <spdlog/spdlog.h>
@@ -27,16 +26,15 @@ constexpr decompile::Language kLanguage = c166::keil_language("XC2331D, Keil C16
 }  // namespace
 
 void addStudyOptions(cxxopts::Options& options) {
-    options.add_options()("dump", "The directory of a unit's flash dump (flash_C00000.bin and the others); default $BLACKBOX_DUMP",
+    options.add_options()("dump", "The directory of a unit's flash dump (flash_C00000.bin and the others)",
                           cxxopts::value<std::string>());
     study::add_options(options, kApp);
 }
 
 int runStudy(::cli::Context& context) {
-    const char* const env = std::getenv("BLACKBOX_DUMP");
-    const std::string dump = context.stringOr("dump", env != nullptr ? env : "");
+    const std::string dump = context.stringOr("dump", "");
     if (dump.empty()) {
-        SPDLOG_ERROR("no flash dump: --dump or $BLACKBOX_DUMP");
+        SPDLOG_ERROR("no flash dump: --dump");
         return ::cli::kFailure;
     }
     Blackbox box;

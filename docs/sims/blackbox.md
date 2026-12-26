@@ -24,8 +24,7 @@ position stays where an agent puts it.
 ## Running it
 
 ```bash
-export BLACKBOX_DUMP=/path/to/dump    # flash_C00000.bin, flash_C10000.bin, ...
-build/sims/app/sim serve blackbox
+build/sims/app/sim serve blackbox --dump /path/to/dump    # flash_C00000.bin, flash_C10000.bin, ...
 ```
 
 | Verb | What it does |
@@ -38,8 +37,8 @@ build/sims/app/sim serve blackbox
 
 | Option | Meaning |
 |---|---|
-| `--dump DIR` | The directory of the flash dump. Default `$BLACKBOX_DUMP`. |
-| `--eeprom FILE` | The EEPROM image, 512 bytes. Default `$BLACKBOX_EEPROM`; without either the EEPROM is erased. |
+| `--dump DIR` | The directory of the flash dump. Required. |
+| `--eeprom FILE` | The EEPROM image, 512 bytes. Without it the EEPROM is erased. |
 | `--eeprom-out FILE` | Writes the EEPROM to this file at exit, with what the box stored in it. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit` on x86-64, `block` elsewhere. |
 | `-c FILE` | The serve configuration, below. Optional. |
@@ -133,8 +132,8 @@ than on a real bus and the box never goes error-passive or bus-off.
 ## Speed
 
 On an x86-64 server core the firmware runs at about 190 times real time on the
-JIT, against 7 on the interpreter and 11 on the block engine. `blackbox_bench`
-measures it. A simulated second is some 7 million instructions, 4000 interrupts
+JIT, against 7 on the interpreter and 11 on the block engine. `blackbox_bench
+--dump DIR` measures it. A simulated second is some 7 million instructions, 4000 interrupts
 and 17,000 PEC transfers; about half the time goes to those last two.
 
 ## Tests
@@ -145,8 +144,7 @@ with `-DBLACKBOX_DUMP=...`.
 
 ## Troubleshooting
 
-**It exits with "no flash dump".** Pass `--dump`, put `dump:` in the config, or
-set `BLACKBOX_DUMP`.
+**It exits with "no flash dump".** Pass `--dump`, or put `dump:` in the config.
 
 **It ignores the target on CAN.** The target source setting is not CAN. An erased
 EEPROM means defaults, which take the target from the inputs.

@@ -32,7 +32,7 @@ namespace sim::pdm32::cli {
 namespace {
 
 void addFirmwareOption(cxxopts::Options& options) {
-    options.add_options()("firmware", "The PDM application image (S-records); default $PDM_FIRMWARE_HEX",
+    options.add_options()("firmware", "The PDM application image (S-records), PDM Manager's pdm.hex",
                           cxxopts::value<std::string>());
 }
 
@@ -174,11 +174,14 @@ void addDisasmOptions(cxxopts::Options& options) {
 }
 
 int runDisasm(::cli::Context& context) {
+    const auto path = context.requireString("firmware");
+    if (!path) {
+        return ::cli::kUsage;
+    }
     try {
-        const std::string path = context.stringOr("firmware", default_firmware_path());
         hc08::MemoryMap mem;
         mem.add_flash(0, 0x10000);
-        hc08::load_image(mem, hc08::load_srec_file(path));
+        hc08::load_image(mem, hc08::load_srec_file(*path));
         std::string at = context.stringOr("at", "0x8000");
         if (!at.empty() && at[0] == '$') {
             at = "0x" + at.substr(1);

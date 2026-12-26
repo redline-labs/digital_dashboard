@@ -24,13 +24,13 @@ So far one board has it: [blackbox](blackbox.html).
 ## Running it
 
 ```bash
-export BLACKBOX_DUMP=/path/to/dump
 sim=build/sims/app/sim
+study="$sim study blackbox --dump /path/to/dump"
 
-$sim study blackbox                       # the methods
-$sim study blackbox worklist              # what is left to find out
-$sim study blackbox function C00200       # a function as C; --json for the rest
-$sim study blackbox xrefs '{"at": "C85C", "limit": 20}'
+$study                       # the methods
+$study worklist              # what is left to find out
+$study function C00200       # a function as C; --json for the rest
+$study xrefs '{"at": "C85C", "limit": 20}'
 ```
 
 After the method comes its parameters as JSON, or one word: what to look at, or
@@ -113,8 +113,8 @@ simulator does. Record it doing one thing, and add the recording under a name fo
 that thing:
 
 ```bash
-$sim run blackbox --seconds 5 --profile idle.profile
-$sim study blackbox runs.add '{"name": "idle", "path": "idle.profile"}'
+$sim run blackbox --dump /path/to/dump --seconds 5 --profile idle.profile
+$study runs.add '{"name": "idle", "path": "idle.profile"}'
 ```
 
 An agent has `sim_profile` (`start`, `stop`, `save`) for a simulator that is being
@@ -142,8 +142,8 @@ which instructions belong to which line and where each variable is while they ru
 The simulator reads it at the start, or while it is being served:
 
 ```bash
-$sim study blackbox symbols blackbox.json
-$sim serve blackbox --symbols blackbox.json
+$study symbols blackbox.json
+$sim serve blackbox --dump /path/to/dump --symbols blackbox.json
 ```
 
 An agent with both apps running calls `re_debug`, and calls it again after

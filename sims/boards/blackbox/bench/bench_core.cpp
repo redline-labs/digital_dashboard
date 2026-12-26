@@ -1,10 +1,9 @@
 // blackbox_bench: the engines on the real firmware, sent a target 100 times a second; reports wall time, simulated cycles
 // per second and what the JIT did.
 //
-//   blackbox_bench [--seconds S] [--engine interp|block|jit|all] [--repeat N]     ($BLACKBOX_DUMP)
+//   blackbox_bench --dump DIR [--seconds S] [--engine interp|block|jit|all] [--repeat N]
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 
 #include <spdlog/spdlog.h>
@@ -29,6 +28,7 @@ int main(int argc, char** argv) {
     double seconds = 60;
     std::string engine = "all";
     int repeat = 3;
+    std::string dump;
     for (int k = 1; k + 1 < argc; k += 2) {
         const std::string a = argv[k];
         if (a == "--seconds") {
@@ -37,12 +37,13 @@ int main(int argc, char** argv) {
             engine = argv[k + 1];
         } else if (a == "--repeat") {
             repeat = std::stoi(argv[k + 1]);
+        } else if (a == "--dump") {
+            dump = argv[k + 1];
         }
     }
-    const char* dump = std::getenv("BLACKBOX_DUMP");
-    if (dump == nullptr) {
-        std::fprintf(stderr, "blackbox_bench: set BLACKBOX_DUMP\n");
-        return 1;
+    if (dump.empty()) {
+        std::fprintf(stderr, "blackbox_bench: --dump is required\n");
+        return 2;
     }
     for (const char* name : {"interp", "block", "jit"}) {
         if (engine != "all" && engine != name) {

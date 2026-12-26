@@ -1,13 +1,12 @@
 """The re_* tools against a real blackbox_study, through the supervisor as an agent reaches it.
 
-Skipped unless `sim` is built and BLACKBOX_DUMP names a unit's flash dump, which is not in the tree. What the firmware's
+Skipped unless `sim` is built and --blackbox-dump names a unit's flash dump, which is not in the tree. What the firmware's
 functions are called is not said here either: the tests find their subjects by asking. The store is a scratch one.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -16,8 +15,6 @@ from redline_mcp import re_tools as re
 from redline_mcp import server as srv
 from redline_mcp import sim_tools as sim
 from redline_mcp.supervisor import APPS, SIMULATORS, STUDIES, LaunchError, binary_for
-
-DUMP = os.environ.get("BLACKBOX_DUMP", "")
 
 
 def _built() -> bool:
@@ -28,14 +25,13 @@ def _built() -> bool:
     return True
 
 
-needs_study = pytest.mark.skipif(
-    not _built() or not DUMP or not Path(DUMP).is_dir(), reason="sim not built, or no BLACKBOX_DUMP"
-)
+needs_study = pytest.mark.skipif(not _built(), reason="sim not built")
 
 
 @pytest.fixture
-def study(tmp_path):
-    srv.supervisor.launch("blackbox_study", extra_args=["--dump", DUMP, "--store", str(tmp_path / "a.db")])
+def study(tmp_path, image):
+    srv.supervisor.launch("blackbox_study", extra_args=["--dump", image("--blackbox-dump"),
+                                                          "--store", str(tmp_path / "a.db")])
     yield
     srv.supervisor.quit("blackbox_study")
 
@@ -87,10 +83,11 @@ def test_a_batch_with_a_mistake_changes_nothing(study):
 
 
 @needs_study
-def test_what_the_simulator_saw(study, tmp_path):
+def test_what_the_simulator_saw(study, image, tmp_path):
     srv.supervisor.launch(
         "blackbox_sim",
-        extra_args=["--stepped", "--dump", DUMP, "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
+        extra_args=["--stepped", "--dump", image("--blackbox-dump"),
+                    "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
     )
     path = str(tmp_path / "start.profile")
     try:
@@ -110,14 +107,14 @@ def test_what_the_simulator_saw(study, tmp_path):
 
 
 @needs_study
-def test_its_names_are_the_simulators(study, tmp_path):
+def test_its_names_are_the_simulators(study, image, tmp_path):
     at = j(re.re_worklist(limit=1))["items"][0]["at"]
     j(re.re_annotate([{"kind": "function", "at": at, "name": "most_used"}], author="test"))
     table = str(tmp_path / "names.json")
     j(srv.app_call(app="blackbox_study", method="symbols", params={"path": table}))
     srv.supervisor.launch(
         "blackbox_sim",
-        extra_args=["--stepped", "--dump", DUMP, "--symbols", table,
+        extra_args=["--stepped", "--dump", image("--blackbox-dump"), "--symbols", table,
                     "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
     )
     try:
@@ -129,13 +126,14 @@ def test_its_names_are_the_simulators(study, tmp_path):
 
 
 @needs_study
-def test_debugging_by_the_c(study):
+def test_debugging_by_the_c(study, image):
     at = j(re.re_worklist(limit=1))["items"][0]["at"]
     j(re.re_annotate([{"kind": "function", "at": at, "name": "most_used"}], author="test"))
     assert "blackbox_sim is not running" in re.re_debug()
     srv.supervisor.launch(
         "blackbox_sim",
-        extra_args=["--stepped", "--dump", DUMP, "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
+        extra_args=["--stepped", "--dump", image("--blackbox-dump"),
+                    "-c", str(Path(__file__).with_name("blackbox_test.yaml"))],
     )
     try:
         assert "not loaded" in sim.sim_step(lines=True)

@@ -1,6 +1,6 @@
 // The box running the firmware read off a real one: what it puts on CAN, that it follows a target received there, its serial
 // protocol and the EEPROM behind it -- the same, to the cycle, on every engine. The expected values are the maker's data sheet's and
-// a bench unit's. Skips without BLACKBOX_DUMP.
+// a bench unit's. Skips without --dump.
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "blackbox/top/served.h"
+#include "images.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -16,15 +17,12 @@ using common::CanFrame;
 
 namespace {
 
-const char* dump() {
-    const char* const path = std::getenv("BLACKBOX_DUMP");
-    return path != nullptr && *path != '\0' ? path : nullptr;
-}
+using blackbox::test::kDump;
 
-#define NEED_DUMP()                          \
-    if (!dump()) {                           \
-        mctest::skip("BLACKBOX_DUMP not set"); \
-        return;                              \
+#define NEED_DUMP()                 \
+    if (kDump.value().empty()) {    \
+        mctest::skip("no --dump");  \
+        return;                     \
     }
 
 struct Bus final : common::CanNode {
@@ -56,7 +54,7 @@ struct Running {
     Bus bus;
 
     explicit Running(c166::Engine engine = c166::kDefaultEngine) {
-        box = blackbox::make_blackbox({.dump = dump(), .engine = engine});
+        box = blackbox::make_blackbox({.dump = kDump.value(), .engine = engine});
         box->can_bus.attach(bus);
     }
     void run(double seconds) {

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -27,27 +26,23 @@ namespace sim::blackbox::cli {
 namespace {
 
 void addDeviceOptions(cxxopts::Options& options) {
-    options.add_options()("dump", "The directory of a unit's flash dump (flash_C00000.bin and the others); default $BLACKBOX_DUMP",
+    options.add_options()("dump", "The directory of a unit's flash dump (flash_C00000.bin and the others)",
                           cxxopts::value<std::string>())(
-        "eeprom", "A raw image of its EEPROM, 512 bytes; default $BLACKBOX_EEPROM, else erased",
+        "eeprom", "A raw image of its EEPROM, 512 bytes; default erased",
         cxxopts::value<std::string>())(
         "eeprom-out", "Write the EEPROM here at the end, with what the box stored in it",
         cxxopts::value<std::string>())(
         "engine", "CPU engine: interp, block or jit (default the fastest here)", cxxopts::value<std::string>());
 }
 
-// The images and the engine, from `value` (an option or a config's key) or the environment. False, having
-// said why, when they do not make a box.
+// The images and the engine, from `value` (an option or a config's key). False, having said why, when they
+// do not make a box.
 template <class Value>
 bool device_options(Value value, BlackboxOptions& out) {
-    const auto or_env = [](std::string text, const char* name) {
-        const char* env = text.empty() ? std::getenv(name) : nullptr;
-        return env ? std::string(env) : text;
-    };
-    out.dump = or_env(value("dump"), "BLACKBOX_DUMP");
-    out.eeprom = or_env(value("eeprom"), "BLACKBOX_EEPROM");
+    out.dump = value("dump");
+    out.eeprom = value("eeprom");
     if (out.dump.empty()) {
-        SPDLOG_ERROR("no flash dump: --dump, dump: in the config, or $BLACKBOX_DUMP");
+        SPDLOG_ERROR("no flash dump: --dump, or dump: in the config");
         return false;
     }
     if (const std::string text = value("engine"); !text.empty()) {
