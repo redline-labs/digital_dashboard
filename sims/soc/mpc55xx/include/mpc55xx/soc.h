@@ -10,15 +10,16 @@
 // Which MPC55xx the M150 carries is not confirmed; this is the MPC5554's memory map (mpc55xx/map.h).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "e200/machine.h"
 #include "common/can_bus.h"
+#include "e200/machine.h"
+#include "flexcan/flexcan.h"
 #include "mpc55xx/esci.h"
-#include "mpc55xx/flexcan.h"
 #include "mpc55xx/intc.h"
 #include "mpc55xx/map.h"
 #include "mpc55xx/registers.h"
@@ -41,8 +42,8 @@ class Mpc5554 {
     uint8_t* flash = nullptr;
     uint8_t* sram = nullptr;
     std::shared_ptr<Intc> intc;
-    std::array<std::shared_ptr<FlexCan>, 3> can;  // A, B, C
-    std::array<common::CanBus, 3> can_bus;           // the bus each controller is on
+    std::array<std::shared_ptr<peripherals::FlexCan>, 3> can;  // A, B, C
+    std::array<common::CanBus, 3> can_bus;                     // the bus each controller is on
     std::shared_ptr<Esci> esci_a;
     std::vector<std::shared_ptr<StubModule>> stubs;
 

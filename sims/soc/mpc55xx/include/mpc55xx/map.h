@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "common/soc_map.h"
+#include "flexcan/variant.h"
 
 namespace sim::mpc55xx {
 
@@ -18,15 +19,36 @@ inline constexpr uint32_t kIntc = 0xFFF48000, kEsciA = 0xFFFB0000, kFlexCanA = 0
                           kFlexCanC = 0xFFFC8000;
 }  // namespace map
 
-// INTC sources: each FlexCAN's buffers 0..15, then 16..31 and 32..63.
+// The FlexCANs: enabled and frozen out of reset, with one mask register for most buffers. MCR bit 0x0080 always reads 1.
+namespace detail {
+inline constexpr auto kFlexCanGroups = [] {
+    std::array<peripherals::flexcan::BufferGroup, 18> groups{};
+    for (uint8_t k = 0; k < 16; ++k) {
+        groups[k] = {k, 1};
+    }
+    groups[16] = {16, 16};
+    groups[17] = {32, 32};
+    return groups;
+}();
+}  // namespace detail
+inline constexpr peripherals::flexcan::Variant kFlexCan{.buffers = 64,
+                                                        .mcr_out_of_reset = 0x5980,
+                                                        .mcr_bits = peripherals::flexcan::Mcr::kBase,
+                                                        .mcr_fixed = 0x0080,
+                                                        .groups = detail::kFlexCanGroups};
+static_assert(peripherals::flexcan::is_sound(kFlexCan), "the MPC5554's FlexCAN");
+
+// INTC sources: each FlexCAN's bus off and error, its buffers 0..15, then 16..31 and 32..63.
 struct FlexCanSources {
+    int bus_off;
+    int error;
     int buffer0;
     int buffers_16_31;
     int buffers_32_63;
 };
-inline constexpr FlexCanSources kFlexCanASources{155, 171, 172};
-inline constexpr FlexCanSources kFlexCanBSources{283, 299, 300};
-inline constexpr FlexCanSources kFlexCanCSources{176, 192, 193};
+inline constexpr FlexCanSources kFlexCanASources{152, 153, 155, 171, 172};
+inline constexpr FlexCanSources kFlexCanBSources{280, 281, 283, 299, 300};
+inline constexpr FlexCanSources kFlexCanCSources{173, 174, 176, 192, 193};
 
 // The modules modelled.
 enum class Module : uint8_t { Intc, FlexCanA, FlexCanB, FlexCanC, EsciA };

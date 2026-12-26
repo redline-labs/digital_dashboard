@@ -58,6 +58,13 @@ class CanInjector final : public Timed, public CanNode {
     bool receive(const CanFrame&, const CanNode&, uint64_t) override {
         return false;
     }
+    // As an adapter that replays the log: none of its frames is lost to a later one.
+    CanSenderQueue sender_queue() const override {
+        return CanSenderQueue::InOrder;
+    }
+    CanTransmitter transmitter_of(const CanFrame&) const override {
+        return {.kind = CanTransmitter::Kind::Node};
+    }
 
    private:
     std::vector<CanBus*> buses_;

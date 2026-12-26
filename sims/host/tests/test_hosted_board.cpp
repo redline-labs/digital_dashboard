@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "agent_control/dispatcher.h"
+#include "host/candump.h"
 #include "host/hosted_board.h"
 #include "mctest/test.h"
 
@@ -279,6 +280,31 @@ TEST(a_console_has_the_last_lines) {
         print("", "a\n");
     }
     CHECK_EQ(console.last(1000).size(), 200u);
+}
+
+// A controller that models bus time asks the sender how its frames wait: a host's are an adapter's, none replaced.
+TEST(a_hosts_frames_wait_in_order) {
+    struct Asking final : CanNode {
+        bool in_order = false;
+        bool one_transmitter = false;
+        bool receive(const CanFrame& f, const CanNode& from, uint64_t) override {
+            in_order = from.sender_queue() == CanSenderQueue::InOrder;
+            one_transmitter = from.transmitter_of(f).kind == CanTransmitter::Kind::Node;
+            return true;
+        }
+    };
+    Hosted h;
+    Asking port;
+    h.made_up().device.buses[0].attach(port);
+    h.board.can_send(0, frame(1));
+    CHECK(port.in_order && port.one_transmitter);
+
+    CanBus bus;
+    Asking replayed;
+    bus.attach(replayed);
+    CanInjector injector({&bus}, {{0, 0, frame(1)}});
+    injector.sync(0);
+    CHECK(replayed.in_order && replayed.one_transmitter);
 }
 
 TEST(frames_on_the_right_port) {

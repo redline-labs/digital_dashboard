@@ -1,6 +1,7 @@
 // The MPC5554 from a bare image assembled here: the boot ROM's reset configuration and TLB entries, eSCI A as a
 // console, FlexCAN transmit at the programmed bit rate and receive through the masks, the INTC in software vector
 // mode, and the stubs.
+#include <array>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,9 @@ void can_init(Asm& a) {
     a.stw(3, 0x00, 10);  // MCR: leave disable and freeze, 64 buffers
 }
 
+// CR with BOFFMSK and ERRMSK
+constexpr uint32_t kErrorInterrupts = 0x0000C000;
+
 }  // namespace
 
 TEST(mpc55xx_bam_boots_from_the_reset_configuration) {
@@ -76,6 +80,44 @@ TEST(mpc55xx_bam_boots_from_the_reset_configuration) {
     CHECK_EQ(m.state.pc, 0x100u);
     m.run_until(1000);
     CHECK(console == "boot\n");
+}
+
+// Out of reset the controllers are enabled and frozen (RM, 22.3.3.1), and the bits this part does not have stay clear.
+TEST(mpc55xx_flexcan_out_of_reset) {
+    e200::Machine m;
+    Mpc5554 soc(m);
+    for (const auto& can : soc.can) {
+        CHECK_EQ(can->peek(0x00, 4), 0x5980000Fu);
+    }
+}
+
+// Each controller's lines arrive at its own INTC sources.
+TEST(mpc55xx_flexcan_errors_and_bus_off_reach_the_intc) {
+    const std::array<FlexCanSources, 3> sources{kFlexCanASources, kFlexCanBSources, kFlexCanCSources};
+    for (size_t k = 0; k < sources.size(); ++k) {
+        e200::Machine m;
+        Mpc5554 soc(m);
+        const peripherals::FlexCan& can = *soc.can[k];
+        CHECK_EQ(can.bus_off_irq.source(), sources[k].bus_off);
+        CHECK_EQ(can.error_irq.source(), sources[k].error);
+        CHECK_EQ(can.buffer_irq.size(), size_t(18));
+        CHECK_EQ(can.buffer_irq[15].source(), sources[k].buffer0 + 15);
+        CHECK_EQ(can.buffer_irq[16].source(), sources[k].buffers_16_31);
+        CHECK_EQ(can.buffer_irq[17].source(), sources[k].buffers_32_63);
+
+        // a bus that cannot be driven: a frame climbs to bus off, and both interrupts are raised
+        common::BusFault shorted;
+        shorted.mode = common::BusFault::Mode::Recessive;
+        soc.can_bus[k].set_faults({shorted});
+        soc.can[k]->write(0x04, 4, kCtrl500k | kErrorInterrupts | 0x40);
+        soc.can[k]->write(0x00, 4, 0x3F);
+        soc.can[k]->write(0x80 + 4, 4, 0x100 << 18);
+        soc.can[k]->write(0x80, 4, 0x0C080000);
+        soc.can[k]->sync(2 * 125'000);
+        CHECK(soc.can[k]->fault_state() == peripherals::FlexCan::FaultState::BusOff);
+        CHECK(soc.intc->pending(sources[k].bus_off) && soc.intc->pending(sources[k].error));
+        CHECK(!soc.intc->pending(sources[k].buffer0));
+    }
 }
 
 TEST(mpc55xx_no_reset_configuration_does_not_boot) {
@@ -113,8 +155,10 @@ TEST(mpc55xx_flexcan_transmits_at_the_bit_rate) {
         CHECK_EQ(bus.frames[0].len, 8);
         CHECK_EQ(bus.frames[0].data[0], 0x11);
         CHECK_EQ(bus.frames[0].data[7], 0x88);
-        // 111 bits at 500 kbit/s = 222 us after the transmit request (about cycle 20)
-        CHECK(bus.at[0] > 222 * 125 && bus.at[0] < 222 * 125 + 200);
+        // 11 bits after leaving freeze and 1.5 to start, then the frame with its stuff bits up to the end of frame
+        const auto frame = peripherals::flexcan::from_bus(bus.frames[0]).value_or(peripherals::flexcan::Frame{});
+        const uint64_t bits = peripherals::flexcan::frame_bits(frame).valid_for_transmitter();
+        CHECK(bus.at[0] > (bits + 11) * 250 && bus.at[0] < (bits + 13) * 250 + 200);
     }
     uint32_t iflag = 0;
     CHECK(m.peek(map::kFlexCanA + 0x30, 4, &iflag));

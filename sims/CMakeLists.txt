@@ -5,7 +5,7 @@
 #   common/  what every simulator is wired from: time, IRQ lines, the CAN bus, snapshots, JIT plumbing
 #   cpu/     the cores: ISA, interpreter, block engine, JIT
 #   soc/     fixed silicon: cores and on-die peripherals at their addresses, and the boot ROM's work
-#   peripherals/ IP more than one SoC or fabric carries: a 16550
+#   peripherals/ IP more than one SoC or fabric carries: a 16550, FlexCAN
 #   devices/ the parts on a PCB: a flash, a sensor
 #   decompile/ C from a core's code: Ghidra's decompiler, told about the core by the core
 #   annotations/ what has been worked out about a firmware: names, types, comments, and who said so
@@ -21,6 +21,7 @@ add_subdirectory(cpu/e200)
 add_subdirectory(cpu/armv7)
 add_subdirectory(cpu/avr)
 add_subdirectory(cpu/c166)
+add_subdirectory(peripherals/flexcan)
 add_subdirectory(soc/mpc55xx)
 add_subdirectory(soc/atmega32c1)
 add_subdirectory(soc/xc2300d)

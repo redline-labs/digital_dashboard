@@ -12,13 +12,15 @@ namespace {
 using common::IrqLine;
 
 template <size_t Can, const FlexCanSources& Sources>
-constexpr std::array<common::IrqRoute<Mpc5554>, 3> flexcan() {
-    return {{{Sources.buffer0, 16, [](Mpc5554& s, size_t k) -> IrqLine& { return s.can[Can]->buffer_irq[k]; }},
-             {Sources.buffers_16_31, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->buffers_16_31_irq; }},
-             {Sources.buffers_32_63, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->buffers_32_63_irq; }}}};
+constexpr std::array<common::IrqRoute<Mpc5554>, 5> flexcan() {
+    return {{{Sources.bus_off, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->bus_off_irq; }},
+             {Sources.error, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->error_irq; }},
+             {Sources.buffer0, 16, [](Mpc5554& s, size_t k) -> IrqLine& { return s.can[Can]->buffer_irq[k]; }},
+             {Sources.buffers_16_31, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->buffer_irq[16]; }},
+             {Sources.buffers_32_63, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->buffer_irq[17]; }}}};
 }
 constexpr auto kInterrupts = [] {
-    std::array<common::IrqRoute<Mpc5554>, 9> all{};
+    std::array<common::IrqRoute<Mpc5554>, 15> all{};
     auto at = std::ranges::copy(flexcan<0, kFlexCanASources>(), all.begin()).out;
     at = std::ranges::copy(flexcan<1, kFlexCanBSources>(), at).out;
     std::ranges::copy(flexcan<2, kFlexCanCSources>(), at);
@@ -50,7 +52,10 @@ Mpc5554::Mpc5554(e200::Machine& machine, SocConfig config) : m(machine), cfg(con
     m.add(intc);
     const char* const names[3] = {"flexcan_a", "flexcan_b", "flexcan_c"};
     for (size_t k = 0; k < 3; ++k) {
-        can[k] = std::make_shared<FlexCan>(names[k], cfg.system_hz, cfg.oscillator_hz);
+        can[k] = std::make_shared<peripherals::FlexCan>(
+            names[k], kFlexCan,
+            peripherals::flexcan::Clocks{
+                .tick_hz = m.hz(), .system_hz = cfg.system_hz, .oscillator_hz = cfg.oscillator_hz});
         m.add(can[k]);
         can[k]->attach(can_bus[k]);
     }

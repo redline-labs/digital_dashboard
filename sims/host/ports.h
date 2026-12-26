@@ -42,6 +42,13 @@ class CanPorts {
         Node(CanPorts& ports, size_t number, CanBus& on) : owner(ports), index(number), bus(on) {
         }
         bool receive(const CanFrame& frame, const CanNode& from, uint64_t now) override;
+        // As an adapter on the bus: one controller, with a queue. A burst of one id must not lose its earlier frames.
+        CanSenderQueue sender_queue() const override {
+            return CanSenderQueue::InOrder;
+        }
+        CanTransmitter transmitter_of(const CanFrame&) const override {
+            return {.kind = CanTransmitter::Kind::Node};
+        }
         CanPorts& owner;
         size_t index;
         CanBus& bus;

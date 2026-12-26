@@ -56,18 +56,24 @@ enum class BusErrorKind : uint8_t { Bit, Stuff, Form, Crc };
 //               a stuff error (REC + 1)
 //   Disturb     a transient disturbance: every frame overlapping the window is destroyed (as Errors) and
 //               retransmitted
+//   Alone       the board and the other nodes' sender alone on the wire: only the board acknowledges, and the sender
+//               keeps `bit_rate` whatever the board programs. A frame the board does not acknowledge (its controller
+//               frozen, bus off, listen-only, its transceiver in standby, or at another rate) fails with an ACK error
+//               and is sent again. Without it the other nodes follow the board's rate and acknowledge each other
 struct BusFault {
-    enum class Mode : uint8_t { Open, Recessive, Dominant, DominantRx, Errors, Disturb };
+    enum class Mode : uint8_t { Open, Recessive, Dominant, DominantRx, Errors, Disturb, Alone };
     Mode mode = Mode::Open;
     BusErrorKind error = BusErrorKind::Bit;  // Errors / Disturb
     double start_s = 0;
     double end_s = 1e18;
     double error_flags_per_s = 100;  // Errors
+    uint32_t bit_rate = 500'000;     // Alone: what the other node sends at
 };
 
 // How a node's frames wait for the bus while it is busy (a controller that models bus time asks the sender): one
 // transmit buffer per id, a newer frame replacing a waiting one of the same id (a node with a mailbox per periodic
-// message), or every frame in order (a host adapter's transmit queue).
+// message), or every frame in order, the oldest alone taking part in the arbitration (a host adapter's queue: the frames
+// of one CanTransmitter).
 enum class CanSenderQueue : uint8_t { OneFramePerId, InOrder };
 
 // Whose transmitter sends one of a node's frames, as fault confinement counts it (a controller that models the other
