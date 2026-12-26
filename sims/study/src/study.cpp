@@ -12,6 +12,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "common/files.h"
 #include "host/control.h"
 
 namespace sim::study {
@@ -1312,11 +1313,7 @@ json Study::import_text(const json& params) {
     refresh();
     const std::string path = common::param_string(params, "path");
     const std::string author = common::param_string(params, "author");
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        throw std::runtime_error("cannot read " + path);
-    }
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    const std::string text = common::read_text_file(path);
     std::vector<Edit> edits = annotations::from_text(text, store_.firmware());
     for (Edit& e : edits) {
         e.replace_confirmed = flag(params, "replace_confirmed");

@@ -97,7 +97,4 @@ class Keypad {
     void power_on();
 };
 
-// A whole file. Throws std::runtime_error naming it.
-std::vector<uint8_t> read_file(const std::string& path);
-
 }  // namespace sim::grayhill3k

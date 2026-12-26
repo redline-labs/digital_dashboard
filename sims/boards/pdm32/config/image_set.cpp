@@ -1,10 +1,9 @@
 #include "pdm32/config/image_set.h"
 
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 
+#include "common/files.h"
 #include "pdm32/config/layout.h"
 
 namespace sim::pdm32::config {
@@ -47,11 +46,10 @@ ImageSet images_from_json(const nlohmann::json& j, const std::string& base_dir) 
         if (path.is_relative()) {
             path = std::filesystem::path(base_dir) / path;
         }
-        std::ifstream file(path, std::ios::binary);
-        if (!file) {
+        if (!std::filesystem::is_regular_file(path)) {
             throw std::runtime_error("config.files." + name + ": cannot open " + path.string());
         }
-        block->bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        block->bytes = common::read_file(path);
     }
     return set;
 }

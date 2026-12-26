@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "c166/cpu.h"
+#include "common/time.h"
 
 namespace sim::blackbox {
 
@@ -87,7 +88,7 @@ uint64_t BlackboxTarget::now() const {
     return b_.soc.m.now();
 }
 uint64_t BlackboxTarget::ticks(double s) const {
-    return uint64_t(s * double(kClockHz) + 0.5);
+    return common::to_ticks(s, kClockHz);
 }
 
 uint64_t BlackboxTarget::pc() const {

@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "common/time.h"
 #include "hc08/irq.h"
 #include "hc08/periph.h"
 #include "hc08/jit/jit_engine.h"
@@ -83,7 +84,7 @@ class Machine final : public common::IrqSink {
     }
 
     double seconds() const {
-        return double(now()) / double(cfg.tick_hz);
+        return common::to_seconds(now(), cfg.tick_hz);
     }
 
     uint64_t ticks_per_us() const {

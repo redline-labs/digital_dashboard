@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "common/time.h"
+
 namespace sim::host::net {
 
 Link::Link(Gateway& gateway, common::BusHost& host, std::function<bool(std::span<const uint8_t>)> to_mac)
@@ -20,7 +22,7 @@ Link::Link(Gateway& gateway, common::BusHost& host, std::function<bool(std::span
 }
 
 double Link::seconds() const {
-    return static_cast<double>(host_.now()) / static_cast<double>(host_.hz());
+    return common::to_seconds(host_.now(), host_.hz());
 }
 
 void Link::from_mac(std::span<const uint8_t> frame) {
@@ -54,7 +56,7 @@ void Link::sync(uint64_t now) {
         }
     }
     if (gw_.connections() > 0 && now >= next_tick_) {
-        gw_.tick(static_cast<double>(now) / static_cast<double>(host_.hz()));
+        gw_.tick(common::to_seconds(now, host_.hz()));
         next_tick_ = now + tick_period_;
     }
 }

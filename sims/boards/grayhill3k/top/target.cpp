@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 #include "atmega32c1/registers.h"
+#include "common/time.h"
 
 namespace sim::grayhill3k {
 
@@ -60,7 +61,7 @@ uint64_t KeypadTarget::now() const {
     return k_.soc.m.now();
 }
 uint64_t KeypadTarget::ticks(double s) const {
-    return uint64_t(s * double(kClockHz) + 0.5);
+    return common::to_ticks(s, kClockHz);
 }
 
 uint64_t KeypadTarget::pc() const {

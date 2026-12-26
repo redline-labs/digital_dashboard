@@ -4,6 +4,7 @@
 #include <cstring>
 #include <regex>
 
+#include "common/time.h"
 #include "e200/isa.h"
 
 namespace sim::m150 {
@@ -35,13 +36,13 @@ struct Saved {
 }  // namespace
 
 double M150Target::seconds() const {
-    return double(b_.m.now()) / double(b_.m.cfg.core_hz);
+    return common::to_seconds(b_.m.now(), b_.m.cfg.core_hz);
 }
 uint64_t M150Target::now() const {
     return b_.m.now();
 }
 uint64_t M150Target::ticks(double s) const {
-    return uint64_t(s * double(b_.m.cfg.core_hz) + 0.5);
+    return common::to_ticks(s, b_.m.cfg.core_hz);
 }
 
 uint64_t M150Target::pc() const {

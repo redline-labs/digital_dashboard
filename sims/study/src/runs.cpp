@@ -2,11 +2,12 @@
 
 #include <algorithm>
 #include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <tuple>
 
 #include <spdlog/spdlog.h>
+
+#include "common/files.h"
 
 namespace sim::study {
 
@@ -29,11 +30,7 @@ std::filesystem::path Runs::file_of(const std::string& name) const {
 }
 
 common::Profile Runs::read(const std::filesystem::path& file) const {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot read " + file.string());
-    }
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::string text = common::read_text_file(file);
     common::Profile profile;
     try {
         profile = common::profile_from_text(text);

@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 
+#include "common/time.h"
 #include "pdm32/board/pdm32.h"
 #include "pdm32/config/image_set.h"
 #include "pdm32/plant/loads.h"
@@ -88,7 +89,7 @@ class Instance {
         return m().seconds();
     }
     uint64_t ticks(double seconds) {
-        return uint64_t(seconds * double(m().cfg.tick_hz) + 0.5);
+        return common::to_ticks(seconds, m().cfg.tick_hz);
     }
 
     // Power-on: RAM cleared to the pattern a cold GZ60 shows (zeros here), the boot stand-in's reset.

@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "common/snapshot_io.h"
+#include "common/time.h"
 
 namespace sim::pdm32 {
 
@@ -119,7 +120,7 @@ void Pdm32Board::advance(uint64_t now) {
         return;
     }
     if (stepping_) {
-        const double dt = double(now - last_step_) / double(soc.m.cfg.tick_hz);
+        const double dt = common::to_seconds(now - last_step_, soc.m.cfg.tick_hz);
         bool any = false;
         for (size_t k = 0; k < kOutputs; k++) {
             if (!switches_[k].steady()) {

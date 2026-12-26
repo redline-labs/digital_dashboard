@@ -9,7 +9,6 @@
 #include <deque>
 #include <fstream>
 #include <initializer_list>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,6 +16,7 @@
 #include "canopen/bus.h"
 #include "canopen/eds_parser.h"
 #include "canopen/sdo.h"
+#include "common/files.h"
 #include "grayhill3k/top/served.h"
 #include "mctest/test.h"
 #include "reconfigure_apply.h"
@@ -42,11 +42,6 @@ bool have_images(std::initializer_list<const char*> names) {
         }
     }
     return true;
-}
-
-std::vector<uint8_t> read_file(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
 // The tool's bus, with a simulated keypad on it. Time is the keypad's: it runs while the tool waits.
@@ -96,7 +91,7 @@ class KeypadBus final : public canopen::Bus, private common::CanNode {
 
 // Builds the plan for a config and applies it. An exit code of the tool's.
 int apply(const std::string& yaml, KeypadBus& bus, bool single_node_bus) {
-    const std::vector<uint8_t> eds = read_file(GRAYHILL_EDS_PATH);
+    const std::vector<uint8_t> eds = common::read_file(GRAYHILL_EDS_PATH);
     const auto parsed = canopen::parse_eds(std::string(eds.begin(), eds.end()));
     CHECK(parsed.ok());
 
@@ -113,7 +108,7 @@ int apply(const std::string& yaml, KeypadBus& bus, bool single_node_bus) {
 }
 
 std::string example() {
-    const std::vector<uint8_t> text = read_file(GRAYHILL_EXAMPLE_CONFIG);
+    const std::vector<uint8_t> text = common::read_file(GRAYHILL_EXAMPLE_CONFIG);
     return {text.begin(), text.end()};
 }
 
@@ -178,7 +173,7 @@ TEST(example_leaves_the_eeprom_of_a_configured_keypad) {
     const uint64_t ours = read_object(bus, kNode, 0x1018, 4);
     const uint64_t theirs = read_object(reference, kNode, 0x1018, 4);
     const std::vector<uint8_t> after = bus.eeprom();
-    const std::vector<uint8_t> wanted = read_file(image("GRAYHILL3K_EEPROM_CONFIGURED"));
+    const std::vector<uint8_t> wanted = common::read_file(image("GRAYHILL3K_EEPROM_CONFIGURED"));
     CHECK_EQ(after.size(), wanted.size());
     size_t unexplained = 0;
     for (size_t i = 0; i < std::min(after.size(), wanted.size()); i++) {

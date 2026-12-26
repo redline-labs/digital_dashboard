@@ -3,11 +3,10 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <stdexcept>
 
+#include "common/files.h"
 #include "timg/timg.h"
 
 namespace sim::bd992 {
@@ -155,12 +154,7 @@ void Board::install(std::span<const uint8_t> timg, bool keep_rest) {
 }
 
 void Board::install_file(const std::string& path, bool keep_rest) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot read " + path);
-    }
-    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-    install(bytes, keep_rest);
+    install(common::read_file(path), keep_rest);
 }
 
 void Board::open_flash_file(const std::string& path, const std::string& timg) {
@@ -174,9 +168,8 @@ void Board::open_flash_file(const std::string& path, const std::string& timg) {
                                      (ec ? ec.message() : std::to_string(size) + " bytes") + ", " +
                                      std::to_string(kFlashBytes) + " expected)");
         }
-        std::ifstream in(path, std::ios::binary);
-        std::vector<uint8_t> bytes(kFlashBytes);
-        if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) {
+        const std::vector<uint8_t> bytes = common::read_file(path);
+        if (bytes.size() != kFlashBytes) {
             throw std::runtime_error("cannot read " + path);
         }
         // copied in, not moved: the flash part keeps a span onto flash_bytes

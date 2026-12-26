@@ -6,6 +6,7 @@
 #include <spdlog/spdlog.h>
 
 #include "common/snapshot_io.h"
+#include "common/time.h"
 
 namespace sim::hc08 {
 
@@ -59,7 +60,7 @@ void Machine::set_bus_hz(uint64_t hz) {
         p->bus_clock_changed(t);
     }
 
-    SPDLOG_INFO("bus clock {} Hz ({} ticks per cycle) at t={:.6f} s", hz, tpc, double(t) / double(cfg.tick_hz));
+    SPDLOG_INFO("bus clock {} Hz ({} ticks per cycle) at t={:.6f} s", hz, tpc, common::to_seconds(t, cfg.tick_hz));
 }
 
 void Machine::set_line(int source, bool on) {

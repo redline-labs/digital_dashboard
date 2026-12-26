@@ -1,8 +1,8 @@
 // A part of a composition: a device and the instance path the composition gave it.
 //
-// The SoC and the ECU build their parts in code and keep each one in a Part, so a part is found by the member that
-// holds it and is also known by a path ("soc.qspi", "board.asic"). The path is what a scenario's fault names; the
-// fault loader looks it up among the composition's parts. A Part is a pointer with a name, not a registry.
+// A SoC and a board build their parts in code and keep each one in a Part, so a part is found by the member that
+// holds it and is also known by a path ("soc.qspi", "board.eeprom"). The path is what a message or a
+// scenario names the part by. A Part is a pointer with a name, not a registry.
 #pragma once
 
 #include <memory>

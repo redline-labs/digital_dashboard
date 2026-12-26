@@ -1,7 +1,7 @@
 // The time base a board chip is handed: the machine's time in ticks and the tick rate, read-only.
 //
-// A chip that needs time (a write cycle, the watchdog window, the coil integration) holds a Clock given at wiring
-// instead of a pointer to the machine, so wire/ and board/ need nothing from cpu/. A default-constructed clock is
+// A chip that needs time (a write cycle, a watchdog window) holds a Clock given at wiring
+// instead of a pointer to the machine, so a device and a board need nothing from cpu/. A default-constructed clock is
 // unconnected: now() and hz() are 0, as a chip built by hand without a machine always behaved.
 #pragma once
 
@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "common/common.h"
+#include "common/time.h"
 
 namespace sim::common {
 
@@ -33,7 +34,7 @@ class Clock {
     }
 
     double seconds() const {
-        return double(now()) / double(hz());
+        return to_seconds(now(), hz());
     }
 
     uint64_t ticks_per_us() const {

@@ -4,6 +4,7 @@
 #include <regex>
 
 #include "armv7/isa.h"
+#include "common/time.h"
 
 namespace sim::bd992 {
 
@@ -46,13 +47,13 @@ CpuState& Bd992Target::state() const {
 }
 
 double Bd992Target::seconds() const {
-    return double(b_.soc.machine.time()) / double(kCoreHz);
+    return common::to_seconds(b_.soc.machine.time(), kCoreHz);
 }
 uint64_t Bd992Target::now() const {
     return b_.soc.machine.time();
 }
 uint64_t Bd992Target::ticks(double s) const {
-    return uint64_t(s * double(kCoreHz) + 0.5);
+    return common::to_ticks(s, kCoreHz);
 }
 
 uint64_t Bd992Target::pc() const {

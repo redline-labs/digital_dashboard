@@ -1,9 +1,10 @@
 #include "hc08/image.h"
 
 #include <algorithm>
-#include <fstream>
 #include <sstream>
 #include <stdexcept>
+
+#include "common/files.h"
 
 namespace sim::hc08 {
 
@@ -138,13 +139,7 @@ Image parse_srec(const std::string& text, const std::string& origin) {
 }
 
 Image load_srec_file(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        throw std::runtime_error("cannot open " + path);
-    }
-    std::ostringstream text;
-    text << file.rdbuf();
-    return parse_srec(text.str(), path);
+    return parse_srec(common::read_text_file(path), path);
 }
 
 void load_image(MemoryMap& mem, const Image& image) {

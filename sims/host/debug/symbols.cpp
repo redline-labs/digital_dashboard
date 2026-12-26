@@ -5,22 +5,15 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <stdexcept>
 
 #include <nlohmann/json.hpp>
 
+#include "common/files.h"
+
 namespace sim::common {
 
 namespace {
-
-std::vector<uint8_t> read_file(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        throw std::runtime_error("symbols: cannot open " + path);
-    }
-    return std::vector<uint8_t>((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-}
 
 // An ELF file's integer fields in its own byte order and width.
 class ElfReader {

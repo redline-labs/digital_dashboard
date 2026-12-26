@@ -1,9 +1,9 @@
 // A device's interrupt source on the interrupt controller.
 //
-// The controller (hc08/irq.h InterruptController, implemented by the SoC) is an IrqSink; a device holds one
+// The SoC's interrupt controller is an IrqSink; a device holds one
 // IrqLine per source it raises and is handed it when the board is wired. A default-constructed line is unconnected and
 // set() does nothing, as a device on a machine without a controller always behaved. IrqSink lives here, not in cpu/,
-// because wire/ may not include cpu/ and the line must be usable from every layer.
+// because devices/ and peripherals/ may not include a core.
 #pragma once
 
 #include <cstdint>

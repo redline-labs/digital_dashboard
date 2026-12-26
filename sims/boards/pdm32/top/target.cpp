@@ -4,6 +4,7 @@
 #include <cmath>
 #include <regex>
 
+#include "common/time.h"
 #include "dbc_parser/decode.h"
 #include "hc08/disasm.h"
 #include "host/control.h"
@@ -300,7 +301,7 @@ std::optional<double> Pdm32Target::read_device_name(const std::string& name, std
             return std::nullopt;
         }
         if (age) {
-            return double(m.now() - it->second.t) / double(m.cfg.tick_hz);
+            return common::to_seconds(m.now() - it->second.t, m.cfg.tick_hz);
         }
         return it->second.value;
     }

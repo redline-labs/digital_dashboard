@@ -36,22 +36,22 @@ inline uint8_t classic_payload_bytes(const CanFrame& frame) {
 // The error a faulty node's flag or a disturbance causes, as the controllers classify it.
 enum class BusErrorKind : uint8_t { Bit, Stuff, Form, Crc };
 
-// A physical fault of the bus wire from `start_s` to `end_s` (seconds), as the ECU's controller sees it:
-//   Open        the ECU's stub is cut or no other node is powered: nothing received, no ACK for its frames (ACK
+// A physical fault of the bus wire from `start_s` to `end_s` (seconds), as the board's controller sees it:
+//   Open        the board's stub is cut or no other node is powered: nothing received, no ACK for its frames (ACK
 //               error; TEC + 8 up to error passive, no further: the ACK-error exception of the passive
 //               transmitter; never bus off)
-//   Recessive   CAN_H shorted to CAN_L: no node can drive dominant; the ECU's start of frame reads recessive (bit 0
+//   Recessive   CAN_H shorted to CAN_L: no node can drive dominant; the board's start of frame reads recessive (bit 0
 //               error, TEC + 8 per attempt, + 8 per failed bit of an active error flag) -> bus off within about 1 ms
 //               of a frame; the bus stays recessive, so the 11-bit sequences of bus-off recovery are seen
-//   Dominant    the bus stuck dominant (a line shorted), beginning while the ECU sends a frame (its next one at or
+//   Dominant    the bus stuck dominant (a line shorted), beginning while the board sends a frame (its next one at or
 //               after `start_s`, in the data field): bit 1 error, then + 8 per 8 dominant bits -> bus off; no
 //               recessive bits, so TXECTR stays 0 while it lasts; nothing received or sent
-//   DominantRx  the same short beginning while the ECU receives or idles: it loses arbitration to the dominant
+//   DominantRx  the same short beginning while the board receives or idles: it loses arbitration to the dominant
 //               level, a stuff error, + 8 per 8 dominant bits on REC -> error passive (REC above 127 is not counted
 //               further); no bus off
 //   Errors      a faulty node sends error flags at `error_flags_per_s` (random times, exponential gaps from a fixed
 //               seed: periodic ones would alias with the periodic traffic): the frame on the bus at that moment is
-//               destroyed (the ECU as transmitter: `error` maps to a bit / stuff / form error, TEC + 8; as receiver:
+//               destroyed (the board as transmitter: `error` maps to a bit / stuff / form error, TEC + 8; as receiver:
 //               stuff / form / CRC error, REC + 1) and retransmitted; on an idle bus the flag is a start of frame and
 //               a stuff error (REC + 1)
 //   Disturb     a transient disturbance: every frame overlapping the window is destroyed (as Errors) and

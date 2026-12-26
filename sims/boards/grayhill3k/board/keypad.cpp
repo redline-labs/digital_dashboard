@@ -1,8 +1,6 @@
 #include "grayhill3k/board/keypad.h"
 
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 
 #include <spdlog/spdlog.h>
@@ -212,14 +210,6 @@ void Keypad::power_on() {
     std::fill(data.begin(), data.end(), uint8_t{0});
     soc.system->set_cause(atmega32c1::System::Cause::PowerOn);
     soc.m.reset();
-}
-
-std::vector<uint8_t> read_file(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot read " + path);
-    }
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
 }  // namespace sim::grayhill3k

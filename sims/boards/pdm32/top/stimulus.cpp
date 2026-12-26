@@ -4,6 +4,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include "common/time.h"
+
 namespace sim::pdm32 {
 
 Stimulus::Stimulus(Pdm32Board& board, plant::Harness& harness, common::Clock clock)
@@ -46,14 +48,14 @@ void Stimulus::sync(uint64_t now) {
     while (!events_.empty() && events_.front().t <= now) {
         Event e = std::move(events_.front());
         events_.erase(events_.begin());
-        SPDLOG_DEBUG("stimulus: t={:.4f} {}", double(e.t) / double(clock_.hz()), e.what);
+        SPDLOG_DEBUG("stimulus: t={:.4f} {}", common::to_seconds(e.t, clock_.hz()), e.what);
         e.action();
         changed = true;
     }
 
     if (now >= next_step_) {
         // the plant over the last step, with the currents the board drove
-        const double dt = double(now - last_plant_) / double(clock_.hz());
+        const double dt = common::to_seconds(now - last_plant_, clock_.hz());
         std::array<double, 32> currents{};
         for (size_t k = 0; k < Pdm32Board::kOutputs; k++) {
             currents[k] = board_.output(k).current();

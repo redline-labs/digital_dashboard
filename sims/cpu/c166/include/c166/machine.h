@@ -21,6 +21,7 @@
 
 #include "c166/core.h"
 #include "c166/engines.h"
+#include "common/time.h"
 #include "common/timed.h"
 
 namespace sim::c166 {
@@ -169,7 +170,7 @@ class Machine {
         return core_->s.cycles;
     }
     double seconds() const {
-        return double(now()) / double(cfg.clock_hz);
+        return common::to_seconds(now(), cfg.clock_hz);
     }
 
     // Runs until now() >= until, a stop or a requested exit. StopKind::Limit: the time was reached.

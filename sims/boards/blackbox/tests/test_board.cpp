@@ -12,6 +12,7 @@
 
 #include "agent_control/dispatcher.h"
 #include "blackbox/top/served.h"
+#include "common/files.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -205,7 +206,7 @@ TEST(a_profile_says_what_ran_and_of_which_firmware) {
     CHECK_EQ(s.call("profile.stop")["result"]["recording"], false);
     const json saved = s.call("profile.save", {{"path", path}})["result"];
     CHECK_EQ(saved["instructions"], 5);
-    const auto bytes = blackbox::read_file(path);
+    const auto bytes = common::read_file(path);
     const common::Profile p = common::profile_from_text(std::string(bytes.begin(), bytes.end()));
     CHECK_EQ(p.board, "blackbox");
     CHECK_EQ(p.firmware, blackbox::firmware_hash(s.board->blackbox().m().core()));

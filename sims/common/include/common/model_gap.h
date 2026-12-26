@@ -7,10 +7,10 @@
 // gap warns once however many cases it runs.
 //
 //   static sim::model_gap::Once<1> start_up_write;
-//   sim::model_gap::warn(start_up_write, "asic: write 0x{:03x} to register 0x240, function unknown", value);
+//   sim::model_gap::warn(start_up_write, "adc: write 0x{:03x} to register 0x240, function unknown", value);
 //
 //   sim::model_gap::Once<128> unknown_register;  // one flag per key 0..N-1, at namespace scope or static
-//   sim::model_gap::warn(unknown_register, idx, "asic: register 0x{:03x} read, not modelled", idx << 3);
+//   sim::model_gap::warn(unknown_register, idx, "adc: register 0x{:03x} read, not modelled", idx << 3);
 //
 // The arguments are evaluated on every call (pass values that are already at hand); the message is formatted only
 // when it is logged. The log line carries the caller's file and line.

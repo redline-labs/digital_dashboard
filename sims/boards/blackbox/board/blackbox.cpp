@@ -3,10 +3,9 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 
+#include "common/files.h"
 #include "common/sha256.h"
 #include "common/snapshot_io.h"
 
@@ -145,14 +144,6 @@ void Blackbox::serial_send(std::span<const uint8_t> bytes) {
 
 // ---------------------------------------------------------------------------------------------- images
 
-std::vector<uint8_t> read_file(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot read " + path);
-    }
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
 std::string firmware_hash(const c166::Core& core) {
     common::Sha256 hash;
     hash.add(core.flash);
@@ -177,7 +168,7 @@ void load_dump(Blackbox& box, const std::string& directory) {
         }
         const std::string path = entry.path().string();
         try {
-            box.load_flash(address, read_file(path));
+            box.load_flash(address, common::read_file(path));
         } catch (const std::invalid_argument& e) {
             throw std::runtime_error(path + ": " + e.what());
         }

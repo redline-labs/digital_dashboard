@@ -3,7 +3,7 @@
 // One driver sets it; any number of listeners are told when the value changes. The listeners run in the order they
 // were added, which is how a board keeps the call order of the chips that see one event (the supply falling reaches the
 // EEPROM before the MCU). A device holds the nets it was given and never reaches for the device on the other side.
-// Time is passed in by the driver (the machine's time in ticks) so wire/ needs nothing from cpu/.
+// Time is passed in by the driver (the machine's time in ticks) so this needs nothing from cpu/.
 #pragma once
 
 #include <cstdint>

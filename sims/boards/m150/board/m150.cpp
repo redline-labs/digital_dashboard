@@ -1,9 +1,9 @@
 #include "m150/board/m150.h"
 
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
+
+#include "common/files.h"
 
 namespace sim::m150 {
 
@@ -31,12 +31,7 @@ bool Board::power_on() {
 }
 
 void Board::load_flash_file(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot read " + path);
-    }
-    const std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (!soc.load_flash(image)) {
+    if (!soc.load_flash(common::read_file(path))) {
         throw std::runtime_error(path + ": larger than the internal flash (2 MB)");
     }
 }

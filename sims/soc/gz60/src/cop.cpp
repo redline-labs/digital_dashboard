@@ -2,6 +2,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "common/time.h"
 #include "hc08/machine.h"
 #include "gz60/clocks.h"
 #include "common/snapshot_io.h"
@@ -24,7 +25,7 @@ uint64_t Cop::next_event() const {
 
 void Cop::sync(uint64_t now) {
     if (enabled_ && !stopped_ && now >= deadline_) {
-        SPDLOG_WARN("COP timeout at t={:.6f} s (pc=${:04x}): reset", double(now) / double(m->cfg.tick_hz), m->cpu.pc);
+        SPDLOG_WARN("COP timeout at t={:.6f} s (pc=${:04x}): reset", common::to_seconds(now, m->cfg.tick_hz), m->cpu.pc);
         deadline_ = now + timeout_ticks();
         m->request_reset(hc08::ResetCause::Cop);
     }

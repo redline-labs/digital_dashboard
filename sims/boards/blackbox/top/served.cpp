@@ -4,6 +4,7 @@
 #include <span>
 #include <stdexcept>
 
+#include "common/files.h"
 #include "helpers/hex.h"
 #include "host/control.h"
 #include "host/debug/methods.h"
@@ -27,7 +28,7 @@ std::unique_ptr<Blackbox> make_blackbox(const BlackboxOptions& options) {
     load_dump(*box, options.dump);
     if (!options.eeprom.empty()) {
         try {
-            box->load_eeprom(read_file(options.eeprom));
+            box->load_eeprom(common::read_file(options.eeprom));
         } catch (const std::invalid_argument& e) {
             throw std::runtime_error(options.eeprom + ": " + e.what());
         }

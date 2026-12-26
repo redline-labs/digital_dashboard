@@ -4,6 +4,7 @@
 #include <span>
 #include <stdexcept>
 
+#include "common/files.h"
 #include "common/snapshot_io.h"
 #include "helpers/hex.h"
 #include "host/control.h"
@@ -19,7 +20,7 @@ using common::ControlErrorReason;
 
 template <class Load>
 void with_file(const std::string& path, Load load) {
-    const std::vector<uint8_t> image = read_file(path);
+    const std::vector<uint8_t> image = common::read_file(path);
     if (image.empty()) {
         throw std::runtime_error(path + ": empty");
     }

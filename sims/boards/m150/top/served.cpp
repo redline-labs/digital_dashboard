@@ -5,6 +5,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "common/time.h"
 #include "helpers/hex.h"
 #include "host/control.h"
 #include "host/debug/methods.h"
@@ -219,7 +220,7 @@ void M150Served::register_methods(agent_control::Dispatcher& dispatcher, const c
                   }
                   const uint8_t n = common::classic_payload_bytes(l.frame);
                   frames.push_back(json{{"index", index - 1},
-                                        {"t", double(l.t) / double(board_->m.cfg.core_hz)},
+                                        {"t", common::to_seconds(l.t, board_->m.cfg.core_hz)},
                                         {"port", can_ports()[l.port]},
                                         {"from_ecu", l.from_ecu},
                                         {"id", l.frame.id},

@@ -10,6 +10,7 @@
 #include "agent_control/log_ring.h"
 #include "agent_control/mcp_option.h"
 #include "cli/interrupt.h"
+#include "common/time.h"
 #include "host/candump.h"
 #include "host/server.h"
 #include "m150/top/served.h"
@@ -177,7 +178,7 @@ int runRun(::cli::Context& context) {
     std::fprintf(stderr,
                  "m150_sim: %.3f s simulated in %.3f s; stopped (%d) at pc 0x%08x; frames: can0 %llu, can1 %llu, "
                  "can2 %llu\n",
-                 double(board.m.now()) / double(hz), wall, int(stop.kind), board.m.state.pc,
+                 common::to_seconds(board.m.now(), hz), wall, int(stop.kind), board.m.state.pc,
                  static_cast<unsigned long long>(printers[0].frames),
                  static_cast<unsigned long long>(printers[1].frames),
                  static_cast<unsigned long long>(printers[2].frames));

@@ -123,9 +123,6 @@ class Blackbox {
     };
 };
 
-// A whole file. Throws std::runtime_error naming it.
-std::vector<uint8_t> read_file(const std::string& path);
-
 // The segments a dump directory has: flash_C00000.bin, flash_C10000.bin and so on. Throws std::runtime_error if there is
 // none, or one does not fit.
 void load_dump(Blackbox& box, const std::string& directory);
