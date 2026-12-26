@@ -123,6 +123,28 @@ TEST(a_pwm_input_toggles_its_pin) {
     CHECK(near(high, 250, 10));
 }
 
+TEST(a_snapshot_keeps_the_phase_of_a_pwm_input) {
+    Served s;
+    s.call("input.set", {{"input", "gate[1].pwm.hz"}, {"value", 1000}});
+    s.call("input.set", {{"input", "gate[1].pwm.duty"}, {"value", 0.25}});
+    blackbox::Blackbox& box = s.board->blackbox();
+    box.m().run_until(box.m().now() + 100'000);
+    const auto snapshot = box.m().snapshot();
+    const auto record = [&] {
+        std::vector<bool> levels;
+        for (int k = 0; k < 300; k++) {
+            box.m().run_until(box.m().now() + 640);
+            levels.push_back((box.soc.ports->pins(xc2300d::Port::P2) >> 8 & 1) != 0);
+        }
+        return levels;
+    };
+    const std::vector<bool> first = record();
+    s.call("input.set", {{"input", "gate[1].pwm.hz"}, {"value", 0}});
+    box.m().run_until(box.m().now() + 1000);
+    box.m().restore(snapshot);
+    CHECK(record() == first);
+}
+
 TEST(a_pin_of_the_chip_resets_it) {
     constexpr uint32_t kOut = 0xFFA6, kIocr = 0xE844, kOmr = 0xE9C8, kRam = 0xD000;  // of port 2, P2.2
     Served s;

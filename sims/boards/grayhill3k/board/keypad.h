@@ -61,9 +61,10 @@ class Panel final : public common::Timed {
     uint32_t clocks_ = 0;  // since a row went off
     uint8_t rows_on_ = 0;
     struct Shown {
-        uint32_t outputs = 0xFFFF'FFFF;
         uint64_t until = 0;  // when the row went off
+        uint32_t outputs = 0xFFFF'FFFF;
         bool ever = false;
+        std::array<uint8_t, 3> unused{};  // (common/snapshot_io.h)
     };
     std::array<Shown, kIndicatorsPerKey> shown_{};
     bool mismatch_reported_ = false;

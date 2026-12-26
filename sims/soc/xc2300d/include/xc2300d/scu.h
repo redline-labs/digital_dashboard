@@ -36,6 +36,7 @@ class Scu final : public c166::Device {
         uint8_t command = 0;      // words of a security command seen so far
         bool watchdog = true;
         bool by_software = false;  // the reset being taken was asked for through SWRSTCON
+        uint8_t unused = 0;        // (common/snapshot_io.h)
         std::array<uint16_t, 6> clock{};  // what the clock registers held then
     } s_;
     uint64_t software_resets_ = 0;

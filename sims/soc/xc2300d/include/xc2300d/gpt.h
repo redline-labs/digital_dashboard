@@ -30,6 +30,7 @@ class Gpt final : public c166::Device {
         uint32_t step = 0;  // cycles a count takes; 0: stopped
         uint16_t value = 0;
         bool down = false;
+        uint8_t unused = 0;  // (common/snapshot_io.h)
     };
     static uint16_t count(const Timer& t, uint64_t now);
     static void schedule(Timer& t);

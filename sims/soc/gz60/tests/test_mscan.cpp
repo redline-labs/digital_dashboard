@@ -183,3 +183,43 @@ TEST(mscan_dlc_past_eight_sends_eight_bytes) {
         CHECK_EQ(b.tester.got[0].first.len, 8);
     }
 }
+
+TEST(mscan_snapshot_with_a_frame_behind_another_and_one_going_out) {
+    Bench b;
+    CanFrame f;
+    f.id = 0x3E1;
+    f.len = 2;
+    f.data = {0xAA, 0xBB};
+    b.bus.send(b.tester, f, b.soc.m.now());
+    f.data[0] = 0xCC;
+    b.bus.send(b.tester, f, b.soc.m.now());
+    b.w(0x0550, 0x504 >> 3);  // TX0: id 0x504, one byte
+    b.w(0x0551, (0x504 & 7) << 5);
+    b.w(0x0554, 0x77);
+    b.w(0x055C, 1);
+    b.w(0x0506, 0x01);
+    b.run_us(10);
+    CHECK(b.tester.got.empty());
+
+    const Machine::Snapshot snapshot = b.soc.m.snapshot();
+    CHECK(b.soc.m.snapshot().devices == snapshot.devices);
+    uint64_t sent_at = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        CHECK_EQ(b.r(0x0544), 0xAA);
+        b.w(0x0504, 0x01);
+        CHECK_EQ(b.r(0x0544), 0xCC);
+        CHECK_EQ(b.r(0x0545), 0xBB);
+        b.w(0x0504, 0x01);
+        CHECK_EQ(b.r(0x0504) & 1, 0);
+        b.run_us(300);
+        CHECK_EQ(b.tester.got.size(), 1u);
+        if (!b.tester.got.empty()) {
+            CHECK_EQ(b.tester.got[0].first.id, 0x504u);
+            CHECK_EQ(b.tester.got[0].first.data[0], 0x77);
+            CHECK(pass == 0 || b.tester.got[0].second == sent_at);
+            sent_at = b.tester.got[0].second;
+        }
+        b.tester.got.clear();
+        b.soc.m.restore(snapshot);
+    }
+}

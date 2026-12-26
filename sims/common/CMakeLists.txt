@@ -12,6 +12,10 @@ add_executable(sim_common_test_timed tests/test_timed.cpp)
 target_link_libraries(sim_common_test_timed PRIVATE sim_common mctest)
 add_project_test(TARGET sim_common_test_timed LABELS sim_common unit)
 
+add_executable(sim_common_test_snapshot_io tests/test_snapshot_io.cpp)
+target_link_libraries(sim_common_test_snapshot_io PRIVATE sim_common mctest)
+add_project_test(TARGET sim_common_test_snapshot_io LABELS sim_common unit)
+
 # What a firmware did while it was watched, as text: from any core's recorder to `sim study`.
 add_library(sim_common_profile STATIC src/profile.cpp)
 target_link_libraries(sim_common_profile PUBLIC sim_common)

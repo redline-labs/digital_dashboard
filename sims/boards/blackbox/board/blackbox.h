@@ -59,6 +59,7 @@ class FrequencyInputs final : public common::Timed {
         uint64_t low = 0;
         uint64_t next = kNever;
         bool level = false;
+        std::array<uint8_t, 7> unused{};  // (common/snapshot_io.h)
     };
     void drive(size_t input);
     xc2300d::Ports& ports_;

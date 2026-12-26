@@ -121,7 +121,7 @@ void Panel::on_output(Port port, uint8_t before, uint8_t after, uint64_t now) {
             }
             clocks_ = 0;
         } else {
-            shown_[row] = {outputs_, now, true};
+            shown_[row] = {.until = now, .outputs = outputs_, .ever = true};
         }
     }
     if (wiring_.key_register) {

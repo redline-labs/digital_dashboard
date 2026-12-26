@@ -65,6 +65,7 @@ class MpCore final : public common::MmioDevice, public common::IrqSink {
         uint32_t counter = 0;  // at `base`
         uint64_t base = 0;     // core tick the counter was last set at
         bool armed = false;    // counting towards a zero not yet signalled
+        std::array<uint8_t, 7> unused{};  // (common/snapshot_io.h)
         bool enabled() const {
             return (control & 1) != 0;
         }
@@ -100,6 +101,7 @@ class MpCore final : public common::MmioDevice, public common::IrqSink {
         uint64_t gt_compare = 0;
         uint32_t gt_increment = 0;
         bool gt_armed = false;
+        std::array<uint8_t, 3> unused{};  // (common/snapshot_io.h)
         Timer timer, watchdog;
         uint32_t watchdog_reset = 0;
         uint32_t watchdog_disable_step = 0;

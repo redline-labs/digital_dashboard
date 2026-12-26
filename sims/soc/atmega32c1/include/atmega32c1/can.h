@@ -66,6 +66,7 @@ class Can final : public avr::Device, public common::CanNode {
         std::array<uint8_t, 8> data{};
         uint16_t stamp = 0;
         bool enabled = false;
+        uint8_t unused = 0;  // (common/snapshot_io.h)
     };
     static common::CanFrame frame_of(const Mob& mob);
     static void set_tag(Mob& mob, const common::CanFrame& frame);

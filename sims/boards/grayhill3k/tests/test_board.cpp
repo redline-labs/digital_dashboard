@@ -177,6 +177,23 @@ TEST(board_indicators_go_dark_when_nobody_refreshes_them) {
     CHECK(!b.k.panel->lit(4, 1));
 }
 
+TEST(board_snapshot_keeps_what_the_eye_still_sees) {
+    Bench b(*find_variant("15"));
+    b.row(1, 4);
+    b.set(kIndicatorRows[1], true);
+    b.run_ms(5);
+    const auto snapshot = b.k.m().snapshot();
+    b.run_ms(30);
+    CHECK(!b.k.panel->lit(4, 1));
+    b.row(1, 2);
+    b.set(kIndicatorRows[1], true);
+    b.k.m().restore(snapshot);
+    CHECK(b.k.panel->lit(4, 1));
+    CHECK(!b.k.panel->lit(2, 1));
+    b.run_ms(30);
+    CHECK(!b.k.panel->lit(4, 1));
+}
+
 TEST(board_brightness_from_the_pwm_or_the_pin) {
     Bench b(*find_variant("15"));
     CHECK_EQ(b.k.panel->indicator_brightness(), 0.0);

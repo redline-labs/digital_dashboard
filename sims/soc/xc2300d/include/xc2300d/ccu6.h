@@ -44,6 +44,7 @@ class Ccu6 final : public c166::Device {
         bool running = false;
         bool transfer = false;  // STE: take the shadows at the end of the period
         bool single_shot = false;
+        std::array<uint8_t, 5> unused{};  // (common/snapshot_io.h)
 
         uint32_t length() const {
             return uint32_t(value > period ? 0xFFFF : period) + 1;

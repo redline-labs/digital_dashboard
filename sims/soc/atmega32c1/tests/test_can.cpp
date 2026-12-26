@@ -341,7 +341,12 @@ TEST(can_snapshot_in_the_middle_of_a_frame) {
     b.run(3000);
     const auto first = b.tester.got;
     b.tester.got.clear();
+    b.page(5);
+    const unsigned tag = b.r(reg::CANIDT1);
+    b.w(reg::CANIDT1, uint8_t(~tag));
     b.soc.m.restore(snapshot);
+    b.page(5);
+    CHECK_EQ(b.r(reg::CANIDT1), tag);
     b.run(3000);
     CHECK_EQ(first.size(), 1u);
     CHECK_EQ(b.tester.got.size(), 1u);

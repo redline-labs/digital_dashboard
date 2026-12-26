@@ -1,5 +1,6 @@
 // The modules register by register: port levels, the serial channels, GPT1, the ADC's scan, CCU6's duty, the resets, and
 // registers nobody has.
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -118,4 +119,60 @@ TEST(a_register_nobody_has_reads_and_writes_without_harm) {
     CHECK(calls > 0);
     b.run(1000);
     CHECK_EQ(b.soc.m.reset_count(), 1u);
+}
+
+TEST(a_snapshot_keeps_the_timers_where_they_were) {
+    Bench b;
+    const uint32_t c = kCcu60Base;
+    b.w(0xFF42, 0x0040 | 0x0080);  // T3 down, fGPT / 8
+    b.w(0xFE42, 100);
+    b.w(0xF054, 0xFF00);           // CAPCOM2's T7 from 0xFF00
+    b.w(0xFF20, 0x0041);
+    b.w(c + 0x46, 0x0001);         // CCU60: channel 0, 25 %
+    b.w(c + 0x12, 999);
+    b.w(c + 0x20, 250);
+    b.w(c + 0x26, 0x0042);
+    b.run(123);
+    b.w(c + 0x20, 500);            // a shadow that waits for its transfer
+    const auto values = [&] {
+        return std::array{unsigned{b.r(0xFE42)}, unsigned{b.r(0xF050)}, unsigned{b.r(0xFF62)}, unsigned{b.r(c + 0x10)}};
+    };
+
+    const auto snapshot = b.soc.m.snapshot();
+    const auto then = values();
+    b.run(4321);  // no whole number of periods
+    const auto later = values();
+    CHECK(later[0] != then[0] && later[1] != then[1] && later[3] != then[3]);
+    b.w(c + 0x26, 0x0040);
+    b.run(5000);
+    CHECK(std::abs(b.soc.ccu60->duty(0) - 0.5) < 1e-9);
+    b.w(0xF050, 5);
+    b.w(0xFE42, 5);
+
+    b.soc.m.restore(snapshot);
+    CHECK(values() == then);
+    CHECK(std::abs(b.soc.ccu60->duty(0) - 0.75) < 1e-9);
+    b.run(4321);
+    CHECK(values() == later);
+    b.w(c + 0x26, 0x0040);
+    b.run(5000);
+    CHECK(std::abs(b.soc.ccu60->duty(0) - 0.5) < 1e-9);
+}
+
+TEST(a_snapshot_keeps_a_security_command_half_given) {
+    constexpr uint32_t kCommand = 0xF0C0, kStatus = 0xF0C2;
+    Bench b;
+    const uint16_t before = b.r(kStatus);
+    b.w(kCommand, 0xAAAA);
+    b.w(kCommand, 0x5554);
+    const auto snapshot = b.soc.m.snapshot();
+    const auto finish = [&] {
+        b.w(kCommand, 0x9600u | uint8_t(~before));
+        b.w(kCommand, 0x0855);
+        return b.r(kStatus);
+    };
+    b.w(kCommand, 0);  // no command: from the start again
+    CHECK_EQ(finish(), before);
+    b.soc.m.restore(snapshot);
+    CHECK_EQ(finish(), 0x0855);
 }

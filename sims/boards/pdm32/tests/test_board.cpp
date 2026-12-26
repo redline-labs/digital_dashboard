@@ -1,6 +1,7 @@
 // The PDM32 board: the wiring tables (against the image when it is there), the output switch's behaviour into a load,
 // an open circuit and a short, and the sense chain from a connector voltage to the firmware's 8-bit reading.
 #include <cmath>
+#include <tuple>
 
 #include "pdm32/board/hi_side_switch.h"
 #include "pdm32/board/pdm32.h"
@@ -146,4 +147,37 @@ TEST(board_temperature_reading_lands_in_the_firmware_table) {
     CHECK_EQ(code8, 29);
     const double celsius = (4.0 * code8 - 87.3) * 0.8203;
     CHECK(celsius > 20.0 && celsius < 30.0);
+}
+
+TEST(board_snapshot_in_the_middle_of_a_short) {
+    Pdm32Board board;
+    Machine& m = board.soc.m;
+    m.mem.bytes[0xFFFE] = 0x80;  // BRA *
+    m.mem.bytes[0x8000] = 0x20;
+    m.mem.bytes[0x8001] = 0xFE;
+    m.reset(ResetCause::PowerOn);
+    board.soc.cgm->set_bootloader_state();
+    board.soc.cop->set_enabled(false);
+    const auto run_ms = [&](uint64_t ms) { m.run_until(m.now() + ms * 1000 * m.ticks_per_us()); };
+    board.set_load(8, 0.005);  // output 9, gated by PTF4
+    m.write(0x0440, 0x10);
+    m.write(0x0444, 0x10);
+    CHECK(board.gate(8));
+    const auto state = [&] {
+        const HiSideSwitch& s = board.output(8);
+        return std::tuple(s.junction_temperature(), s.current(), s.output_voltage(), s.thermal_shutdown(),
+                          s.current_limited(), s.shutdowns());
+    };
+    run_ms(1);
+    CHECK(board.output(8).junction_temperature() > 100);  // hot, and cycling
+
+    const auto snapshot = m.snapshot();
+    const auto then = state();
+    run_ms(100);
+    const auto later = state();
+    CHECK(std::get<5>(later) > std::get<5>(then));
+    m.restore(snapshot);
+    CHECK(state() == then);
+    run_ms(100);
+    CHECK(state() == later);
 }

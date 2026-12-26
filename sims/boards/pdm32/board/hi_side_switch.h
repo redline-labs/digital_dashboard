@@ -35,7 +35,9 @@ class HiSideSwitch {
    public:
     static constexpr double kOpen = std::numeric_limits<double>::infinity();
 
-    explicit HiSideSwitch(SwitchParams params = {}) : p_(params), tj_(params.ambient) {
+    constexpr HiSideSwitch() : HiSideSwitch(SwitchParams{}) {
+    }
+    constexpr explicit HiSideSwitch(SwitchParams params) : p_(params), tj_(params.ambient) {
     }
 
     // Advance by dt seconds with the gate and the supply as given; then solve the operating point.
@@ -72,14 +74,15 @@ class HiSideSwitch {
 
     SwitchParams p_;
     double tj_;
-    bool steady_ = true;
     double alpha_dt_ = -1;  // the dt the cached alpha is for
     double alpha_ = 0;      // 1 - exp(-dt / tau)
     double v_out_ = 0;
     double i_out_ = 0;
+    uint32_t shutdowns_ = 0;
+    bool steady_ = true;
     bool shutdown_ = false;
     bool limited_ = false;
-    uint32_t shutdowns_ = 0;
+    [[maybe_unused]] uint8_t unused_ = 0;  // (common/snapshot_io.h)
 };
 
 }  // namespace sim::common

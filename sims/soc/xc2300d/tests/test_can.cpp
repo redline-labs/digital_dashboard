@@ -185,3 +185,39 @@ TEST(can_a_panel_command_for_what_does_not_exist) {
     b.allocate(1, 1);
     CHECK_EQ(b.r(kCanBase + 0x104), 0x0101);  // node 0's list: object 1 is its first and last
 }
+
+TEST(can_a_snapshot_with_frames_on_the_way) {
+    CanBench b;
+    b.allocate(1, 1);
+    b.identifier(1, 0x200);
+    b.w(object(1) + 2, 0x0100);
+    b.w(object(1) + 0x10, 0x005A);
+    b.set(1, kMsgval | kTxen | kDir);
+    b.allocate(2, 1);
+    b.identifier(2, 0x100);
+    b.set(2, kMsgval | kRxen);
+    b.start();
+    b.run(20 * kBit);
+    b.bus.send(b.tester, frame(0x100, {1, 2}), b.now());
+    b.bus.send(b.tester, frame(0x100, {3, 4}), b.now());
+    b.set(1, kTxrq);
+    b.run(10 * kBit);
+    CHECK_EQ(b.soc.can->frames_received(0), 0u);
+
+    const auto snapshot = b.soc.m.snapshot();
+    uint64_t sent_at = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        b.run(300 * kBit);
+        CHECK_EQ(b.soc.can->frames_received(0), 2u);
+        CHECK_EQ(b.r(object(2) + 0x10), 0x0403);
+        CHECK_EQ(b.tester.got.size(), 1u);
+        if (!b.tester.got.empty()) {
+            CHECK_EQ(b.tester.got[0].first.data[0], 0x5A);
+            CHECK(pass == 0 || b.tester.got[0].second == sent_at);
+            sent_at = b.tester.got[0].second;
+        }
+        b.tester.got.clear();
+        b.soc.m.restore(snapshot);
+        CHECK_EQ(b.soc.can->frames_received(0), 0u);
+    }
+}

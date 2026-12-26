@@ -31,6 +31,7 @@ class Capcom2 final : public c166::Device {
         uint64_t wraps = kNever;
         uint32_t step = 0;
         uint16_t value = 0;
+        uint16_t unused = 0;  // (common/snapshot_io.h)
     };
     static uint16_t count(const Timer& t, uint64_t now);
     static void schedule(Timer& t);
