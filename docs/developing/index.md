@@ -50,4 +50,5 @@ image. [Agent control](agent-control.html) has the whole loop.
 | [Adding a widget](adding-a-widget.html) | The widget class, the table, the CMake helper, and how to check it. |
 | [Adding a scope panel](adding-a-scope-panel.html) | The panel class, the stats struct that is not optional, the table, the data source seam. |
 | [Adding a node](adding-a-node.html) | The shape of a node, node identity, schemas, configuration, `cli::Program`, tests. |
+| [Adding a simulator](adding-a-simulator.html) | A board, a SoC or a core under `sims/`: the layers, the tables that are checked at compile time, firmware, tests. |
 | [Writing docs](writing-docs.html) | How this site builds, the front matter every page needs, which section a page belongs in, and the voice. |

@@ -44,7 +44,8 @@ C, and the names, types and comments an agent or a person gives them. Only
 
 ## Building blocks
 
-What the simulators are built from, for people adding a core, a SoC or a board.
+What the simulators are built from; [Adding a simulator](../developing/adding-a-simulator.html)
+is the how-to.
 `sims/` is sorted by what a thing is: `common/` is what everything is wired
 from, `cpu/` holds the cores, `soc/` the fixed silicon around them,
 `peripherals/` what several SoCs share, and `boards/` the products. A SoC or a board is never configured at run time; a
@@ -97,22 +98,6 @@ its agent methods and the MCP `sim_*` tools:
   `E site target call|jump count arm|thumb` for each edge. Returns are counted, not kept. While recording, the
   cores run the block engine's loop, because the JIT's chained blocks hide their branches: on the BD992 that is
   about 8 s of wall time per simulated second.
-
-To add a board, describe it to the host with a constexpr `BoardSpec`
-(`sims/host/board.h`): its options, CAN and serial ports, named signals, and the
-function that builds it. `serve`, `run`, the configuration keys and the shared
-methods come from that. The debugger's view of the CPU (registers, memory,
-decoder, stack and snapshots) comes with the core, as its `target.h`; the board
-adds the names only it has, and any methods of its own. Its
-row in `sims/app/boards.h` puts it in `sim` and in the MCP server.
-
-A SoC wires itself from constexpr tables in its `map.h`
-(`sims/common/include/common/soc_map.h` has the row types and the checks): which
-module has which registers, what is only a stub, and which interrupt source each
-line is. Two areas that overlap, a module without registers or a source wired
-twice does not compile. On the AVR and C166, whose peripherals share one register
-area, a row also says which accesses the device hears of; the rest is storage the
-engines read directly.
 
 A device with Ethernet is cabled to a gateway (`sims/host/net`), a small router
 on 10.0.2.0/24 with ARP, a DHCP server, ping and TCP. Host ports are forwarded

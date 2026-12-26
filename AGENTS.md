@@ -166,7 +166,12 @@ discovery seeing only live traffic, and what `accepted: false` and
   which ctest passes from a CMake cache variable, and skips without it. A hardware
   description is structure, not code: `sims/boards/m150/board/topology/m150.cpp`
   holds the M150's, as tables we maintain (the vendor's description file is
-  not in the tree and nothing regenerates from it). See docs/sims/.
+  not in the tree and nothing regenerates from it). The PDM32's
+  `pdm_v191.symbols.json`, `scan_table.inc` and `current_cal_dumped.h` are the
+  one exception, kept for now; do not add another. See docs/sims/.
+- **A new core, SoC or board follows `docs/developing/adding-a-simulator.md`.**
+  One pattern, checked by `static_assert` where it can be. Where a part does not
+  fit it, change the pattern for all of them rather than adapt around it.
 - **Where samples come from is one interface.** `scope::DataSource` has two
   implementations -- the live bus and a recording -- and nothing above it knows
   which it has. Swapping between them (`ScopeSession::setSource()`) has ONE
