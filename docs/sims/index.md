@@ -73,6 +73,13 @@ of the device's CAN ports to a bus, as `can_bridge` binds an adapter's
 channels. A device with one port takes a mapping (`can: {name: can0}`); one
 with several names them (`can: {CAN1: {name: can0}, CAN2: off}`).
 
+Its agent methods are the same for every board too: `status`, `can.send` and
+`can.recv`, `serial` and `serial.send` for a board with serial ports, `console`
+for one that prints text, and `io` (MCP `sim_io`), which lists the device's named
+signals with their values, units and ranges. The debugger reads and sets signals
+by the same names. `sim list --json` says what each board takes, and the MCP
+server's `sim_boards` is that list.
+
 Every simulator also has the same debugger (`sims/host/debug`), reached through
 its agent methods and the MCP `sim_*` tools:
 - running and stepping: `run`, `step` (and over a call), `finish`;
@@ -90,9 +97,12 @@ its agent methods and the MCP `sim_*` tools:
   cores run the block engine's loop, because the JIT's chained blocks hide their branches: on the BD992 that is
   about 8 s of wall time per simulated second.
 
-A simulator provides a `DebugTarget` (its CPU's registers, memory, decoder,
-stack and snapshots); the debugger, the session and the methods are written
-once over it.
+To add a board, describe it to the host with a constexpr `BoardSpec`
+(`sims/host/board.h`): its options, CAN and serial ports, named signals, and the
+function that builds it. `serve`, `run`, the configuration keys and the shared
+methods come from that. The board itself provides a `DebugTarget` (its CPU's
+registers, memory, decoder, stack and snapshots) and any methods only it has. Its
+row in `sims/app/boards.h` puts it in `sim` and in the MCP server.
 
 A device with Ethernet is cabled to a gateway (`sims/host/net`), a small router
 on 10.0.2.0/24 with ARP, a DHCP server, ping and TCP. Host ports are forwarded

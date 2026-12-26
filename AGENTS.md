@@ -132,7 +132,8 @@ discovery seeing only live traffic, and what `accepted: false` and
   topic format of its own. A board gives the host a constexpr `BoardSpec`
   (`sims/host/board.h`: options, ports, named signals, a factory) and gets
   `serve`, `run`, its config keys and the shared agent methods from it.
-  blackbox does; the others still are a `ServedBoard` each. A board's CPU
+  Every board does; what only it has are methods it adds beside them. The MCP
+  server reads `sim list --json`, so a new board needs no edit there. A board's CPU
   (`sims/cpu/hc08`, `sims/cpu/e200`) schedules devices through
   `sims/common`'s `Timed` and `Schedule`, so the host and the board layers stay
   CPU-neutral.

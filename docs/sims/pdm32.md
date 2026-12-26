@@ -42,9 +42,10 @@ configuration. `nodes/motec_pdm` decodes them as it would a real unit's.
 | `-c FILE` | The serve configuration, below. Optional. |
 | `--scenario FILE` | What is wired to the connector, the configuration it builds, and timed events. |
 | `--firmware FILE` | The application image. Required. |
+| `--symbols FILES` | More symbol files for the debugger (ELF or JSON), comma-separated. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit`. |
 | `--stepped` | Simulated time moves only when an agent calls `run` or `step`, not with the wall clock. |
-| `--allow-write` | Lets agents write firmware memory. |
+| `--allow-write` | Lets agents write memory and registers. |
 | `--mcp[=SOCKET]` | The agent control socket; prints `AGENT_READY` when serving. |
 
 The global `--connect` and `--mode` options choose the zenoh session, as for
@@ -117,7 +118,8 @@ app_launch(app="pdm32_sim",
 Its debugger is the one every simulator shares (see [Simulators](index.html)).
 The `sim_*` tools change what is wired (`sim_set_input`, `sim_set_load`,
 `sim_set_battery`), read it back (`sim_outputs`, `sim_inputs`, `sim_read`,
-`sim_signals` for the decoded data stream, `sim_can_recv` for the frames), and
+`sim_signals` for the decoded data stream, `sim_can_recv` for the frames, `sim_io`
+for every pin and output by name), and
 debug the firmware (`sim_break`, `sim_watch`, `sim_step`, `sim_backtrace`,
 `sim_memory`, `sim_registers`, `sim_snapshot`). A breakpoint hit in real time pauses
 the clock until `sim_continue`.
@@ -128,7 +130,7 @@ topics would be two devices answering as one.
 
 ## Troubleshooting
 
-**It exits at once with "no firmware image" or "cannot read".** Pass
+**It exits at once with "no firmware" or "cannot read".** Pass
 `--firmware`, or put `firmware:` in the config.
 
 **It logs that it is behind the wall clock.** The emulator could not keep up, or

@@ -89,7 +89,7 @@ over to a real unit.
 ## Driving it from an agent
 
 Under the [agent control](../developing/agent-control.html) MCP server it is
-launched like any app, and the dump can come from the environment:
+launched like any app:
 
 ```text
 app_launch(app="blackbox_sim", extra_args=["--dump", "/path/to/dump"])
@@ -99,7 +99,7 @@ app_launch(app="blackbox_sim", extra_args=["--dump", "/path/to/dump"])
 |---|---|---|
 | `sim_inputs` | `inputs` | What is on every input, by name. |
 | `app_call` | `input.set` | `{input, value}`: volts, amperes, hertz or a duty from 0 to 1. |
-| `app_call` | `io` | Everything on the box with a name (the inputs, the CAN counters, the ports): value, unit, and the range of what can be set. `sim_read` and `sim_write` take the same names. |
+| `sim_io` | `io` | Everything on the box with a name (the inputs, the CAN counters, the ports): value, unit, and the range of what can be set. `sim_read` and `sim_write` take the same names. |
 | `app_call` | `serial`, `serial.send` | What the serial port sent since an index, and bytes into it, as hex. |
 | `sim_status` | `status` | Time, resets, EEPROM writes, the CAN controller's counters. |
 | `sim_can_send`, `sim_can_recv` | `can.send`, `can.recv` | Frames, without going through zenoh. A logged frame has its `port`, and `from_device`: true if the box sent it. |

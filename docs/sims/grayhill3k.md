@@ -62,6 +62,7 @@ Every key is optional; an unknown key is an error.
 can: {name: can0}            # rx_key, tx_key and record_trc as for pdm32_sim
 flash: /path/to/flash.bin
 eeprom: /path/to/eeprom.bin
+eeprom-out: /path/to/after.bin
 variant: "15"
 engine: jit
 stepped: false
@@ -78,7 +79,7 @@ stepped: false
 ## Driving it from an agent
 
 Under the [agent control](../developing/agent-control.html) MCP server it is
-launched like any app, and the two images can come from the environment:
+launched like any app:
 
 ```text
 app_launch(app="grayhill3k_sim",
@@ -90,6 +91,7 @@ app_launch(app="grayhill3k_sim",
 | `sim_press_key` | `key.press`, `key.set` | Presses a key for a while (0.1 s), or holds it down and lets it go. Keys count from 1. |
 | `sim_leds` | `leds` | The three indicators of every key, and the brightness of the indicators and of the backlight, 0 to 1. |
 | `sim_status` | `status` | Time, bit rate, frame counts. |
+| `sim_io` | `io` | Every key, indicator and brightness by name (`key[1]`, `led[1].2`): value, unit, and the range of what can be set. `sim_read` and `sim_write` take the same names. |
 | `sim_can_send`, `sim_can_recv` | `can.send`, `can.recv` | Frames, without going through zenoh. |
 
 `keys` (through `app_call`) lists the keys that are down. The debugger is the
@@ -133,7 +135,7 @@ that way, it checks that the two differ in the serial number alone.
 
 ## Troubleshooting
 
-**It exits with "no flash image".** Pass `--flash`, or put `flash:` in the config.
+**It exits with "no flash".** Pass `--flash`, or put `flash:` in the config.
 
 **"the firmware shifts N indicators a row and this board has M".** The EEPROM
 says how many keys the keypad has, and it disagrees with `--variant`, or no
