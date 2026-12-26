@@ -6,6 +6,7 @@
 
 #include "common/time.h"
 #include "e200/isa.h"
+#include "m150/board/signals.h"
 
 namespace sim::m150 {
 
@@ -27,13 +28,16 @@ constexpr Named kSpecial[] = {
 };
 
 const std::regex kGpr(R"(^r([0-9]|[12][0-9]|3[01])$)");
-const std::regex kPort(R"(^can([123])\.(bit_rate|sent|received)$)");
 
 struct Saved {
     e200::Machine::Snapshot machine;
 };
 
 }  // namespace
+
+M150Target::M150Target(Board& board, common::Symbols symbols) : b_(board), symbols_(std::move(symbols)) {
+    set_signals(common::Signals(b_, kSignals));
+}
 
 double M150Target::seconds() const {
     return common::to_seconds(b_.m.now(), b_.m.cfg.core_hz);
@@ -257,26 +261,6 @@ std::any M150Target::snapshot() {
 
 void M150Target::restore(const std::any& snapshot) {
     b_.m.restore(std::any_cast<const Saved&>(snapshot).machine);
-}
-
-std::optional<double> M150Target::read_device_name(const std::string& name, std::string& error) {
-    (void)error;
-    std::smatch m;
-    if (std::regex_match(name, m, kPort)) {
-        const auto& can = *b_.soc.can[size_t(std::stoi(m[1].str()) - 1)];
-        const std::string field = m[2];
-        if (field == "bit_rate") {
-            return can.bit_rate();
-        }
-        return double(field == "sent" ? can.frames_sent() : can.frames_received());
-    }
-    if (name == "interrupts") {
-        return double(b_.m.stats().interrupts);
-    }
-    if (name == "waiting") {
-        return b_.m.waiting() ? 1.0 : 0.0;
-    }
-    return std::nullopt;
 }
 
 }  // namespace sim::m150

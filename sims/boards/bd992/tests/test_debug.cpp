@@ -11,8 +11,9 @@
 #include <nlohmann/json.hpp>
 
 #include "agent_control/dispatcher.h"
-#include "bd992/top/served.h"
+#include "bd992/top/spec.h"
 #include "common/files.h"
+#include "host/hosted_board.h"
 #include "images.h"
 #include "mctest/test.h"
 #include "timg/timg.h"
@@ -22,7 +23,7 @@ using json = nlohmann::json;
 namespace {
 
 struct Fixture {
-    std::unique_ptr<sim::bd992::Bd992Served> device;
+    std::unique_ptr<sim::common::HostedBoard> device;
     agent_control::Dispatcher dispatcher{"bd992_sim"};
     uint32_t entry = 0;
     int id = 0;
@@ -38,10 +39,8 @@ struct Fixture {
             return false;
         }
         entry = image.sub.entry;
-        sim::bd992::Bd992Options o;
-        o.timg = timg;
-        o.allow_write = true;
-        device = std::make_unique<sim::bd992::Bd992Served>(o);
+        device = std::make_unique<sim::common::HostedBoard>(
+            sim::bd992::kSpec, sim::common::BoardSettings{.values = {{"timg", timg}}, .allow_write = true});
         device->register_methods(dispatcher, sim::common::ServerHooks{});  // stepped: run is the agent's
         return true;
     }

@@ -1,7 +1,6 @@
 #include "host/hosted_board.h"
 
 #include <algorithm>
-#include <array>
 #include <span>
 
 #include "helpers/hex.h"
@@ -11,20 +10,28 @@ namespace sim::common {
 
 namespace {
 
-constexpr std::array<std::string_view, 4> kEngines{"interp", "interpreter", "block", "jit"};
-constexpr size_t kSerialSendLimit = 4096;
+constexpr size_t kSerialSendLimit = 65536;
 
 }  // namespace
 
-std::unique_ptr<Board> make_board(const BoardSpec& spec, const BoardSettings& settings) {
+BoardSettings with_defaults(const BoardSpec& spec, BoardSettings settings) {
+    for (const BoardOption& option : spec.options) {
+        if (std::string& value = settings.values[std::string(option.key)]; value.empty()) {
+            value = option.fallback;
+        }
+    }
+    return settings;
+}
+
+std::unique_ptr<Board> make_board(const BoardSpec& spec, const BoardSettings& given) {
+    const BoardSettings settings = with_defaults(spec, given);
     for (const BoardOption& option : spec.options) {
         const std::string key(option.key);
         if (option.required && settings.value(key).empty()) {
             throw SettingsError("no " + key + ": --" + key + ", or " + key + ": in the serve config");
         }
     }
-    if (const std::string engine = settings.value("engine");
-        !engine.empty() && std::ranges::find(kEngines, engine) == kEngines.end()) {
+    if (!settings.value("engine").empty() && !settings.engine()) {
         throw SettingsError("engine: not interp, block or jit");
     }
     std::unique_ptr<Board> board = spec.make(settings);
@@ -43,7 +50,11 @@ Symbols load_symbols(const std::vector<std::string>& paths) {
 nlohmann::json to_json(const BoardSpec& spec) {
     json options = json::array();
     for (const BoardOption& o : spec.options) {
-        options.push_back({{"key", o.key}, {"help", o.help}, {"required", o.required}});
+        json option{{"key", o.key}, {"help", o.help}, {"required", o.required}};
+        if (!o.fallback.empty()) {
+            option["default"] = o.fallback;
+        }
+        options.push_back(std::move(option));
     }
     json can = json::array();
     for (const BoardCanPort& p : spec.can) {
@@ -54,7 +65,8 @@ nlohmann::json to_json(const BoardSpec& spec) {
         signals.push_back(to_json(s));
     }
     return json{{"board", spec.name}, {"summary", spec.summary}, {"app", spec.app()}, {"options", options},
-                {"can", can},         {"serial", spec.serial},   {"signals", signals}};
+                {"can", can},         {"serial", spec.serial},   {"signals", signals},
+                {"notes", spec.notes}};
 }
 
 ServeSchema serve_schema(const BoardSpec& spec) {
@@ -71,7 +83,7 @@ ServeSchema serve_schema(const BoardSpec& spec) {
 
 HostedBoard::HostedBoard(const BoardSpec& spec, BoardSettings settings)
     : spec_(spec),
-      settings_(std::move(settings)),
+      settings_(with_defaults(spec, std::move(settings))),
       board_(make_board(spec_, settings_)),
       session_(board_->target()),
       can_(board_->target().ticks(1.0)),
@@ -87,6 +99,8 @@ double HostedBoard::seconds() const {
 
 RunOutcome HostedBoard::run_until(double t_seconds) {
     const RunResult r = session_.run_until(t_seconds);
+    board_->after_run();
+    drain_serial();
     return RunOutcome{r.reason, r.t, r.where};
 }
 
@@ -107,7 +121,7 @@ uint32_t HostedBoard::can_bitrate(size_t port) const {
 }
 
 nlohmann::json HostedBoard::info() const {
-    json out{{"symbol_files", settings_.symbol_files()}, {"engine", board_->engine()}};
+    json out{{"symbol_files", settings_.symbol_files()}, {"engine", engine_name(board_->engine())}};
     for (const BoardOption& option : spec_.options) {
         const std::string key(option.key);
         out[key] = settings_.value(key);
@@ -135,10 +149,17 @@ nlohmann::json HostedBoard::status() {
     }
     json out{{"t", seconds()},
              {"pc", target.pc()},
-             {"where", session_.debugger().where(target.pc())},
-             {"engine", board_->engine()},
+             {"where", target.where(target.pc())},
+             {"engine", engine_name(board_->engine())},
              {"allow_write", settings_.allow_write},
              {"can", can}};
+    if (!spec_.serial.empty()) {
+        drain_serial();
+        json& bytes = out["serial_bytes"];
+        for (size_t k = 0; k < serial_.size(); k++) {
+            bytes[std::string(spec_.serial[k])] = serial_[k].total();
+        }
+    }
     out.update(board_->status());
     return out;
 }
@@ -184,7 +205,7 @@ void HostedBoard::add_serial_methods(ControlMethods& methods) {
                     const size_t port = serial_port(p);
                     const auto data = helpers::fromHex(optional_string(p, "data").value_or(""));
                     if (!data || data->empty() || data->size() > kSerialSendLimit) {
-                        throw ControlError(ControlErrorReason::BadParams, "data: 1 to 4096 bytes as hex");
+                        throw ControlError(ControlErrorReason::BadParams, "data: 1 to 65536 bytes as hex");
                     }
                     board_->send_serial(port, *data);
                     return json{{"ok", true}, {"bytes", data->size()}};
@@ -211,6 +232,13 @@ void HostedBoard::register_methods(agent_control::Dispatcher& dispatcher, const 
     can_.add_methods(methods, [this] { return board_->target().now(); });
     if (!spec_.serial.empty()) {
         add_serial_methods(methods);
+    }
+    if (const Console* const console = board_->console()) {
+        methods.add("console", "{lines=50}: the last lines it printed",
+                    [console](const json& p) {
+                        return json{{"lines", console->last(optional_unsigned(p, "lines").value_or(50))}};
+                    },
+                    agent_control::MethodKind::kReadOnly);
     }
     board_->add_methods(methods);
 }

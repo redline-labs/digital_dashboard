@@ -33,7 +33,7 @@ class BlackboxBoard final : public common::Board {
     common::DebugTarget& target() override {
         return target_;
     }
-    std::string engine() const override;
+    common::Engine engine() const override;
     void add_timed(std::shared_ptr<common::Timed> device) override;
     common::CanBus& can_bus(size_t port) override;
     common::CanStatus can_status(size_t port) const override;
@@ -68,6 +68,9 @@ inline constexpr common::BoardSpec kSpec{
     .make = [](const common::BoardSettings& settings) -> std::unique_ptr<common::Board> {
         return std::make_unique<BlackboxBoard>(settings);
     },
+    .notes =
+        "inputs lists its analog and PWM inputs, input.set changes one, as writing its name does. The serial port is the "
+        "one behind its USB connector. `sim study blackbox` has its code as C.",
 };
 static_assert(common::board_is_sound(kSpec));
 

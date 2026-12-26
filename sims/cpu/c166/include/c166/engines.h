@@ -9,13 +9,13 @@
 // tools/engine_diff.cpp runs random programs on two of them and compares.
 #pragma once
 
-#include <cstdint>
-#include <optional>
-#include <string_view>
+#include "common/engine.h"
 
 namespace sim::c166 {
 
-enum class Engine : uint8_t { Interpreter, Block, Jit };
+using common::Engine;
+using common::engine_name;
+using common::parse_engine;
 
 #if defined(__x86_64__)
 inline constexpr bool kHostHasJit = true;
@@ -23,27 +23,5 @@ inline constexpr bool kHostHasJit = true;
 inline constexpr bool kHostHasJit = false;
 #endif
 inline constexpr Engine kDefaultEngine = kHostHasJit ? Engine::Jit : Engine::Block;
-
-constexpr std::string_view engine_name(Engine engine) {
-    switch (engine) {
-        case Engine::Interpreter: return "interpreter";
-        case Engine::Block: return "block";
-        case Engine::Jit: return "jit";
-    }
-    return "?";
-}
-
-constexpr std::optional<Engine> parse_engine(std::string_view text) {
-    if (text == "interp" || text == "interpreter") {
-        return Engine::Interpreter;
-    }
-    if (text == "block") {
-        return Engine::Block;
-    }
-    if (text == "jit") {
-        return Engine::Jit;
-    }
-    return std::nullopt;
-}
 
 }  // namespace sim::c166

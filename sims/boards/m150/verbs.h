@@ -1,21 +1,11 @@
-// What `sim` can do with this board (sims/app).
+// What `sim` can do with this board (sims/app): serve and run, as every board.
 #pragma once
 
-#include <array>
-
-#include "cli/program.h"
+#include "host/board_verbs.h"
+#include "m150/top/spec.h"
 
 namespace sim::m150::cli {
 
-void addServeOptions(cxxopts::Options& options);
-int runServe(::cli::Context& context);
-
-void addRunOptions(cxxopts::Options& options);
-int runRun(::cli::Context& context);
-
-inline constexpr std::array<::cli::Verb, 2> kVerbs{{
-    {"serve m150", "Run the M150 on the bus, its CAN on zenoh, for agents and nodes", addServeOptions, runServe},
-    {"run m150", "Run an image for a while and print its console and CAN frames", addRunOptions, runRun},
-}};
+inline constexpr const auto& kVerbs = common::kBoardVerbs<kSpec>;
 
 }  // namespace sim::m150::cli

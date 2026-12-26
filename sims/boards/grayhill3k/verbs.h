@@ -1,21 +1,11 @@
-// What `sim` can do with this board (sims/app).
+// What `sim` can do with this board (sims/app): serve and run, as every board.
 #pragma once
 
-#include <array>
-
-#include "cli/program.h"
+#include "grayhill3k/top/spec.h"
+#include "host/board_verbs.h"
 
 namespace sim::grayhill3k::cli {
 
-void addServeOptions(cxxopts::Options& options);
-int runServe(::cli::Context& context);
-
-void addRunOptions(cxxopts::Options& options);
-int runRun(::cli::Context& context);
-
-inline constexpr std::array<::cli::Verb, 2> kVerbs{{
-    {"serve grayhill3k", "Run the keypad on the bus, its CAN on zenoh, for agents and nodes", addServeOptions, runServe},
-    {"run grayhill3k", "Run the keypad for a while and print its CAN frames", addRunOptions, runRun},
-}};
+inline constexpr const auto& kVerbs = common::kBoardVerbs<kSpec>;
 
 }  // namespace sim::grayhill3k::cli

@@ -1,7 +1,5 @@
-// sim serve|run|images|disasm pdm32.
+// sim run|images|disasm pdm32; `serve` is every board's (host/board_verbs.h).
 //
-//   serve [-c CONFIG] [--mcp[=SOCK]] [--scenario S.json] [--firmware HEX] [--engine E] [--stepped] [--allow-write]
-//       the PDM on the bus (server.h); with --mcp, prints "AGENT_READY <socket> <pid>" once it is serving
 //   run SCENARIO.json [--firmware HEX] [--engine interp|block|jit]
 //       runs a scenario, prints its trace and expectations; exit status 0 if all passed, 1 if not
 //   images SCENARIO.json --out DIR
@@ -16,14 +14,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "agent_control/log_ring.h"
-#include "cli/interrupt.h"
-#include "agent_control/mcp_option.h"
 #include "hc08/disasm.h"
-#include "node_health/reporter.h"
-#include "pub_sub/node_identity.h"
-#include "host/server.h"
-#include "pdm32/top/served.h"
 #include "hc08/image.h"
 #include "pdm32/top/scenario.h"
 
@@ -41,68 +32,6 @@ void addEngineOption(cxxopts::Options& options) {
 }
 
 }  // namespace
-
-void addServeOptions(cxxopts::Options& options) {
-    options.add_options()("c,config", "The serve config (YAML); see sims/host/serve_config.h",
-                          cxxopts::value<std::string>())(
-        "scenario", "A scenario to set up the PDM's loads, inputs and configuration", cxxopts::value<std::string>())(
-        "stepped", "Time moves only when an agent says (run, step), not with the wall clock")(
-        "allow-write", "Let agents write firmware memory");
-    addFirmwareOption(options);
-    addEngineOption(options);
-    agent_control::addMcpOption(options, "pdm32_sim");
-}
-
-int runServe(::cli::Context& context) {
-    const common::ServeSchema& schema = pdm32_serve_schema();
-    common::ServeOptions options;
-    options.schema = schema;
-    options.config = default_serve_config(schema);
-    if (context.has("config")) {
-        auto config = load_serve_config(schema, context.stringOr("config", ""));
-        if (!config) {
-            return ::cli::kFailure;
-        }
-        options.config = std::move(*config);
-    }
-    // The command line wins over the file.
-    for (const char* key : {"scenario", "firmware", "engine"}) {
-        if (context.has(key)) {
-            options.config.device[key] = context.stringOr(key, "");
-        }
-    }
-    options.config.stepped = options.config.stepped || context.flag("stepped");
-    const bool allow_write = context.flag("allow-write");
-    if (const auto socket = agent_control::mcpSocketPath(context.args(), schema.app)) {
-        options.control_socket = *socket;
-        agent_control::installLogRing();
-    }
-
-    pub_sub::NodeIdentity identity(schema.app);
-    node_health::HealthReporter health(schema.app);
-    ::cli::installInterruptHandler();
-
-    std::unique_ptr<common::BoardServer> server;
-    try {
-        auto device = std::make_unique<Pdm32Served>(pdm32_session_options(options.config, allow_write));
-        server = std::make_unique<common::BoardServer>(options, std::move(device));
-    } catch (const std::exception& e) {
-        SPDLOG_ERROR("{}", e.what());
-        return ::cli::kFailure;
-    }
-    server->run(
-        [&]() {
-            SPDLOG_INFO("[sim] pdm32: {}, {} time", server->describe_ports(),
-                        server->options().config.stepped ? "stepped" : "real");
-            health.markReady();
-            if (!options.control_socket.empty()) {
-                agent_control::announceReady(options.control_socket);
-            }
-        },
-        [&]() { health.kick(); });
-    SPDLOG_INFO("[sim] stopping");
-    return ::cli::kOk;
-}
 
 void addRunOptions(cxxopts::Options& options) {
     options.add_options()("scenario", "The scenario (JSON)", cxxopts::value<std::string>());

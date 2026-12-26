@@ -17,8 +17,9 @@
 #include "pdm32/top/scenario.h"
 #include "pdm_flash_dump/dump.h"
 #include "pdm_flash_dump/session.h"
+#include "host/hosted_board.h"
 #include "host/server.h"
-#include "pdm32/top/served.h"
+#include "pdm32/top/spec.h"
 #include "mctest/options.h"
 #include "pub_sub/session_manager.h"
 
@@ -62,13 +63,13 @@ int main(int argc, char** argv) {
     using namespace sim::common;
     using namespace sim::pdm32;
     ServeOptions options;
-    options.schema = pdm32_serve_schema();
+    options.schema = serve_schema(sim::pdm32::kSpec);
     options.config = default_serve_config(options.schema);
     options.config.can[0].bridge.rxKey = prefix + "/rx";
     options.config.can[0].bridge.txKey = prefix + "/tx";
     options.config.device["firmware"] = kFirmware.value();
     options.config.device["scenario"] = scenario_path;
-    BoardServer server(options, std::make_unique<Pdm32Served>(pdm32_session_options(options.config, false)));
+    BoardServer server(options, std::make_unique<HostedBoard>(sim::pdm32::kSpec, BoardSettings{.values = options.config.device}));
     std::atomic<bool> ready{false};
     std::thread loop([&] { server.run([&] { ready = true; }); });
     while (!ready) {

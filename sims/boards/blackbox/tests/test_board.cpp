@@ -107,7 +107,7 @@ TEST(inputs_by_name) {
     CHECK_EQ(s.reason("input.set", {{"input", "gate[3].position.v"}, {"value", 1}}), "BAD_PARAMS");
     CHECK_EQ(s.reason("input.set", {{"input", "supply.v"}, {"value", 100}}), "BAD_PARAMS");
     CHECK_EQ(s.reason("input.set", {{"input", "supply.v"}, {"value", -1}}), "BAD_PARAMS");
-    CHECK_EQ(s.reason("input.set", {{"input", "supply.v"}, {"value", "12"}}), "BAD_PARAMS");
+    CHECK_EQ(s.reason("input.set", {{"input", "supply.v"}, {"value", "twelve"}}), "BAD_PARAMS");
     CHECK_EQ(s.reason("input.set", {{"input", "supply.v"}}), "BAD_PARAMS");
     CHECK_EQ(s.reason("input.set", json::object()), "BAD_PARAMS");
 }

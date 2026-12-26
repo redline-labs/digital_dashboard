@@ -10,23 +10,11 @@
 #include <string>
 #include <vector>
 
-#include <memory>
-
-#include <spdlog/spdlog.h>
-
-#include "agent_control/log_ring.h"
-#include "agent_control/mcp_option.h"
 #include "armv7/profile.h"
 #include "bd992/board/bd992.h"
-#include "bd992/top/served.h"
-#include "cli/interrupt.h"
 #include "cli/output.h"
-#include "host/server.h"
-#include "node_health/reporter.h"
-#include "pub_sub/node_identity.h"
 
 namespace sim::bd992::cli {
-
 
 namespace {
 
@@ -57,99 +45,6 @@ struct Port {
 };
 
 }  // namespace
-
-void addServeOptions(cxxopts::Options& options) {
-    options.add_options()("c,config", "The serve config (YAML); see sims/host/serve_config.h",
-                          cxxopts::value<std::string>())(
-        "stepped", "Time moves only when an agent says (run, step), not with the wall clock")(
-        "timg", "The firmware (.timg)", cxxopts::value<std::string>())(
-        "flash", "Keep the flash in FILE: created from the .timg, or loaded with the .timg installed over it",
-        cxxopts::value<std::string>())(
-        "symbols", "Symbol files for the debugger (JSON tables or ELF files), comma-separated",
-        cxxopts::value<std::string>())("engine", "CPU engine: interp, block or jit (default jit)",
-                                       cxxopts::value<std::string>())(
-        "allow-write", "Let agents write memory and registers")(
-        "forward", "Host ports to the receiver's Ethernet ports, host:device comma-separated (e.g. 5017:5017)",
-        cxxopts::value<std::string>());
-    agent_control::addMcpOption(options, "bd992_sim");
-}
-
-int runServe(::cli::Context& context) {
-    const common::ServeSchema& schema = bd992::bd992_serve_schema();
-    common::ServeOptions options;
-    options.schema = schema;
-    options.config = common::default_serve_config(schema);
-    if (context.has("config")) {
-        auto config = common::load_serve_config(schema, context.stringOr("config", ""));
-        if (!config) {
-            return ::cli::kFailure;
-        }
-        options.config = std::move(*config);
-    }
-    for (const char* key : {"timg", "flash", "symbols", "engine", "forward"}) {
-        if (context.has(key)) {
-            options.config.device[key] = context.stringOr(key, "");
-        }
-    }
-    options.config.stepped = options.config.stepped || context.flag("stepped");
-    if (const auto socket = agent_control::mcpSocketPath(context.args(), schema.app)) {
-        options.control_socket = *socket;
-        agent_control::installLogRing();
-    }
-
-    const std::string flash = options.config.device_value("flash");
-    const std::string timg = options.config.device_value("timg");
-    const std::string engine_text = options.config.device_value("engine");
-    const auto engine = bd992::parse_engine(engine_text.empty() ? "jit" : engine_text);
-    if ((timg.empty() && flash.empty()) || !engine) {
-        SPDLOG_ERROR(!engine ? "engine: not interp, block or jit"
-                             : "no .timg: --timg, or timg: in the config");
-        return ::cli::kFailure;
-    }
-
-    pub_sub::NodeIdentity identity(schema.app);
-    node_health::HealthReporter health(schema.app);
-    ::cli::installInterruptHandler();
-
-    std::unique_ptr<common::BoardServer> server;
-    try {
-        bd992::Bd992Options device;
-        device.timg = timg;
-        device.flash = flash;
-        const std::string symbols = options.config.device_value("symbols");
-        for (size_t start = 0; start < symbols.size();) {
-            const size_t comma = std::min(symbols.find(',', start), symbols.size());
-            if (comma > start) {
-                device.symbols.push_back(symbols.substr(start, comma - start));
-            }
-            start = comma + 1;
-        }
-        device.engine = *engine;
-        device.allow_write = context.flag("allow-write");
-        const auto forwards = host::net::parse_forwards(options.config.device_value("forward"));
-        if (!forwards) {
-            SPDLOG_ERROR("forward: not host:device port pairs, comma-separated");
-            return ::cli::kUsage;
-        }
-        device.forwards = *forwards;
-        server = std::make_unique<common::BoardServer>(options, std::make_unique<bd992::Bd992Served>(device));
-    } catch (const std::exception& e) {
-        SPDLOG_ERROR("{}", e.what());
-        return ::cli::kFailure;
-    }
-    server->run(
-        [&]() {
-            SPDLOG_INFO("[sim] bd992: {}, {} time", server->describe_ports(),
-                        server->options().config.stepped ? "stepped" : "real");
-            health.markReady();
-            if (!options.control_socket.empty()) {
-                agent_control::announceReady(options.control_socket);
-            }
-        },
-        [&]() { health.kick(); });
-    SPDLOG_INFO("[sim] stopping");
-    return ::cli::kOk;
-}
 
 // Core 0 alone, one instruction at a time through the interpreter, from the BootROM's hand-over: before each
 // instruction one line of pc, cpsr and r0-r14 in hex. The other core stays parked where the ROM left it, which is
@@ -223,7 +118,7 @@ void addRunOptions(cxxopts::Options& options) {
 int runRun(::cli::Context& context) {
     const std::string flash = context.stringOr("flash", "");
     const std::string timg = context.stringOr("timg", "");
-    const auto engine = bd992::parse_engine(context.stringOr("engine", "jit"));
+    const auto engine = common::parse_engine(context.stringOr("engine", "jit"));
     if ((timg.empty() && flash.empty()) || !engine) {
         std::fprintf(stderr, "sim run bd992: %s\n", timg.empty() ? "no .timg: --timg" : "engine: not interp, block or jit");
         return ::cli::kUsage;

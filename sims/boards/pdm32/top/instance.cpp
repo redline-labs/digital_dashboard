@@ -45,12 +45,10 @@ dbc_parser::Database load_dbc(const std::string& path) {
 }  // namespace
 
 bool ExternalCanNode::receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) {
-    (void)from;
-    log.push_back({now, frame, true});
-    logged_total++;
-    if (log.size() > kLogLimit) {
-        log.pop_front();
+    if (&from != pdm) {
+        return false;
     }
+    frames++;
     if (dbc) {
         if (const dbc_parser::Message* message = dbc_parser::findMessage(*dbc, frame.id, frame.isExtended)) {
             const auto payload = std::span<const uint8_t>(frame.data.data(), common::classic_payload_bytes(frame));
@@ -59,19 +57,7 @@ bool ExternalCanNode::receive(const common::CanFrame& frame, const common::CanNo
             }
         }
     }
-    if (on_frame) {
-        on_frame(frame, now);
-    }
-    return true;  // the tester acknowledges every frame
-}
-
-void ExternalCanNode::send(common::CanBus& bus, const common::CanFrame& frame, uint64_t now) {
-    log.push_back({now, frame, false});
-    logged_total++;
-    if (log.size() > kLogLimit) {
-        log.pop_front();
-    }
-    bus.send(*this, frame, now);
+    return true;
 }
 
 Instance::~Instance() = default;
@@ -126,7 +112,7 @@ Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(hc08::
     }
 
     can_node.dbc = &dbc;
-    can_node.tick_hz = m().cfg.tick_hz;
+    can_node.pdm = &*board.soc.mscan;
     board.can.attach(can_node);
 
     board.soc.cop->set_enabled(cfg.cop_enabled);

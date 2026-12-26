@@ -4,6 +4,8 @@
 
 #include <spdlog/fmt/fmt.h>
 
+#include "host/control.h"
+
 namespace sim::common {
 
 const Signals::Entry* Signals::find(std::string_view name) const {
@@ -18,13 +20,17 @@ std::optional<double> Signals::read(std::string_view name) const {
 
 std::optional<std::string> Signals::write(std::string_view name, const nlohmann::json& value) const {
     const Entry* const entry = find(name);
-    if (entry == nullptr || !entry->write) {
+    if (entry == nullptr) {
         return std::nullopt;
     }
-    if (!value.is_number()) {
+    if (!entry->write) {
+        return fmt::format("{}: can only be read", name);
+    }
+    const auto number = parse_number(value);
+    if (!number) {
         return fmt::format("{}: a number", name);
     }
-    const double v = value.get<double>();
+    const double v = *number;
     if (!(v >= entry->info.low && v <= entry->info.high)) {
         return fmt::format("{}: {} to {}{}{}", name, entry->info.low, entry->info.high,
                            entry->info.unit.empty() ? "" : " ", entry->info.unit);

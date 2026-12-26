@@ -11,44 +11,18 @@
 // hc08_engine_diff --engine-diff runs random instruction sequences on two engines and compares them after every step.
 #pragma once
 
-#include <cstdint>
-#include <optional>
-#include <string_view>
+#include "common/engine.h"
 
 namespace sim::hc08 {
 
-enum class CpuEngine : uint8_t { Interpreter, Block, Jit };
+using CpuEngine = common::Engine;
+using common::engine_name;
+using common::parse_engine;
 
 #if defined(__aarch64__) || defined(__x86_64__)
 inline constexpr CpuEngine kDefaultCpuEngine = CpuEngine::Jit;
 #else
 inline constexpr CpuEngine kDefaultCpuEngine = CpuEngine::Block;
 #endif
-
-inline const char* engine_name(CpuEngine engine) {
-    switch (engine) {
-        case CpuEngine::Interpreter:
-            return "interpreter";
-        case CpuEngine::Block:
-            return "block";
-        case CpuEngine::Jit:
-            return "jit";
-    }
-    return "?";
-}
-
-// "interp" / "interpreter", "block", "jit"
-inline std::optional<CpuEngine> parse_engine(std::string_view text) {
-    if (text == "interp" || text == "interpreter") {
-        return CpuEngine::Interpreter;
-    }
-    if (text == "block") {
-        return CpuEngine::Block;
-    }
-    if (text == "jit") {
-        return CpuEngine::Jit;
-    }
-    return std::nullopt;
-}
 
 }  // namespace sim::hc08

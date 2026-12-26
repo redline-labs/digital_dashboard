@@ -15,9 +15,10 @@
 #include <spdlog/spdlog.h>
 
 #include "can_frame.capnp.h"
+#include "host/hosted_board.h"
 #include "host/server.h"
 #include "images.h"
-#include "m150/top/served.h"
+#include "m150/top/spec.h"
 #include "pub_sub/can_frame.h"
 #include "pub_sub/session_manager.h"
 #include "pub_sub/zenoh_publisher.h"
@@ -55,7 +56,7 @@ int main(int argc, char** argv) {
     const std::string prefix = "test/m150_sim/p" + std::to_string(::getpid());
     using namespace sim::common;
     ServeOptions options;
-    options.schema = sim::m150::m150_serve_schema();
+    options.schema = serve_schema(sim::m150::kSpec);
     options.config = default_serve_config(options.schema);
     check(options.config.can[0].enabled && !options.config.can[1].enabled && !options.config.can[2].enabled,
           "CAN1 is on by default, CAN2 and CAN3 off");
@@ -77,9 +78,8 @@ int main(int argc, char** argv) {
         channel_name = m.getChannel();
     });
 
-    sim::m150::M150Options device;
-    device.image = image;
-    BoardServer server(options, std::make_unique<sim::m150::M150Served>(device));
+    BoardServer server(options,
+                       std::make_unique<HostedBoard>(sim::m150::kSpec, BoardSettings{.values = {{"image", image}}}));
     std::atomic<bool> ready{false};
     std::thread loop([&] { server.run([&] { ready = true; }); });
     while (!ready) {

@@ -2,7 +2,7 @@
 # (real time or stepped, agent calls on the simulation's thread), each CAN port
 # as a can::Channel bridged onto zenoh as can_bridge would bridge a real one, the
 # serve config, and the agent-method plumbing (control.h). A device plugs in as a
-# ServedBoard (served_board.h).
+# BoardSpec (board.h).
 add_library(sim_host STATIC
     candump.cpp
     control.cpp

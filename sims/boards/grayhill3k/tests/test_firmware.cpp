@@ -9,7 +9,8 @@
 #include <nlohmann/json.hpp>
 
 #include "agent_control/dispatcher.h"
-#include "grayhill3k/top/served.h"
+#include "grayhill3k/top/spec.h"
+#include "host/hosted_board.h"
 #include "images.h"
 #include "mctest/test.h"
 
@@ -219,10 +220,8 @@ TEST(keypad_without_an_eeprom_stays_quiet_or_boots_but_never_faults) {
 
 TEST(keypad_through_the_agent_methods) {
     NEED_IMAGES();
-    grayhill3k::KeypadOptions options;
-    options.flash = kFlash.value();
-    options.eeprom = kEeprom.value();
-    grayhill3k::KeypadServed device(options);
+    common::HostedBoard device(grayhill3k::kSpec,
+                               {.values = {{"flash", kFlash.value()}, {"eeprom", kEeprom.value()}}});
     agent_control::Dispatcher dispatcher("grayhill3k_sim");
     device.register_methods(dispatcher, common::ServerHooks{});
     const auto call = [&](const std::string& method, const json& params = json::object()) {
@@ -248,7 +247,7 @@ TEST(keypad_through_the_agent_methods) {
     const json received = call("can.recv");
     for (const json& f : received["frames"]) {
         const auto id = f["id"].get<uint32_t>();
-        reports += f["from_keypad"].get<bool>() && id > 0x180 && id < 0x200 ? 1u : 0u;
+        reports += f["from_device"].get<bool>() && id > 0x180 && id < 0x200 ? 1u : 0u;
     }
     CHECK(reports >= 2);
 

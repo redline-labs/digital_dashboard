@@ -1,10 +1,7 @@
 // The M150 as the shared debugger sees it (host/debug/target.h): the e200's registers and memory by effective address
 // (through the MMU, as the core sees them now), decoding from the engines' own decoder, the machine's pc and data
 // watches, single steps through the interpreter, the PowerPC stack's back chain, snapshots of the core, memories and
-// devices, symbols from the image's ELF files, and the board's own names:
-//
-//   can1.bit_rate  can1.sent  can1.received      a CAN port's controller (can1..can3: FlexCAN A..C)
-//   interrupts  waiting                          interrupts taken since power-on; whether the core sleeps
+// devices, symbols from the image's ELF files, and the board's signals (board/signals.h).
 #pragma once
 
 #include "host/debug/target.h"
@@ -14,8 +11,7 @@ namespace sim::m150 {
 
 class M150Target final : public common::DebugTarget {
    public:
-    M150Target(Board& board, common::Symbols symbols) : b_(board), symbols_(std::move(symbols)) {
-    }
+    M150Target(Board& board, common::Symbols symbols);
 
     std::string cpu() const override {
         return "e200";
@@ -57,7 +53,6 @@ class M150Target final : public common::DebugTarget {
     const common::Symbols& symbols() const override {
         return symbols_;
     }
-    std::optional<double> read_device_name(const std::string& name, std::string& error) override;
 
    private:
     std::optional<uint32_t> word(uint32_t ea);

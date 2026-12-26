@@ -3,6 +3,7 @@
 // `sim list --json` are all made from it.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string>
@@ -30,11 +31,57 @@ struct Signal {
     std::string (*write)(Device& device, size_t which, double value) = nullptr;
     double low = 0;
     double high = 0;
+    // Null: every device of the board has it. Otherwise whether this one does (a keypad with fewer keys).
+    bool (*present)(const Device& device, size_t which) = nullptr;
 
     constexpr SignalInfo info() const {
         return {name, unit, write != nullptr, low, high};
     }
 };
+
+// "out[" 7 "].v": the name of one of a row, made at compile time and kept where a Signal can point to it.
+struct IndexedName {
+    std::array<char, 32> text{};
+    size_t size = 0;
+
+    constexpr IndexedName() = default;
+    constexpr IndexedName(std::string_view before, size_t index, std::string_view after = {}) {
+        const auto put = [this](std::string_view s) {
+            std::ranges::copy(s, text.begin() + std::ptrdiff_t(size));
+            size += s.size();
+        };
+        std::array<char, 20> digits{};
+        size_t at = digits.size();
+        do {
+            digits[--at] = char('0' + index % 10);
+            index /= 10;
+        } while (index != 0);
+        put(before);
+        put({digits.data() + at, digits.size() - at});
+        put(after);
+    }
+    constexpr std::string_view view() const {
+        return {text.data(), size};
+    }
+};
+// before[1]after .. before[N]after, counted from `first`.
+template <size_t N>
+constexpr std::array<IndexedName, N> indexed_names(std::string_view before, std::string_view after, size_t first = 1) {
+    std::array<IndexedName, N> out{};
+    for (size_t k = 0; k < N; k++) {
+        out[k] = IndexedName(before, first + k, after);
+    }
+    return out;
+}
+
+// Tables one after the other.
+template <class Device, size_t... N>
+constexpr std::array<Signal<Device>, (N + ...)> joined(const std::array<Signal<Device>, N>&... tables) {
+    std::array<Signal<Device>, (N + ...)> all{};
+    auto at = all.begin();
+    ((at = std::ranges::copy(tables, at).out), ...);
+    return all;
+}
 
 template <class Device, size_t N>
 constexpr std::array<SignalInfo, N> signal_infos(const std::array<Signal<Device>, N>& table) {

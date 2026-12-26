@@ -19,11 +19,13 @@
 #include <nlohmann/json.hpp>
 
 #include "common/can_bus.h"
+#include "common/engine.h"
 #include "common/signal.h"
 #include "common/timed.h"
 #include "host/control.h"
 #include "host/debug/symbols.h"
 #include "host/debug/target.h"
+#include "host/ports.h"
 
 namespace sim::common {
 
@@ -32,6 +34,7 @@ struct BoardOption {
     std::string_view key;
     std::string_view help;
     bool required = false;
+    std::string_view fallback{};  // its value when it is not given
 };
 
 struct BoardCanPort {
@@ -47,6 +50,9 @@ struct BoardSettings {
     std::string value(const std::string& key) const {
         const auto it = values.find(key);
         return it == values.end() ? std::string() : it->second;
+    }
+    std::optional<Engine> engine() const {
+        return parse_engine(value("engine"));
     }
     std::vector<std::string> symbol_files() const {
         return split_paths(value("symbols"));
@@ -71,8 +77,7 @@ class Board {
 
     // The CPU to the debugger. reset() on it is a power-on of the whole board.
     virtual DebugTarget& target() = 0;
-    // As `status` names it.
-    virtual std::string engine() const = 0;
+    virtual Engine engine() const = 0;
     virtual void add_timed(std::shared_ptr<Timed> device) = 0;
 
     // The ports are numbered as in the BoardSpec.
@@ -86,6 +91,14 @@ class Board {
     virtual void send_serial(size_t port, std::span<const uint8_t> bytes) {
         (void)port;
         (void)bytes;
+    }
+
+    // Its text, if it prints any: `console` answers with it.
+    virtual const Console* console() const {
+        return nullptr;
+    }
+    // After every slice of time: work that belongs to the host's side (an Ethernet cable).
+    virtual void after_run() {
     }
 
     // What `status` says beside what it says of every board.
@@ -110,6 +123,8 @@ struct BoardSpec {
     std::span<const SignalInfo> signals;
     // The board with its images in, powered on. Throws SettingsError, or std::runtime_error saying what failed.
     std::unique_ptr<Board> (*make)(const BoardSettings& settings);
+    // For whoever drives it, an agent above all: what its options, signals and methods do not say of themselves.
+    std::string_view notes{};
 
     std::string app() const {
         return std::string(name) + "_sim";
@@ -139,12 +154,18 @@ constexpr bool board_is_sound(const BoardSpec& spec) {
                 return false;
             }
         }
+        if (option.required && !option.fallback.empty()) {
+            return false;
+        }
     }
     return !spec.name.empty() && !spec.summary.empty() && spec.make != nullptr && !spec.options.empty() &&
            once(spec.options, [](const BoardOption& o) { return o.key; }) &&
            once(spec.can, [](const BoardCanPort& p) { return p.name; }) &&
            once(spec.serial, [](std::string_view name) { return name; });
 }
+
+// The settings with what was not given at its default.
+BoardSettings with_defaults(const BoardSpec& spec, BoardSettings settings);
 
 // The board, once its settings are seen to be complete, with the firmware's C loaded if a symbol file has it. Throws as
 // BoardSpec::make does.

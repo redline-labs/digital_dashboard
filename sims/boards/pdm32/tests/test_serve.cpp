@@ -21,8 +21,9 @@
 #include "pub_sub/session_manager.h"
 #include "pub_sub/zenoh_publisher.h"
 #include "pub_sub/zenoh_subscriber.h"
+#include "host/hosted_board.h"
 #include "host/server.h"
-#include "pdm32/top/served.h"
+#include "pdm32/top/spec.h"
 
 namespace {
 
@@ -58,7 +59,7 @@ int main(int argc, char** argv) {
     using namespace sim::gz60;
     using namespace sim::pdm32;
     ServeOptions options;
-    options.schema = pdm32_serve_schema();
+    options.schema = serve_schema(sim::pdm32::kSpec);
     options.config = default_serve_config(options.schema);
     options.config.can[0].bridge.rxKey = prefix + "/rx";
     options.config.can[0].bridge.txKey = prefix + "/tx";
@@ -74,7 +75,7 @@ int main(int argc, char** argv) {
         channel_name = message.getChannel();
     });
 
-    BoardServer server(options, std::make_unique<Pdm32Served>(pdm32_session_options(options.config, false)));
+    BoardServer server(options, std::make_unique<HostedBoard>(sim::pdm32::kSpec, BoardSettings{.values = options.config.device}));
     std::atomic<bool> ready{false};
     std::thread loop([&] { server.run([&] { ready = true; }); });
     while (!ready) {
@@ -115,7 +116,7 @@ int main(int argc, char** argv) {
             server.dispatcher().handleLine(R"({"jsonrpc":"2.0","id":1,"method":"can.recv","params":{"id":291}})"));
         const auto& frames = reply["result"]["frames"];
         check(frames.size() == 1, "a frame on the tx topic reached the PDM's bus once");
-        check(frames.size() == 1 && frames[0]["data"] == "01A0" && frames[0]["from_pdm"] == false,
+        check(frames.size() == 1 && frames[0]["data"] == "01A0" && frames[0]["from_device"] == false,
               "with its payload, from outside");
     }
 

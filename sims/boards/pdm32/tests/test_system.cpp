@@ -6,7 +6,9 @@
 #include "mctest/test.h"
 #include "pdm32/top/instance.h"
 #include "pdm32/top/scenario.h"
-#include "pdm32/top/sim_session.h"
+#include "host/debug/session.h"
+#include "pdm32/top/instance.h"
+#include "pdm32/top/target.h"
 
 using namespace sim;
 using namespace sim::hc08;
@@ -71,7 +73,7 @@ TEST(system_cut_runs_equal_one_run) {
     cut->run_until_seconds(1.5);
     CHECK_EQ(cut->m().cpu.cycles, whole->m().cpu.cycles);
     CHECK(std::memcmp(cut->m().mem.bytes.data(), whole->m().mem.bytes.data(), 0x10000) == 0);
-    CHECK_EQ(cut->can_node.logged_total, whole->can_node.logged_total);
+    CHECK_EQ(cut->can_node.frames, whole->can_node.frames);
 }
 
 TEST(system_interpreter_and_block_engine_agree) {
@@ -102,7 +104,7 @@ TEST(system_interpreter_and_jit_agree) {
         CHECK_EQ(a->m().cpu.cycles, b->m().cpu.cycles);
         CHECK_EQ(a->m().cpu.pc, b->m().cpu.pc);
         CHECK(std::memcmp(a->m().mem.bytes.data(), b->m().mem.bytes.data(), 0x10000) == 0);
-        CHECK_EQ(a->can_node.logged_total, b->can_node.logged_total);
+        CHECK_EQ(a->can_node.frames, b->can_node.frames);
     }
     if (b->m().jit() != nullptr) {
         CHECK(b->m().jit()->stats.blocks_run > 1000);
@@ -130,20 +132,17 @@ TEST(system_snapshot_restore_replays_identically) {
         mctest::skip("no firmware image");
         return;
     }
-    Scenario s = load_scenario(kScenario);
-    SessionOptions o;
-    o.instance = instance_config_for(s, sim::pdm32::test::firmware_hex());
-    o.scenario = s;
-    SimSession session(o);
+    auto in = make();
+    DebugSession session(in->target());
     session.run_until(1.8);
     session.snapshot("before_short");
     session.run_until(2.6);
-    const uint64_t cycles = session.instance().m().cpu.cycles;
-    const uint8_t status = session.instance().m().mem.bytes[0x0293];
+    const uint64_t cycles = in->m().cpu.cycles;
+    const uint8_t status = in->m().mem.bytes[0x0293];
     CHECK((status & 0x02) != 0);
     CHECK(session.restore("before_short"));
-    CHECK_EQ(session.instance().m().mem.bytes[0x0293] & 0x0F, 1);
+    CHECK_EQ(in->m().mem.bytes[0x0293] & 0x0F, 1);
     session.run_until(2.6);
-    CHECK_EQ(session.instance().m().cpu.cycles, cycles);
-    CHECK_EQ(session.instance().m().mem.bytes[0x0293], status);
+    CHECK_EQ(in->m().cpu.cycles, cycles);
+    CHECK_EQ(in->m().mem.bytes[0x0293], status);
 }

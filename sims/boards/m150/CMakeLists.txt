@@ -10,7 +10,7 @@
 #            devices and hardware functions (the source of truth, maintained
 #            here; tests/test_topology.cpp keeps it consistent)
 #   plant/   what is wired to the connectors
-#   top/     the whole system: instance, session, the agent methods, serve
+#   top/     the whole system: the debug target, and the board as the host takes it (spec.h)
 
 add_library(m150_topology STATIC
     board/topology/topology.cpp
@@ -22,16 +22,21 @@ target_include_directories(m150_topology PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 add_library(m150_board STATIC board/m150.cpp)
 target_link_libraries(m150_board PUBLIC m150_topology mpc55xx)
 
-add_library(m150_top STATIC top/served.cpp top/target.cpp)
+add_library(m150_top STATIC top/spec.cpp top/target.cpp)
 target_link_libraries(m150_top PUBLIC m150_board sim_host)
 
 # Its part of the `sim` executable (sims/app).
-add_library(m150_verbs STATIC verbs.cpp)
-target_link_libraries(m150_verbs PUBLIC m150_top core cli node_health zenoh_pub_sub)
+add_library(m150_verbs INTERFACE)
+target_link_libraries(m150_verbs INTERFACE m150_top sim_host_verbs)
 
 add_executable(m150_test_topology tests/test_topology.cpp)
 target_link_libraries(m150_test_topology PRIVATE m150_topology mctest)
 add_project_test(TARGET m150_test_topology LABELS m150 unit)
+
+# The board as the host takes it, running a few instructions written in the test: no image needed.
+add_executable(m150_test_board tests/test_board.cpp)
+target_link_libraries(m150_test_board PRIVATE m150_top mctest)
+add_project_test(TARGET m150_test_board LABELS m150 unit)
 
 # An image built outside the tree (a kernel and an M1 application: the research
 # tree's emu/m150_mvp builds one). The boot test skips without it.

@@ -2,9 +2,8 @@
 // the firmware.
 #include "firmware_path.h"
 #include "mctest/test.h"
-#include "pdm32/top/methods.h"
-#include "pdm32/top/scenario.h"
-#include "pdm32/top/sim_session.h"
+#include "host/hosted_board.h"
+#include "pdm32/top/spec.h"
 
 #include <stdexcept>
 
@@ -16,17 +15,14 @@ using namespace sim::pdm32;
 namespace {
 
 struct Rig {
-    std::unique_ptr<SimSession> session;
+    HostedBoard board{kSpec,
+                      {.values = {{"firmware", sim::pdm32::test::firmware_hex()},
+                                  {"scenario", std::string(PDM32_SCENARIO_DIR) + "/short_output.json"}}}};
     agent_control::Dispatcher d{"pdm32_sim"};
     int id = 0;
 
     Rig() {
-        Scenario s = load_scenario(std::string(PDM32_SCENARIO_DIR) + "/short_output.json");
-        SessionOptions o;
-        o.instance = instance_config_for(s, sim::pdm32::test::firmware_hex());
-        o.scenario = s;
-        session = std::make_unique<SimSession>(o);
-        register_methods(d, *session, ServerHooks{});
+        board.register_methods(d, ServerHooks{});
     }
 
     json call(const std::string& method, json params = json::object()) {

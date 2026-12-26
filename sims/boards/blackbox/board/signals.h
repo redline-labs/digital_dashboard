@@ -2,7 +2,6 @@
 // ports. The analog inputs come from the wiring table.
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string>
@@ -60,31 +59,30 @@ constexpr Signal port_register(std::string_view name, size_t address) {
             .which = address};
 }
 
-inline constexpr auto kSignals = [] {
-    constexpr auto kOthers = std::to_array<Signal>({
-        pwm_hz("gate[1].pwm.hz", 1),
-        pwm_duty("gate[1].pwm.duty", 1),
-        pwm_hz("gate[2].pwm.hz", 2),
-        pwm_duty("gate[2].pwm.duty", 2),
-        {"can.bit_rate", "bit/s", [](Blackbox& box, size_t) { return double(box.soc.can->bit_rate(0)); }},
-        {"can.sent", "", [](Blackbox& box, size_t) { return double(box.soc.can->frames_sent(0)); }},
-        {"can.received", "", [](Blackbox& box, size_t) { return double(box.soc.can->frames_received(0)); }},
-        {"can.missed", "", [](Blackbox& box, size_t) { return double(box.soc.can->frames_missed(0)); }},
-        port_register("P2_IN", 0xFF84),
-        port_register("P5_IN", 0xFF8A),
-        port_register("P6_IN", 0xFF8C),
-        port_register("P10_IN", 0xFF94),
-        port_register("P2_OUT", 0xFFA6),
-        port_register("P6_OUT", 0xFFAE),
-        port_register("P10_OUT", 0xFFB6),
-    });
-    std::array<Signal, kAnalogInputs.size() + kOthers.size()> all{};
-    for (size_t k = 0; k < kAnalogInputs.size(); k++) {
-        all[k] = analog_signal(k);
+inline constexpr auto kAnalogSignals = [] {
+    std::array<Signal, kAnalogInputs.size()> out{};
+    for (size_t k = 0; k < out.size(); k++) {
+        out[k] = analog_signal(k);
     }
-    std::ranges::copy(kOthers, all.begin() + kAnalogInputs.size());
-    return all;
+    return out;
 }();
+inline constexpr auto kSignals = common::joined(kAnalogSignals, std::to_array<Signal>({
+    pwm_hz("gate[1].pwm.hz", 1),
+    pwm_duty("gate[1].pwm.duty", 1),
+    pwm_hz("gate[2].pwm.hz", 2),
+    pwm_duty("gate[2].pwm.duty", 2),
+    {"can.bit_rate", "bit/s", [](Blackbox& box, size_t) { return double(box.soc.can->bit_rate(0)); }},
+    {"can.sent", "", [](Blackbox& box, size_t) { return double(box.soc.can->frames_sent(0)); }},
+    {"can.received", "", [](Blackbox& box, size_t) { return double(box.soc.can->frames_received(0)); }},
+    {"can.missed", "", [](Blackbox& box, size_t) { return double(box.soc.can->frames_missed(0)); }},
+    port_register("P2_IN", 0xFF84),
+    port_register("P5_IN", 0xFF8A),
+    port_register("P6_IN", 0xFF8C),
+    port_register("P10_IN", 0xFF94),
+    port_register("P2_OUT", 0xFFA6),
+    port_register("P6_OUT", 0xFFAE),
+    port_register("P10_OUT", 0xFFB6),
+}));
 static_assert(common::signals_are_sound(kSignals));
 
 }  // namespace sim::blackbox

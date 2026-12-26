@@ -135,6 +135,15 @@ class DebugTarget {
     void set_source(Source source) {
         source_ = std::make_unique<const Source>(std::move(source));
     }
+    // "UpdateOutputs+$12", or the line of the firmware's C.
+    std::string where(uint64_t pc) const {
+        if (source_ != nullptr) {
+            if (std::string line = source_->where(pc); !line.empty()) {
+                return line;
+            }
+        }
+        return symbols().describe(pc, address_digits());
+    }
     // A hash of the firmware's code, to tell its C from another's; "": not checked.
     virtual std::string firmware() const {
         return {};

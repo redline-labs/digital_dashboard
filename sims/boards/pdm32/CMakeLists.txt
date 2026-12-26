@@ -14,8 +14,8 @@ set(PDM_FIRMWARE_HEX "$ENV{HOME}/src/motec/MoTeC/PDM Manager/1.9/pdm.hex"
 #   plant/   the loads and sources outside the connector
 #   config/  the flash images the bootloader would hold: configuration,
 #            current calibration, factory data
-#   top/     the whole system: instance, session, scenarios, stimulus,
-#            debugger, the agent methods, and the device as sims/host serves it
+#   top/     the whole system: instance, scenarios, stimulus, the debug
+#            target, and the board as the host takes it (spec.h)
 # config/ on its own: the unit's formats (CRC, layout, calibration), which
 # tools/pdm_flash_dump uses without the emulator.
 add_library(pdm32_config STATIC
@@ -34,11 +34,9 @@ add_library(pdm32_sim_core STATIC
     board/wiring.cpp
     plant/loads.cpp
     top/instance.cpp
-    top/methods.cpp
     top/probe.cpp
     top/scenario.cpp
-    top/served.cpp
-    top/sim_session.cpp
+    top/spec.cpp
     top/stimulus.cpp
     top/target.cpp
 )
@@ -62,7 +60,7 @@ target_link_libraries(pdm32_sim_core
 
 # Its part of the `sim` executable (sims/app).
 add_library(pdm32_verbs STATIC verbs.cpp)
-target_link_libraries(pdm32_verbs PUBLIC pdm32_sim_core sim_host core cli node_health zenoh_pub_sub)
+target_link_libraries(pdm32_verbs PUBLIC pdm32_sim_core sim_host_verbs core cli)
 
 # ---------------------------------------------------------------------- tests
 
@@ -77,6 +75,12 @@ target_link_libraries(pdm32_test_board PRIVATE pdm32_sim_core mctest)
 # flat_env.h: the flat memory map the HC08 tests run programs in.
 target_include_directories(pdm32_test_board PRIVATE ${CMAKE_SOURCE_DIR}/sims/cpu/hc08/tests)
 add_project_test(TARGET pdm32_test_board LABELS pdm32 unit ARGS ${_pdm32_firmware})
+
+# The board as the host takes it, running a few instructions written in the test: no firmware needed.
+add_executable(pdm32_test_spec tests/test_spec.cpp)
+target_link_libraries(pdm32_test_spec PRIVATE pdm32_sim_core mctest)
+target_compile_definitions(pdm32_test_spec PRIVATE PDM32_SCENARIO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/scenarios")
+add_project_test(TARGET pdm32_test_spec LABELS pdm32 unit)
 
 # The firmware running on the whole system: the delivery scenario, the agent
 # methods. Skips without the firmware image.

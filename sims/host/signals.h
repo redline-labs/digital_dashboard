@@ -21,6 +21,9 @@ class Signals {
     template <class Device, size_t N>
     Signals(Device& device, const std::array<Signal<Device>, N>& table) {
         for (const Signal<Device>& s : table) {
+            if (s.present != nullptr && !s.present(device, s.which)) {
+                continue;
+            }
             Entry entry{s.info(), [&device, s] { return s.read(device, s.which); }, {}};
             if (s.write != nullptr) {
                 entry.write = [&device, s](double value) { return s.write(device, s.which, value); };
@@ -31,7 +34,8 @@ class Signals {
 
     // Nothing if there is no such signal.
     std::optional<double> read(std::string_view name) const;
-    // "" when done, else what is wrong; nothing if there is no such signal, or it cannot be set.
+    // The value as any number is given (host/control.h parse_number). "" when done, else what is
+    // wrong; nothing if there is no such signal.
     std::optional<std::string> write(std::string_view name, const nlohmann::json& value) const;
 
     // {name: value} of those that can be set

@@ -1,7 +1,7 @@
 // Every board `sim` can run, and what it can do with each: one row per verb and board, "serve pdm32".
 //
 // A row is a cli::Verb whose name is both words, so libs/cli does the help, the typos and the exit codes as for any
-// other tool; join_board() makes one word of the two on the command line. A board adds its kVerbs (its verbs.h) here.
+// other tool; join_board() makes one word of the two on the command line. A board adds its kSpec and its kVerbs (its verbs.h) here.
 #pragma once
 
 #include <algorithm>
@@ -18,22 +18,8 @@
 
 namespace sim::app {
 
-struct Board {
-    std::string_view name;
-    std::string_view summary;
-    const common::BoardSpec* spec = nullptr;  // null: a board that is not yet described by one
-};
-constexpr Board described(const common::BoardSpec& spec) {
-    return {spec.name, spec.summary, &spec};
-}
-
-inline constexpr std::array kBoards{
-    Board{"pdm32", "A MoTeC PDM32 running its own firmware"},
-    Board{"m150", "A MoTeC M150 running an image built outside the tree"},
-    Board{"grayhill3k", "A Grayhill 3K CANopen keypad running a real one's firmware"},
-    Board{"bd992", "A Trimble BD992 GNSS receiver running a .timg kept outside the tree"},
-    described(blackbox::kSpec),
-};
+inline constexpr std::array<const common::BoardSpec*, 5> kBoards{&pdm32::kSpec, &m150::kSpec, &grayhill3k::kSpec,
+                                                                &bd992::kSpec, &blackbox::kSpec};
 
 template <size_t... N>
 constexpr auto concat(const std::array<cli::Verb, N>&... tables) {
@@ -66,9 +52,10 @@ constexpr bool is_board_verb(std::string_view word) {
 
 // Every row names a board in the table, once, and every board can be served and run.
 static_assert(std::ranges::all_of(kBoardVerbs, [](const cli::Verb& row) {
-    return std::ranges::count(kBoards, board_of(row.name), &Board::name) == 1 &&
+    return std::ranges::count(kBoards, board_of(row.name), &common::BoardSpec::name) == 1 &&
            std::ranges::count(kBoardVerbs, row.name, &cli::Verb::name) == 1;
 }));
-static_assert(std::ranges::all_of(kBoards, [](const Board& b) { return has_row("serve", b.name) && has_row("run", b.name); }));
+static_assert(std::ranges::all_of(
+    kBoards, [](const common::BoardSpec* b) { return has_row("serve", b->name) && has_row("run", b->name); }));
 
 }  // namespace sim::app

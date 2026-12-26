@@ -1,15 +1,11 @@
 // The PDM as the shared debugger sees it (host/debug/target.h): the CPU08's registers and memory, decoding from the
 // engines' own tables, the machine's pc and data watches, single steps, the stack heuristic, snapshots of the whole
-// instance, and the PDM's own names:
+// instance, and names beside the PDM's signals (top/signals.h):
 //
-//   battery                   battery volts
-//   out[N].pin .v .i .tj .shutdown .load .status   output N (1-32): gate, volts, amps, junction degC, thermal
-//                             shutdown, load ohms (inf: open), firmware status byte
-//   in[N].v  in[N].raw        input N (1-23): connector volts; the firmware's reading (0.2 V/bit)
 //   can:SIGNAL  can_age:SIGNAL   the latest decoded value of a DBC signal from the PDM's stream; its age in seconds
-//   DEVICE.REG                a device register without side effects (mscan.CTFLG, tim1.TSC, adc.ADRL, ...)
+//   DEVICE.REG                   a device register without side effects (mscan.CTFLG, tim1.TSC, adc.ADRL, ...)
 //
-// Settable: in[N].v (a number, or "open"), out[N].load ("open", "short", "lamp:R", ohms), battery.
+// in[N].v can also be set to "open", and out[N].load to "open", "short" or "lamp:R".
 #pragma once
 
 #include "host/debug/target.h"
@@ -19,8 +15,7 @@ namespace sim::pdm32 {
 
 class Pdm32Target final : public common::DebugTarget {
    public:
-    explicit Pdm32Target(Instance& instance) : in_(instance) {
-    }
+    explicit Pdm32Target(Instance& instance);
 
     std::string cpu() const override {
         return "hc08";

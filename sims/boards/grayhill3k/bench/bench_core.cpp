@@ -10,7 +10,7 @@
 #include <spdlog/spdlog.h>
 
 #include "avr/jit.h"
-#include "grayhill3k/top/served.h"
+#include "grayhill3k/top/spec.h"
 
 using namespace sim;
 

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <span>
 
+#include <spdlog/spdlog.h>
+
 #include "common/time.h"
 #include "helpers/hex.h"
 
@@ -135,6 +137,28 @@ std::vector<uint8_t> ByteLog::since(uint64_t position) const {
     const uint64_t first = total_ - bytes_.size();
     const uint64_t from = std::clamp(position, first, total_);
     return {bytes_.begin() + std::ptrdiff_t(from - first), bytes_.end()};
+}
+
+// ---------------------------------------------------------------------------------------------- the console
+
+void Console::put(const std::string& port, uint8_t byte) {
+    std::string& line = open_[port];
+    if (byte >= 0x20 && byte < 0x7F) {
+        line += char(byte);
+    }
+    if ((byte != '\n' || line.empty()) && line.size() < kLineLimit) {
+        return;
+    }
+    lines_.push_back(port.empty() ? line : port + ": " + line);
+    line.clear();
+    SPDLOG_INFO("[{}] {}", device_, lines_.back());
+    if (lines_.size() > kLines) {
+        lines_.pop_front();
+    }
+}
+
+std::vector<std::string> Console::last(size_t lines) const {
+    return {lines_.end() - std::ptrdiff_t(std::min(lines, lines_.size())), lines_.end()};
 }
 
 }  // namespace sim::common

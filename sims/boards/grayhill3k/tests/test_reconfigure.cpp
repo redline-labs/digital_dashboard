@@ -16,7 +16,7 @@
 #include "canopen/eds_parser.h"
 #include "canopen/sdo.h"
 #include "common/files.h"
-#include "grayhill3k/top/served.h"
+#include "grayhill3k/top/spec.h"
 #include "images.h"
 #include "mctest/test.h"
 #include "reconfigure_apply.h"

@@ -1,10 +1,11 @@
 // The outside world at a board's connectors, the same for every board: the CAN ports with the log of what passed on
-// them, and what a serial port sent; and the agent methods for both.
+// them, what a serial port sent, and the lines of a console; and the agent methods for CAN.
 #pragma once
 
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -81,6 +82,24 @@ class ByteLog {
     size_t limit_;
     std::deque<uint8_t> bytes_;
     uint64_t total_ = 0;
+};
+
+// The lines a device prints on its serial ports, each also in the simulator's log.
+class Console {
+   public:
+    // `device` goes before a line in the log.
+    explicit Console(std::string device) : device_(std::move(device)) {
+    }
+    // A byte of the port named `port`, or of the only one if that is empty. What cannot be printed is left out.
+    void put(const std::string& port, uint8_t byte);
+    std::vector<std::string> last(size_t lines) const;
+
+   private:
+    static constexpr size_t kLines = 200;
+    static constexpr size_t kLineLimit = 4096;  // for a port that sends no text, and so no end of line
+    std::string device_;
+    std::map<std::string, std::string> open_;  // by port: the line so far
+    std::deque<std::string> lines_;
 };
 
 }  // namespace sim::common

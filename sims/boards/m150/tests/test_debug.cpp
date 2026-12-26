@@ -9,9 +9,10 @@
 #include <nlohmann/json.hpp>
 
 #include "agent_control/dispatcher.h"
+#include "host/hosted_board.h"
 #include "images.h"
 #include "mctest/test.h"
-#include "m150/top/served.h"
+#include "m150/top/spec.h"
 
 using json = nlohmann::json;
 
@@ -20,7 +21,7 @@ namespace {
 const mctest::Option kSymbols{"symbols", "the image's ELF files, comma-separated (kernel, application)"};
 
 struct Fixture {
-    std::unique_ptr<sim::m150::M150Served> device;
+    std::unique_ptr<sim::common::HostedBoard> device;
     agent_control::Dispatcher dispatcher{"m150_sim"};
     int id = 0;
 
@@ -30,11 +31,8 @@ struct Fixture {
         if (image.empty() || symbols.empty()) {
             return false;
         }
-        sim::m150::M150Options o;
-        o.image = image;
-        o.symbols = sim::common::split_paths(symbols);
-        o.engine = sim::e200::Engine::Jit;
-        device = std::make_unique<sim::m150::M150Served>(o);
+        device = std::make_unique<sim::common::HostedBoard>(
+            sim::m150::kSpec, sim::common::BoardSettings{.values = {{"image", image}, {"symbols", symbols}}});
         device->register_methods(dispatcher, sim::common::ServerHooks{});  // stepped: run is the agent's
         return true;
     }

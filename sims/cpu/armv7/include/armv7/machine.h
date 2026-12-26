@@ -37,6 +37,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/engine.h"
 #include "armv7/cpu.h"
 #include "armv7/cpu_state.h"
 #include "armv7/isa.h"
@@ -87,7 +88,9 @@ struct SoftTlb {
 
 // Interpreter: decodes as it goes. Block: a decode cache by physical page. Jit: the host's own code (armv7/jit.h),
 // or the block engine on a host it has no translator for.
-enum class Engine : uint8_t { Interpreter, Block, Jit };
+using common::Engine;
+using common::engine_name;
+using common::parse_engine;
 
 struct MachineConfig {
     unsigned cores = 1;

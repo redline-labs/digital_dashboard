@@ -32,12 +32,7 @@ std::vector<std::string> split_and(const std::string& text) {
 }  // namespace
 
 std::string Debugger::where(uint64_t pc) const {
-    if (t_.source() != nullptr) {
-        if (std::string line = t_.source()->where(pc); !line.empty()) {
-            return line;
-        }
-    }
-    return t_.symbols().describe(pc, t_.address_digits());
+    return t_.where(pc);
 }
 
 std::string Debugger::hex(uint64_t address) const {

@@ -3,6 +3,7 @@
 #include <fstream>
 #include <regex>
 
+#include "bd992/board/signals.h"
 #include "armv7/isa.h"
 #include "common/time.h"
 
@@ -14,7 +15,6 @@ using armv7::CpuState;
 using armv7::Op;
 
 const std::regex kGpr(R"(^r([0-9]|1[0-5])$)");
-const std::regex kPort(R"(^can([01])\.(bit_rate|sent|received)$)");
 
 struct Saved {
     armv7::Machine::Snapshot machine;
@@ -44,6 +44,10 @@ uint32_t named_register(const CpuState& s, const std::string& name, bool* found)
 
 CpuState& Bd992Target::state() const {
     return b_.soc.machine.core(core_).state;
+}
+
+Bd992Target::Bd992Target(Board& board, common::Symbols symbols) : b_(board), symbols_(std::move(symbols)) {
+    set_signals(common::Signals(b_, kSignals));
 }
 
 double Bd992Target::seconds() const {
@@ -338,31 +342,18 @@ bool Bd992Target::write_profile(const std::string& path, std::string& error) con
 }
 
 std::optional<double> Bd992Target::read_device_name(const std::string& name, std::string& error) {
-    (void)error;
-    std::smatch m;
-    if (std::regex_match(name, m, kPort)) {
-        const auto& can = *b_.soc.can[size_t(std::stoi(m[1].str()))];
-        const std::string field = m[2];
-        if (field == "bit_rate") {
-            return can.bit_rate();
-        }
-        return double(field == "sent" ? can.frames_sent() : can.frames_received());
-    }
     if (name == "core") {
         return core_;
-    }
-    if (name == "pl_configured") {
-        return b_.soc.devcfg->pl_configured() ? 1.0 : 0.0;
     }
     if (name == "waiting") {
         return b_.soc.machine.core(core_).waiting ? 1.0 : 0.0;
     }
-    return std::nullopt;
+    return DebugTarget::read_device_name(name, error);
 }
 
 std::optional<std::string> Bd992Target::write_device_name(const std::string& name, const nlohmann::json& value) {
     if (name != "core") {
-        return std::nullopt;
+        return DebugTarget::write_device_name(name, value);
     }
     if (!value.is_number_unsigned() || value.get<uint64_t>() >= zynq7000::kCores) {
         return std::string("core: 0 or 1");

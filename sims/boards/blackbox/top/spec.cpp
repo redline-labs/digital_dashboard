@@ -29,12 +29,12 @@ BlackboxBoard::BlackboxBoard(const common::BoardSettings& settings)
     : eeprom_out_(settings.value("eeprom-out")),
       box_(make_blackbox({.dump = settings.value("dump"),
                           .eeprom = settings.value("eeprom"),
-                          .engine = c166::parse_engine(settings.value("engine")).value_or(c166::kDefaultEngine)})),
+                          .engine = settings.engine().value_or(c166::kDefaultEngine)})),
       target_(*box_, common::load_symbols(settings.symbol_files())) {
 }
 
-std::string BlackboxBoard::engine() const {
-    return std::string(c166::engine_name(box_->soc.m.cfg.engine));
+common::Engine BlackboxBoard::engine() const {
+    return box_->soc.m.cfg.engine;
 }
 
 void BlackboxBoard::add_timed(std::shared_ptr<common::Timed> device) {

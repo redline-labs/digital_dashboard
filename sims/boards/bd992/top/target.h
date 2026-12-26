@@ -5,10 +5,9 @@
 // Return addresses walk the frame-pointer chain an A32 function built with frame pointers keeps ({fp, lr} pushed,
 // fp pointing at the saved lr), each one kept only when the instruction before it is a call.
 //
-// The board's own names:
-//   core                               the selected core (write 0 or 1 to select)
-//   can0.bit_rate  can0.sent  can0.received   (can0, can1: the PS CAN controllers)
-//   pl_configured  waiting             whether devcfg has configured the PL; whether the selected core sleeps
+// Beside the board's signals (board/signals.h), two names follow the selection:
+//   core      the selected core (write 0 or 1 to select)
+//   waiting   whether it sleeps
 #pragma once
 
 #include <memory>
@@ -21,8 +20,7 @@ namespace sim::bd992 {
 
 class Bd992Target final : public common::DebugTarget {
    public:
-    Bd992Target(Board& board, common::Symbols symbols) : b_(board), symbols_(std::move(symbols)) {
-    }
+    Bd992Target(Board& board, common::Symbols symbols);
 
     unsigned selected() const {
         return core_;

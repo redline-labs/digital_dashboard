@@ -14,7 +14,8 @@
 #include "agent_control/dispatcher.h"
 #include "atmega32c1/registers.h"
 #include "avr/assembler.h"
-#include "grayhill3k/top/served.h"
+#include "grayhill3k/top/spec.h"
+#include "host/hosted_board.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -257,10 +258,8 @@ TEST(board_images_that_are_none) {
 TEST(board_agent_methods) {
     const auto image = idle_image();
     const TempFile flash("methods.bin", std::string(image.begin(), image.end()));
-    KeypadOptions options;
-    options.flash = flash.path;
-    options.variant = "12";
-    KeypadServed device(options);
+    common::HostedBoard device(kSpec, {.values = {{"flash", flash.path}, {"variant", "12"}}});
+    Keypad& keypad = dynamic_cast<KeypadBoard&>(device.board()).keypad();
     agent_control::Dispatcher dispatcher("grayhill3k_sim");
     device.register_methods(dispatcher, common::ServerHooks{});
     const auto call = [&](const std::string& method, const json& params) {
@@ -268,6 +267,8 @@ TEST(board_agent_methods) {
             json{{"jsonrpc", "2.0"}, {"id", 1}, {"method", method}, {"params", params}}.dump()));
     };
     CHECK_EQ(call("status", json::object())["result"]["variant"].get<std::string>(), std::string("12"));
+    common::HostedBoard unnamed(kSpec, {.values = {{"flash", flash.path}}});
+    CHECK_EQ(dynamic_cast<KeypadBoard&>(unnamed.board()).keypad().panel->wiring().keys, 15u);
     CHECK_EQ(call("keys", json::object())["result"]["keys"].get<int>(), 12);
     CHECK(call("key.set", {{"key", 12}, {"pressed", true}})["result"]["pressed"] == json::array({12}));
     CHECK_EQ(call("leds", json::object())["result"]["indicators"].size(), 12u);
@@ -290,18 +291,23 @@ TEST(board_agent_methods) {
     // names, through the shared debugger
     CHECK_EQ(call("read", {{"names", {"key[12]"}}})["result"].dump().find("error"), std::string::npos);
     std::string error;
-    KeypadTarget target(device.keypad(), {});
+    KeypadTarget target(keypad, {});
     CHECK_EQ(target.read_device_name("key[12]", error).value_or(-1), 1.0);
     CHECK_EQ(target.read_device_name("led[12].3", error).value_or(-1), 0.0);
     CHECK_EQ(target.read_device_name("TCNT1", error).value_or(-1), 0.0);
     CHECK(!target.read_device_name("nothing", error) && error.empty());
     for (const char* name : {"key[0]", "key[13]", "led[1]", "led[1].4", "led[13].1", "led[1].12"}) {
-        error.clear();
-        CHECK(!target.read_device_name(name, error) && !error.empty());
+        CHECK(!target.read_device_name(name, error));
+        CHECK(call("read", {{"names", {name}}})["result"].dump().find("error") != std::string::npos);
     }
     CHECK_EQ(target.write_device_name("key[12]", 0).value_or("?"), std::string());
-    CHECK(!device.keypad().panel->key(11));
+    CHECK(!keypad.panel->key(11));
     CHECK(!target.write_device_name("key[12]", "down").value_or("").empty());
+    CHECK(!target.write_device_name("key[12]", 2).value_or("").empty());
+    CHECK(!target.write_device_name("key[13]", 1));
+    CHECK_EQ(target.write_device_name("led[1].1", 1).value_or("?"), std::string("led[1].1: can only be read"));
+    // a board of 12 keys lists 12, though the table has 20
+    CHECK_EQ(call("io", json::object())["result"].size(), 12u + 36u + 6u);
     CHECK(!target.write_device_name("key[", 1));
 
     // memory: the flash reads by byte, the data space and the EEPROM at their places, nothing in between

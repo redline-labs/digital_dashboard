@@ -1,26 +1,27 @@
 #include "pdm32/top/target.h"
 
-#include <charconv>
-#include <cmath>
+#include <algorithm>
+#include <array>
 #include <regex>
+#include <stdexcept>
 
 #include "common/time.h"
 #include "dbc_parser/decode.h"
 #include "hc08/disasm.h"
 #include "host/control.h"
+#include "pdm32/top/signals.h"
 
 namespace sim::pdm32 {
 
 namespace {
 
-const std::regex kIndexed(R"(^(out|in)\[(\d+)\]\.(\w+)$)");
 const std::regex kDeviceRegister(R"(^([a-z][a-z0-9]*)\.([A-Za-z0-9]+)$)");
 
-// The digits of an indexed name, or 0 (out of every range) when they overflow.
-size_t index_of(const std::string& digits) {
-    size_t n = 0;
-    const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), n);
-    return ec == std::errc() && end == digits.data() + digits.size() ? n : 0;
+// Which of a row's names `name` is.
+template <size_t N>
+std::optional<size_t> index_in(const std::array<common::IndexedName, N>& names, const std::string& name) {
+    const auto it = std::ranges::find(names, name, &common::IndexedName::view);
+    return it == names.end() ? std::nullopt : std::optional(size_t(it - names.begin()));
 }
 
 // Everything a snapshot holds: the machine and the world around it.
@@ -32,6 +33,10 @@ struct Saved {
 };
 
 }  // namespace
+
+Pdm32Target::Pdm32Target(Instance& instance) : in_(instance) {
+    set_signals(common::Signals(in_, kSignals));
+}
 
 double Pdm32Target::seconds() const {
     return in_.m().seconds();
@@ -241,54 +246,8 @@ void Pdm32Target::restore(const std::any& snapshot) {
 
 std::optional<double> Pdm32Target::read_device_name(const std::string& name, std::string& error) {
     hc08::Machine& m = in_.m();
-    if (name == "battery") {
-        return in_.board.battery();
-    }
-
-    std::smatch mt;
-    if (std::regex_match(name, mt, kIndexed)) {
-        const bool output = mt[1] == "out";
-        const size_t n = index_of(mt[2]);
-        const std::string field = mt[3];
-        const size_t count = output ? Pdm32Board::kOutputs : Pdm32Board::kInputs;
-        if (n < 1 || n > count) {
-            error = name + ": index out of range 1.." + std::to_string(count);
-            return std::nullopt;
-        }
-        const size_t k = n - 1;
-        if (output) {
-            const HiSideSwitch& sw = in_.board.output(k);
-            if (field == "pin") {
-                return in_.board.gate(k) ? 1.0 : 0.0;
-            }
-            if (field == "v") {
-                return sw.output_voltage();
-            }
-            if (field == "i") {
-                return sw.current();
-            }
-            if (field == "tj") {
-                return sw.junction_temperature();
-            }
-            if (field == "shutdown") {
-                return sw.thermal_shutdown() ? 1.0 : 0.0;
-            }
-            if (field == "load") {
-                return in_.board.load(k);
-            }
-            if (field == "status") {
-                return m.mem.bytes[0x0293 + k];
-            }
-        } else {
-            if (field == "v") {
-                return in_.board.input_voltage(k);
-            }
-            if (field == "raw") {
-                return m.mem.bytes[0x01E4 + k];
-            }
-        }
-        error = name + ": unknown field '" + field + "'";
-        return std::nullopt;
+    if (const auto signal = DebugTarget::read_device_name(name, error)) {
+        return signal;
     }
 
     if (name.rfind("can:", 0) == 0 || name.rfind("can_age:", 0) == 0) {
@@ -306,6 +265,7 @@ std::optional<double> Pdm32Target::read_device_name(const std::string& name, std
         return it->second.value;
     }
 
+    std::smatch mt;
     if (std::regex_match(name, mt, kDeviceRegister)) {
         if (auto* dev = dynamic_cast<hc08::Periph*>(m.find(mt[1].str()))) {
             for (const hc08::DeviceRegister& r : dev->registers()) {
@@ -322,48 +282,28 @@ std::optional<double> Pdm32Target::read_device_name(const std::string& name, std
 }
 
 std::optional<std::string> Pdm32Target::write_device_name(const std::string& name, const nlohmann::json& value) {
-    if (name == "battery") {
-        const auto v = common::parse_number(value);
-        if (!v) {
-            return "battery: expected volts";
-        }
-        in_.harness.battery_v = *v;
-        in_.stimulus->apply();
-        return "";
-    }
-
-    std::smatch mt;
-    if (std::regex_match(name, mt, kIndexed)) {
-        const bool output = mt[1] == "out";
-        const size_t n = index_of(mt[2]);
-        const std::string field = mt[3];
-        if (output && field == "load" && n >= 1 && n <= Pdm32Board::kOutputs) {
+    if (value.is_string()) {
+        if (const auto output = index_in(kLoadNames, name)) {
             try {
-                const std::string text =
-                    value.is_string() ? value.get<std::string>() : std::to_string(value.get<double>());
-                in_.harness.loads[n - 1] = plant::parse_load(text);
-            } catch (const std::exception& e) {
+                in_.harness.loads[*output] = plant::parse_load(value.get<std::string>());
+            } catch (const std::runtime_error& e) {
                 return std::string(e.what());
             }
             in_.stimulus->apply();
             return "";
         }
-        if (!output && field == "v" && n >= 1 && n <= Pdm32Board::kInputs) {
-            plant::InputSource& src = in_.harness.inputs[n - 1];
-            if (value.is_string() && value.get<std::string>() == "open") {
-                src.open = true;
-            } else if (const auto v = common::parse_number(value)) {
-                src.open = false;
-                src.volts = *v;
-            } else {
-                return name + ": expected volts or \"open\"";
+        if (const auto input = index_in(kInputNames, name)) {
+            if (value == "open") {
+                in_.harness.inputs[*input].open = true;
+                in_.stimulus->apply();
+                return "";
             }
-            in_.stimulus->apply();
-            return "";
+            if (!common::parse_number(value)) {
+                return name + ": volts, or \"open\"";
+            }
         }
-        return name + ": not settable (in[N].v, out[N].load)";
     }
-    return std::nullopt;
+    return DebugTarget::write_device_name(name, value);
 }
 
 }  // namespace sim::pdm32

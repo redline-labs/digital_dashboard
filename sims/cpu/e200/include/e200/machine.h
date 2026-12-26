@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/engine.h"
 #include "common/mmio.h"
 #include "common/timed.h"
 #include "e200/cpu.h"
@@ -54,7 +55,9 @@ struct SoftTlb {
 };
 static_assert(sizeof(SoftTlbEntry) == 16);
 
-enum class Engine : uint8_t { Interpreter, Block, Jit };
+using common::Engine;
+using common::engine_name;
+using common::parse_engine;
 
 struct MachineConfig {
     uint64_t core_hz = 125'000'000;

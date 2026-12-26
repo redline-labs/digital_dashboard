@@ -5,19 +5,19 @@
 #
 # Layers, each including only those below it:
 #   board/   the board: its wiring, per variant, as constexpr tables, and what the pins mean
-#   top/     the whole system: the debug target, the agent methods, serve
+#   top/     the whole system: the debug target, and the board as the host takes it (spec.h)
 
 add_library(grayhill3k_board STATIC board/keypad.cpp)
 # Included as "grayhill3k/board/keypad.h".
 target_include_directories(grayhill3k_board PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(grayhill3k_board PUBLIC atmega32c1)
 
-add_library(grayhill3k_top STATIC top/served.cpp top/target.cpp)
+add_library(grayhill3k_top STATIC top/spec.cpp top/target.cpp)
 target_link_libraries(grayhill3k_top PUBLIC grayhill3k_board sim_host)
 
 # Its part of the `sim` executable (sims/app).
-add_library(grayhill3k_verbs STATIC verbs.cpp)
-target_link_libraries(grayhill3k_verbs PUBLIC grayhill3k_top core cli node_health zenoh_pub_sub)
+add_library(grayhill3k_verbs INTERFACE)
+target_link_libraries(grayhill3k_verbs INTERFACE grayhill3k_top sim_host_verbs)
 
 # The board with small programs assembled in the tests: no image needed.
 add_executable(grayhill3k_test_board tests/test_board.cpp)

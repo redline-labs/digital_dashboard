@@ -24,23 +24,21 @@ void add_list_options(cxxopts::Options&) {
 
 int run_list(cli::Context& context) {
     nlohmann::json boards = nlohmann::json::array();
-    for (const sim::app::Board& board : sim::app::kBoards) {
+    for (const sim::common::BoardSpec* const board : sim::app::kBoards) {
         nlohmann::json verbs = nlohmann::json::array();
         std::string text;
         for (const cli::Verb& row : sim::app::kBoardVerbs) {
-            if (sim::app::board_of(row.name) == board.name) {
+            if (sim::app::board_of(row.name) == board->name) {
                 verbs.push_back(sim::app::verb_of(row.name));
                 text += (text.empty() ? "" : ", ") + std::string(sim::app::verb_of(row.name));
             }
         }
         if (context.json()) {
-            nlohmann::json row = board.spec != nullptr
-                                     ? sim::common::to_json(*board.spec)
-                                     : nlohmann::json{{"board", board.name}, {"summary", board.summary}};
+            nlohmann::json row = sim::common::to_json(*board);
             row["verbs"] = verbs;
             boards.push_back(std::move(row));
         } else {
-            cli::out("{:<11} {} ({})", board.name, board.summary, text);
+            cli::out("{:<11} {} ({})", board->name, board->summary, text);
         }
     }
     if (context.json()) {
@@ -58,9 +56,9 @@ int main(int argc, char** argv) {
     std::vector<std::string> args = sim::app::join_board({argv, argv + argc});
     if (const std::string_view verb = sim::app::verb_without_board(args); !verb.empty()) {
         cli::out("Usage: sim {} BOARD [options]\n\nBoards:", verb);
-        for (const sim::app::Board& board : sim::app::kBoards) {
-            if (sim::app::has_row(verb, board.name)) {
-                cli::out("  {:<11} {}", board.name, board.summary);
+        for (const sim::common::BoardSpec* const board : sim::app::kBoards) {
+            if (sim::app::has_row(verb, board->name)) {
+                cli::out("  {:<11} {}", board->name, board->summary);
             }
         }
         const bool asked = std::ranges::any_of(args, [](const std::string& arg) {

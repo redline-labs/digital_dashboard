@@ -1,11 +1,9 @@
 // One simulated PDM32 with what is wired to it: the board (GZ60 + firmware + flash images), the plant harness, the
-// stimulus, an outside CAN node (a tester / bridge) with the decoded data stream, the symbols and the DBC.
-//. SimSession drives one; the scenario runner and the tests do too.
+// stimulus, an outside CAN node that decodes the data stream, the symbols and the DBC. `sim serve` drives one through
+// top/spec.h; the scenario runner and the tests do too.
 #pragma once
 
 #include <cstdint>
-#include <deque>
-#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -34,27 +32,15 @@ struct InstanceConfig {
 std::string default_symbols_path();
 std::string default_dbc_path();
 
-// The outside world's CAN interface on the PDM's bus: logs every frame, keeps the latest decoded value of every DBC
-// signal, and can send frames to the PDM.
+// A listener on the PDM's bus: acknowledges what the PDM sends, and keeps the latest value of every DBC signal in it.
 class ExternalCanNode final : public common::CanNode {
    public:
-    struct Logged {
-        uint64_t t;
-        common::CanFrame frame;
-        bool from_pdm;
-    };
-
-    static constexpr size_t kLogLimit = 200'000;
-
     const dbc_parser::Database* dbc = nullptr;
-    uint64_t tick_hz = 32'000'000;
-    std::function<void(const common::CanFrame&, uint64_t)> on_frame;  // a bridge to the world outside
+    const common::CanNode* pdm = nullptr;  // whose frames those are: an agent may send the same identifiers
 
     bool receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) override;
-    void send(common::CanBus& bus, const common::CanFrame& frame, uint64_t now);
 
-    std::deque<Logged> log;
-    uint64_t logged_total = 0;  // frames ever logged (the log's first entry is number logged_total - log.size())
+    uint64_t frames = 0;  // from the PDM
 
     struct Value {
         double value;

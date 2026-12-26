@@ -5,6 +5,7 @@
 
 #include "atmega32c1/registers.h"
 #include "common/time.h"
+#include "grayhill3k/board/signals.h"
 
 namespace sim::grayhill3k {
 
@@ -20,21 +21,6 @@ std::optional<size_t> general_register(const std::string& name) {
     size_t n = 0;
     const auto [end, error] = std::from_chars(name.data() + 1, name.data() + name.size(), n);
     return error == std::errc{} && end == name.data() + name.size() && n < 32 ? std::optional(n) : std::nullopt;
-}
-
-// "key[7]" with prefix "key[": 7, and what follows the bracket
-std::optional<std::pair<size_t, std::string>> indexed(const std::string& name, std::string_view prefix) {
-    if (!name.starts_with(prefix)) {
-        return std::nullopt;
-    }
-    size_t n = 0;
-    const char* const begin = name.data() + prefix.size();
-    const char* const last = name.data() + name.size();
-    const auto [end, error] = std::from_chars(begin, last, n);
-    if (error != std::errc{} || end == last || *end != ']') {
-        return std::nullopt;
-    }
-    return std::pair{n, std::string(end + 1, last)};
 }
 
 common::TargetStop from(const avr::Stop& stop) {
@@ -271,41 +257,13 @@ void KeypadTarget::restore(const std::any& snapshot) {
     k_.soc.m.restore(std::any_cast<const avr::Machine::Snapshot&>(snapshot));
 }
 
+KeypadTarget::KeypadTarget(Keypad& keypad, common::Symbols symbols) : k_(keypad), symbols_(std::move(symbols)) {
+    set_signals(common::Signals(k_, kSignals));
+}
+
 std::optional<double> KeypadTarget::read_device_name(const std::string& name, std::string& error) {
-    const Panel& panel = *k_.panel;
-    const size_t keys = panel.wiring().keys;
-    if (const auto key = indexed(name, "key["); key && key->second.empty()) {
-        if (key->first < 1 || key->first > keys) {
-            error = name + ": the keys are 1 to " + std::to_string(keys);
-            return std::nullopt;
-        }
-        return panel.key(key->first - 1) ? 1.0 : 0.0;
-    }
-    if (const auto led = indexed(name, "led[")) {
-        const std::string& rest = led->second;
-        if (led->first < 1 || led->first > keys || rest.size() != 2 || rest[0] != '.' || rest[1] < '1' || rest[1] > '3') {
-            error = name + ": led[1].1 to led[" + std::to_string(keys) + "].3";
-            return std::nullopt;
-        }
-        return panel.lit(led->first - 1, size_t(rest[1] - '1')) ? 1.0 : 0.0;
-    }
-    if (name == "indicator_brightness") {
-        return panel.indicator_brightness();
-    }
-    if (name == "backlight") {
-        return panel.backlight();
-    }
-    if (name == "can.bit_rate") {
-        return k_.soc.can->bit_rate();
-    }
-    if (name == "can.sent") {
-        return double(k_.soc.can->frames_sent());
-    }
-    if (name == "can.received") {
-        return double(k_.soc.can->frames_received());
-    }
-    if (name == "can.missed") {
-        return double(k_.soc.can->frames_missed());
+    if (const auto signal = DebugTarget::read_device_name(name, error)) {
+        return signal;
     }
     for (const mcu::NamedRegister& r : mcu::kRegisterNames) {
         if (r.name == name) {
@@ -317,22 +275,6 @@ std::optional<double> KeypadTarget::read_device_name(const std::string& name, st
         }
     }
     return std::nullopt;
-}
-
-std::optional<std::string> KeypadTarget::write_device_name(const std::string& name, const nlohmann::json& value) {
-    const auto key = indexed(name, "key[");
-    if (!key || !key->second.empty()) {
-        return std::nullopt;
-    }
-    const size_t keys = k_.panel->wiring().keys;
-    if (key->first < 1 || key->first > keys) {
-        return name + ": the keys are 1 to " + std::to_string(keys);
-    }
-    if (!value.is_boolean() && !value.is_number()) {
-        return name + ": 1 (pressed) or 0";
-    }
-    k_.panel->set_key(key->first - 1, value.is_boolean() ? value.get<bool>() : value.get<double>() != 0);
-    return std::string{};
 }
 
 }  // namespace sim::grayhill3k

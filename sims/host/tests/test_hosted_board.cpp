@@ -45,6 +45,9 @@ constexpr std::array kSignals{kVolts, kCount};
 static_assert(signals_are_sound(kSignals));
 static_assert(!signals_are_sound(std::array{kCount, kCount}), "a name twice");
 static_assert(!signals_are_sound(std::array{S{}}), "no name");
+static_assert(IndexedName("out[", 7, "].v").view() == "out[7].v" && IndexedName("key", 120).view() == "key120" &&
+              IndexedName("", 0).view() == "0");
+static_assert(indexed_names<3>("can", ".sent")[2].view() == "can3.sent" && joined(kSignals, std::array{kCount}).size() == 3);
 static_assert(!signals_are_sound(std::array{S{.name = "x", .unit = ""}}), "cannot be read");
 static_assert(!signals_are_sound(std::array{S{.name = "x", .unit = "", .read = kVolts.read, .write = kVolts.write}}),
               "can be set, to nothing");
@@ -95,7 +98,7 @@ class MadeUp final : public Board {
     Device device;
     Target cpu{device};
     DebugTarget& target() override { return cpu; }
-    std::string engine() const override { return "block"; }
+    Engine engine() const override { return Engine::Block; }
     void add_timed(std::shared_ptr<Timed>) override {}
     CanBus& can_bus(size_t port) override { return device.buses[port]; }
     CanStatus can_status(size_t port) const override {
@@ -115,11 +118,11 @@ std::unique_ptr<Board> make_made_up(const BoardSettings& settings) {
     return std::make_unique<MadeUp>();
 }
 
-constexpr std::array kOptions{BoardOption{"image", "The image", true}, BoardOption{"note", "Anything"}};
+constexpr std::array kOptions{BoardOption{"image", "The image", true}, BoardOption{"note", "Anything", false, "none"}};
 constexpr std::array kPorts{BoardCanPort{"CAN1", "can0"}, BoardCanPort{"CAN2", ""}};
 constexpr std::array<std::string_view, 2> kSerial{"A", "B"};
 constexpr auto kInfos = signal_infos(kSignals);
-constexpr BoardSpec kTwoPorts{"madeup", "A board made up here", kOptions, kPorts, kSerial, kInfos, make_made_up};
+constexpr BoardSpec kTwoPorts{"madeup", "A board made up here", kOptions, kPorts, kSerial, kInfos, make_made_up, "Made up."};
 constexpr BoardSpec kOnePort{"single", "One with less on it", kOptions, std::span(kPorts).first(1), {}, {}, make_made_up};
 static_assert(board_is_sound(kTwoPorts) && board_is_sound(kOnePort));
 
@@ -129,7 +132,10 @@ constexpr BoardSpec with_options(std::span<const BoardOption> options) {
     return spec;
 }
 constexpr std::array kTwice{BoardOption{"image", ""}, BoardOption{"image", ""}};
+constexpr std::array kPointlessDefault{BoardOption{"image", "", true, "x"}};
+constexpr std::array kOnlyOptional{BoardOption{"extra", "Not needed"}};
 constexpr std::array kHostsOwn{BoardOption{"engine", ""}};
+static_assert(!board_is_sound(with_options(kPointlessDefault)), "required, and has a default");
 static_assert(!board_is_sound(with_options(kTwice)) && !board_is_sound(with_options(kHostsOwn)) &&
               !board_is_sound(with_options({})));
 
@@ -194,6 +200,7 @@ TEST(settings_that_make_no_board) {
     for (const char* engine : {"", "interp", "interpreter", "block", "jit"}) {
         CHECK_EQ(refusal<SettingsError>({{"image", "x"}, {"engine", engine}}), "");
     }
+    make_board(with_options(kOnlyOptional), {});  // throws if it were needed
 }
 
 TEST(the_config_takes_the_options_as_keys) {
@@ -216,9 +223,10 @@ TEST(signals_within_their_range) {
     CHECK(s.write("supply.v", 20.001) == "supply.v: 0 to 20 V");
     CHECK(s.write("supply.v", -0.001) == "supply.v: 0 to 20 V");
     CHECK(s.write("supply.v", std::numeric_limits<double>::quiet_NaN()) == "supply.v: 0 to 20 V");
-    CHECK(s.write("supply.v", "12") == "supply.v: a number");
+    CHECK(s.write("supply.v", "12") == "" && s.read("supply.v") == 12.0 && s.write("supply.v", 20) == "");
+    CHECK(s.write("supply.v", "12 V") == "supply.v: a number" && s.write("supply.v", "") == "supply.v: a number");
     CHECK(s.write("supply.v", nullptr) == "supply.v: a number");
-    CHECK(!s.write("count", 1) && !s.write("nothing", 1));
+    CHECK(s.write("count", 1) == "count: can only be read" && !s.write("nothing", 1));
     CHECK(s.read("supply.v") == 20.0);
     h.made_up().device.stuck = true;
     CHECK(s.write("supply.v", 5) == "supply.v: it is stuck");
@@ -230,6 +238,47 @@ TEST(signals_within_their_range) {
     CHECK_EQ(s.inputs(), (json{{"supply.v", 20.0}}));
     // the debugger's names are the same ones
     CHECK_EQ(h.result("read", {{"names", {"supply.v", "count"}}})["values"], (json{{"supply.v", 20.0}, {"count", 7.0}}));
+}
+
+TEST(a_signal_only_some_have) {
+    Device with;
+    Device without;
+    without.volts = 0;
+    constexpr S kSome{.name = "some", .unit = "", .read = kVolts.read,
+                      .present = [](const Device& d, size_t) { return d.volts > 0; }};
+    const std::array table{kSome, kCount};
+    CHECK(Signals(with, table).read("some") == 12.0);
+    const Signals none(without, table);
+    CHECK(!none.read("some") && none.list().size() == 1 && none.read("count") == 7.0);
+}
+
+TEST(a_switch_is_set_with_true_or_false) {
+    Hosted h;
+    const Signals& s = h.board.board().target().signals();
+    CHECK(s.write("supply.v", true) == "" && s.read("supply.v") == 1.0);
+    CHECK(s.write("supply.v", false) == "" && s.read("supply.v") == 0.0);
+}
+
+TEST(a_console_has_the_last_lines) {
+    Console console("madeup");
+    const auto print = [&](const std::string& port, std::string_view text) {
+        for (const char c : text) {
+            console.put(port, uint8_t(c));
+        }
+    };
+    using Lines = std::vector<std::string>;
+    print("", "one\r\n\n\x01two\nthr");
+    CHECK(console.last(50) == (Lines{"one", "two"}));
+    print("uart1", "x\n");
+    print("", "ee\n");
+    CHECK(console.last(2) == (Lines{"uart1: x", "three"}));
+    CHECK(console.last(0).empty());
+    print("", std::string(5000, '.'));  // never ends
+    CHECK_EQ(console.last(1)[0].size(), 4096u);
+    for (int k = 0; k < 300; k++) {
+        print("", "a\n");
+    }
+    CHECK_EQ(console.last(1000).size(), 200u);
 }
 
 TEST(frames_on_the_right_port) {
@@ -284,10 +333,17 @@ TEST(a_serial_port_from_any_place) {
     CHECK_EQ(h.result("serial")["next"], 0);
     CHECK_EQ(h.result("serial.send", {{"data", "5001"}})["bytes"], 2);
     CHECK(h.made_up().device.received[0] == (std::vector<uint8_t>{0x50, 0x01}) && h.made_up().device.received[1].empty());
+    CHECK_EQ(h.result("status")["serial_bytes"], (json{{"A", 0}, {"B", 4}}));
+    // taken from the board after every slice of time, asked for or not; and `status` counts what a step sent
+    h.made_up().device.sent[0] = {5};
+    h.board.run_until(0.001);
+    CHECK(h.made_up().device.sent[0].empty());
+    h.made_up().device.sent[0] = {6};
+    CHECK_EQ(h.result("status")["serial_bytes"]["A"], 2);
     CHECK(h.refused("serial", {{"port", "C"}}));
     CHECK(h.refused("serial.send", {{"port", "C"}, {"data", "00"}}));
     CHECK(h.refused("serial.send", {{"data", ""}}) && h.refused("serial.send", {{"data", "5"}}) &&
-          h.refused("serial.send", {{"data", std::string(2 * 4097, '0')}}));
+          h.refused("serial.send", {{"data", std::string(2 * 65537, '0')}}));
 }
 
 TEST(a_full_log_forgets_the_oldest) {
@@ -307,7 +363,7 @@ TEST(status_and_what_it_runs) {
     CHECK_EQ(status["can"], (json::array({{{"port", "CAN1"}, {"bit_rate", 500'000}, {"sent", 1}, {"received", 2}, {"missed", 3}},
                                          {{"port", "CAN2"}, {"bit_rate", 250'000}, {"sent", 4}, {"received", 5}}})));
     CHECK(status["own"] == true && status["engine"] == "block");
-    CHECK_EQ(two.board.info(), (json{{"image", "x"}, {"note", ""}, {"engine", "block"}, {"symbol_files", json::array()}}));
+    CHECK_EQ(two.board.info(), (json{{"image", "x"}, {"note", "none"}, {"engine", "block"}, {"symbol_files", json::array()}}));
     CHECK(two.board.can_bitrate(1) == 250'000 && two.board.can_bitrate(2) == 0);
     two.call("reset");
     CHECK_EQ(two.made_up().cpu.resets, 1);
@@ -324,4 +380,5 @@ TEST(the_list_says_what_a_board_takes) {
     CHECK_EQ(spec["options"][0], (json{{"key", "image"}, {"help", "The image"}, {"required", true}}));
     CHECK_EQ(spec["can"][1], (json{{"port", "CAN2"}, {"bus", ""}}));
     CHECK_EQ(spec["signals"][0]["high"], 20.0);
+    CHECK_EQ(spec["notes"], "Made up.");
 }

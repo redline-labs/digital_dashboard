@@ -5,6 +5,7 @@
 //   io                     every named signal with its value, unit and range (`read` and `set` take the names)
 //   can.send, can.recv     host/ports.h
 //   serial, serial.send    if it has a serial port
+//   console                if it prints text
 //
 // beside the debugger's (host/debug/methods.h) and the board's own.
 #pragma once
@@ -32,6 +33,9 @@ class HostedBoard final : public ServedBoard {
 
     Board& board() {
         return *board_;
+    }
+    DebugSession& debug() {
+        return session_;
     }
 
     double seconds() const override;

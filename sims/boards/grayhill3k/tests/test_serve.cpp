@@ -17,7 +17,8 @@
 #include <spdlog/spdlog.h>
 
 #include "can_frame.capnp.h"
-#include "grayhill3k/top/served.h"
+#include "grayhill3k/top/spec.h"
+#include "host/hosted_board.h"
 #include "host/server.h"
 #include "images.h"
 #include "pub_sub/can_frame.h"
@@ -69,7 +70,7 @@ int main(int argc, char** argv) {
     const std::string prefix = "test/grayhill3k_sim/p" + std::to_string(::getpid());
     using namespace sim::common;
     ServeOptions options;
-    options.schema = sim::grayhill3k::serve_schema();
+    options.schema = serve_schema(sim::grayhill3k::kSpec);
     options.config = default_serve_config(options.schema);
     check(options.config.can.size() == 1 && options.config.can[0].enabled, "the CAN port is on by default");
     options.config.can[0].bridge.rxKey = prefix + "/rx";
@@ -98,10 +99,9 @@ int main(int argc, char** argv) {
         return it != last.end() && it->first < 0x780 ? it->first - 0x700 : 0;
     };
 
-    sim::grayhill3k::KeypadOptions device;
-    device.flash = flash;
-    device.eeprom = eeprom;
-    BoardServer server(options, std::make_unique<sim::grayhill3k::KeypadServed>(device));
+    BoardServer server(options, std::make_unique<HostedBoard>(
+                                    sim::grayhill3k::kSpec,
+                                    BoardSettings{.values = {{"flash", flash}, {"eeprom", eeprom}}}));
     std::atomic<bool> ready{false};
     std::thread loop([&] { server.run([&] { ready = true; }); });
     check(wait_for([&] { return ready.load(); }, 5), "the server comes up");

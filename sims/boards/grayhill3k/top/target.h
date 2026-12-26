@@ -3,13 +3,7 @@
 //
 //   0x000000  flash, in bytes (so pc is in bytes)     0x800000  data space: r0-r31, I/O, SRAM     0x810000  EEPROM
 //
-// and the board's own names:
-//
-//   key[1].. key[N]                 1 while pressed; can be set
-//   led[1].1 .. led[N].3            an indicator, 1 while lit
-//   indicator_brightness  backlight  0 to 1
-//   can.bit_rate  can.sent  can.received  can.missed
-//   PORTB  TCNT1  CANGSTA ...       the MCU's registers
+// The names are the board's signals (board/signals.h) and the MCU's registers, PORTB, TCNT1, CANGSTA ...
 #pragma once
 
 #include "grayhill3k/board/keypad.h"
@@ -22,8 +16,7 @@ inline constexpr uint64_t kEepromBase = 0x810000;
 
 class KeypadTarget final : public common::DebugTarget {
    public:
-    KeypadTarget(Keypad& keypad, common::Symbols symbols) : k_(keypad), symbols_(std::move(symbols)) {
-    }
+    KeypadTarget(Keypad& keypad, common::Symbols symbols);
 
     std::string cpu() const override {
         return "avr";
@@ -69,7 +62,6 @@ class KeypadTarget final : public common::DebugTarget {
         return symbols_;
     }
     std::optional<double> read_device_name(const std::string& name, std::string& error) override;
-    std::optional<std::string> write_device_name(const std::string& name, const nlohmann::json& value) override;
 
    private:
     avr::Insn insn(uint32_t word) const;
