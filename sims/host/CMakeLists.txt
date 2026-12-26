@@ -6,8 +6,11 @@
 add_library(sim_host STATIC
     candump.cpp
     control.cpp
+    hosted_board.cpp
+    ports.cpp
     serve_config.cpp
     server.cpp
+    signals.cpp
     sim_channel.cpp
     debug/debugger.cpp
     debug/methods.cpp
@@ -33,6 +36,10 @@ target_link_libraries(sim_host
         yaml-cpp::yaml-cpp
 )
 
+# `sim serve` and `sim run` of a BoardSpec. Apart, so that a test of a board links no node.
+add_library(sim_host_verbs STATIC board_verbs.cpp)
+target_link_libraries(sim_host_verbs PUBLIC sim_host cli PRIVATE core node_health zenoh_pub_sub)
+
 # The CAN port as a can::Channel and the serve config, without a device.
 add_executable(sim_host_test_channel_config tests/test_sim_channel.cpp)
 target_link_libraries(sim_host_test_channel_config PRIVATE sim_host mctest)
@@ -46,6 +53,11 @@ add_project_test(TARGET sim_host_test_candump LABELS sim_host unit)
 add_executable(sim_host_test_source tests/test_source.cpp)
 target_link_libraries(sim_host_test_source PRIVATE sim_host mctest)
 add_project_test(TARGET sim_host_test_source LABELS sim_host unit)
+
+# What every board gets from its BoardSpec, over a board made up for it.
+add_executable(sim_host_test_hosted_board tests/test_hosted_board.cpp)
+target_link_libraries(sim_host_test_hosted_board PRIVATE sim_host mctest)
+add_project_test(TARGET sim_host_test_hosted_board LABELS sim_host unit)
 
 # A simulated device's Ethernet reaching the host: a gateway on a private subnet (ARP, DHCP, echo, TCP to the
 # device) and host ports forwarded through it. Workstation only, like everything under sims/.

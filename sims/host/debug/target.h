@@ -19,6 +19,7 @@
 
 #include "host/debug/source.h"
 #include "host/debug/symbols.h"
+#include "host/signals.h"
 
 namespace sim::common {
 
@@ -146,21 +147,29 @@ class DebugTarget {
         (void)size;
         return pointer;
     }
-    // The device's own names (host/debug/names.h lists the shared ones). Unknown: nullopt with `error` empty.
+    // The board's named signals (common/signal.h).
+    const Signals& signals() const {
+        return signals_;
+    }
+    // The device's own names (host/debug/names.h lists the shared ones): its signals, unless a target has others.
+    // Unknown: nullopt with `error` empty.
     virtual std::optional<double> read_device_name(const std::string& name, std::string& error) {
-        (void)name;
         (void)error;
-        return std::nullopt;
+        return signals_.read(name);
     }
     // Sets a device name: nullopt when the name is not the device's, "" when done, else the error.
     virtual std::optional<std::string> write_device_name(const std::string& name, const nlohmann::json& value) {
-        (void)name;
-        (void)value;
-        return std::nullopt;
+        return signals_.write(name, value);
+    }
+
+   protected:
+    void set_signals(Signals signals) {
+        signals_ = std::move(signals);
     }
 
    private:
     std::unique_ptr<const Source> source_;
+    Signals signals_;
 };
 
 }  // namespace sim::common
