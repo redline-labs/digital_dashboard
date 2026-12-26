@@ -541,6 +541,8 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     a board adds only its own names
   soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
                     atmega32c1, xc2300d (XC2331D)
+  peripherals/      on-die or soft IP more than one SoC carries: flexcan
+                    (FlexCAN2; a part is a constexpr Variant), ns16550
   decompile/        C from a core's code: Ghidra's decompiler (vendored
                     unmodified, no SLEIGH), fed P-code and constexpr tables
                     by the core. C166 only so far

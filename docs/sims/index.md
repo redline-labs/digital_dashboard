@@ -46,8 +46,8 @@ C, and the names, types and comments an agent or a person gives them. Only
 
 What the simulators are built from, for people adding a core, a SoC or a board.
 `sims/` is sorted by what a thing is: `common/` is what everything is wired
-from, `cpu/` holds the cores, `soc/` the fixed silicon around them, and
-`boards/` the products. A SoC or a board is never configured at run time; a
+from, `cpu/` holds the cores, `soc/` the fixed silicon around them,
+`peripherals/` what several SoCs share, and `boards/` the products. A SoC or a board is never configured at run time; a
 variant is a new type.
 
 | Library | Directory | What it is | Page |
@@ -63,6 +63,7 @@ variant is a new type.
 | `gz60` | `sims/soc/gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |
 | `atmega32c1` | `sims/soc/atmega32c1` | The ATmega32C1's modules around the AVR core: ports, timers, CAN, EEPROM, watchdog. | [atmega32c1](atmega32c1.html) |
 | `xc2300d` | `sims/soc/xc2300d` | The XC2331D's modules around the C166 core: ports, timers, capture, PWM, ADC, USIC, MultiCAN. | [xc2300d](xc2300d.html) |
+| `sim_flexcan` | `sims/peripherals/flexcan` | FlexCAN2, a CAN controller several SoCs carry: bus timing, arbitration, message buffers, error states, and faults of the wire. | [flexcan](flexcan.html) |
 | `mpc55xx` | `sims/soc/mpc55xx` | The MPC5554 around the e200 core: memory map, boot ROM's reset work, INTC, FlexCAN A-C, eSCI console, stubs. | [mpc55xx](mpc55xx.html) |
 | `zynq7000` | `sims/soc/zynq7000` | The Zynq-7010 around two A9 cores: memory map and OCM remap, the BootROM's work for a Quad-SPI boot, the GIC and MPCore timers, SLCR, UARTs, Quad-SPI, devcfg, I2C, GPIO, CAN, DMA and SD, stubs. | [zynq7000](zynq7000.html) |
 

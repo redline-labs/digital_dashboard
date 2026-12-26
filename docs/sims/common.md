@@ -52,7 +52,9 @@ means eight bytes on classic CAN, is not distinguished from 8.
 
 The bus is instantaneous: it hands a frame to every other node in the order they
 were attached. A controller that models bus time (arbitration, frame length,
-errors) does so on its own side.
+errors) does so on its own side. It asks the sender how its frames wait for the
+bus and whose error counter they count on (`sender_queue()`, `transmitter_of()`);
+only [flexcan](flexcan.html) does so far.
 
 ## Tests
 

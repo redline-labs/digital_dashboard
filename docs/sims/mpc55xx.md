@@ -23,18 +23,17 @@ reset vector after it.
 | Header | |
 | --- | --- |
 | `mpc55xx/soc.h` | `Mpc5554`: the modules, `load_flash`, `reset`/`bam_boot`. |
-| `mpc55xx/map.h` | The memory map with the modules and stubs, and the INTC source numbers of the FlexCAN buffers, checked at compile time. |
+| `mpc55xx/map.h` | The memory map with the modules and stubs, the INTC source numbers of the FlexCANs, and what this part's FlexCAN has (`kFlexCan`), checked at compile time. |
 | `mpc55xx/intc.h` | `Intc`: software vector mode, priorities, the acknowledge and end-of-interrupt LIFO, software interrupts. |
-| `mpc55xx/flexcan.h` | `FlexCan`: freeze and disable, bit timing, 64 buffers, transmit by ID or buffer, receive through the masks, flags and interrupts. |
 | `mpc55xx/esci.h` | `Esci`: a console; what is written to the data register goes to `on_byte`. |
 | `mpc55xx/registers.h` | `RegisterFile`, and `StubModule` (storage, first write logged as a model gap). |
 
 ## Behaviour worth knowing
 
-A FlexCAN transmission takes its frame's time on the wire (without stuff bits) at
-the programmed bit rate; a received frame lands in the first empty matching
-buffer, else overruns the last full matching one. Error counters and states are
-not modelled.
+The three CAN controllers are [flexcan](flexcan.html)'s, with 64 buffers, no
+individual masks and no wake-up. As in the manual they come out of reset enabled
+and frozen. Buffers 0–15 have an interrupt each, 16–31 and 32–63 one per group,
+and bus off and the error interrupt one each.
 
 The INTC runs in software vector mode only; setting hardware vector mode is
 logged as a model gap. The FlexCAN interrupt source numbers are from the
@@ -46,4 +45,4 @@ eSCI is a console only: no reception, no baud rate.
 
 | Target | Proves |
 | --- | --- |
-| `mpc55xx_test_soc` | A bare image assembled in the test: boot from the reset configuration (and none without one), the console, a FlexCAN transmit at its bit rate, and receive through the mask with an interrupt-driven echo through the INTC. |
+| `mpc55xx_test_soc` | A bare image assembled in the test: boot from the reset configuration (and none without one), the console, the FlexCANs' reset state and interrupt sources, a transmit at the bit rate, and receive through the mask with an interrupt-driven echo through the INTC. |
