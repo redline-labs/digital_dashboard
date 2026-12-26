@@ -24,6 +24,11 @@ SoC's ([atmega32c1](atmega32c1.html)), and the wiring they share is
 | Header | |
 | --- | --- |
 | `avr/isa.h` | `decode`, `Insn` and `Op`, cycle counts, the disassembler. |
+| `avr/semantics.h` | What instructions do, written once over a swappable *domain*. |
+| `avr/interp.h` | The domain in which a value is a number: the interpreter, and `static_assert`s. |
+| `avr/lift.h`, `avr/fuse.h` | The domain in which a value is a P-code varnode: an instruction for the decompiler, and two or three that are one 16-bit operation. |
+| `avr/language.h`, `avr/program.h` | (`avr_decompile`) Registers and avr-gcc's calling convention as constexpr tables, and a program for [sim study](study.html). |
+| `avr/memory_map.h` | Where the data space and the EEPROM are in the address space that the debugger and the decompiler use. |
 | `avr/core.h` | The state the engines and generated code share: registers, I/O and SRAM as one array, and how each I/O address is accessed. |
 | `avr/cpu.h` | Executing one instruction. |
 | `avr/engines.h` | `Engine`, `parse_engine`, and the contract every engine keeps. |
@@ -42,7 +47,29 @@ the write changes a bit that matters now. Port registers have `quiet_bits` too,
 for SBI and CBI on pins nothing listens to. All three engines go by the same
 tables, so what the JIT does inline is the device's decision.
 
+## One description of an instruction
+
+`perform()` in `avr/semantics.h` says what an instruction does without saying
+what a value is. The interpreter runs it on numbers, the JIT's builder on nodes
+of its intermediate form, and the lifter on P-code varnodes. `RETI`, `SLEEP`,
+`SPM`, `WDR` and `BREAK` are the machine's and stay outside
+(`has_shared_semantics()`).
+
+Because the engines share the description, their agreement no longer shows that
+it is right. `tests/test_semantics.cpp` has vectors worked out from the
+instruction set manual, and its equations for the flags.
+
+A compiler for an 8-bit machine writes a 16-bit addition as `ADD` and `ADC`. One
+at a time, they come out of the decompiler as bytes, carries and joins. So
+`avr/fuse.h` hands over what belongs together as one longer instruction:
+arithmetic, comparisons, shifts, loads and stores of words, and extending a sign.
+Code that jumps to the second of them is still right, because the decompiler then
+reads that one by itself.
+
 ## Behaviour worth knowing
+
+The lifter takes no pointer to reach the registers, which are the first 32
+addresses of the data space. avr-gcc writes no such code.
 
 The engines stop on the same instruction with the same registers, memory, SREG
 and cycle count, wherever a run is cut. Nothing is skipped to go faster: an idle
@@ -62,7 +89,9 @@ SPM does not write the flash; the SoC logs it.
 
 | Target | Proves |
 | --- | --- |
-| `avr_test_core` | Decoding of every word, the disassembler, instructions and flags, interrupts and their latency, events, sleep, watches and snapshots, on every engine. |
+| `avr_test_core` | The shared semantics against the manual, and the P-code of every encoding, run, against the interpreter. Decoding of every word, the disassembler, instructions and flags, interrupts and their latency, events, sleep, watches and snapshots, on every engine. |
+| `avr_test_fuse` | Every fused form does what its instructions do one after the other, on random registers and memory. |
+| `avr_test_decompile` | C from functions assembled in the test as avr-gcc writes them: arguments, longs, frames, interrupts, tables in SRAM and in flash, a switch. |
 | `avr_test_engine_diff_block`, `avr_test_engine_diff_jit` | Random programs with interrupts, port writes and moving deadlines give identical state and device accesses on the interpreter and on the other engine (slow). |
 | `avr_test_target` | What the debugger needs of this core: registers by name, memory, breakpoints, watches, stepping and snapshots, on every engine. |
 | `avr_test_engine_diff_catches_broken` | The same check against an engine broken on purpose must find a difference: a checker that cannot fail proves nothing. |

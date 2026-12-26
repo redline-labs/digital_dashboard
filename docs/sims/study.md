@@ -14,12 +14,13 @@ through the firmware with the MCP `re_*` tools; every method is on the command
 line too.
 
 The C comes from Ghidra's decompiler, built in unmodified. What the instructions
-mean comes from the simulator's own definitions ([c166](c166.html)), so there is
-no Ghidra processor module, no SLEIGH and no project. Nothing runs here, but what
-the firmware did in the board's simulator can be [recorded and shown beside
-it](#what-the-simulator-saw).
+mean comes from the simulator's own definitions ([c166](c166.html),
+[avr](avr.html)), so there is no Ghidra processor module, no SLEIGH and no
+project. Nothing runs here, but what the firmware did in the board's simulator
+can be [recorded and shown beside it](#what-the-simulator-saw).
 
-So far one board has it: [blackbox](blackbox.html).
+Two boards have it: [blackbox](blackbox.html), whose examples are used here, and
+[grayhill3k](grayhill3k.html).
 
 ## Running it
 
@@ -131,6 +132,8 @@ Record one thing at a time. `only_in` then leads straight to the code behind a
 message, an input or a fault. What never ran is not dead: nobody has done what it
 is for.
 
+Only the Black Box can be recorded so far; the keypad's core has no recorder.
+
 Variables on the compiler's own stack are not recorded. Recordings are kept beside
 the annotations, in `BOARD-HASH.runs`; they can be made again, so there is no undo.
 One of another firmware is refused.
@@ -212,14 +215,24 @@ call through a pointer, or of a function with a warning, nothing is assumed.
 A number is an address only where its type says so. -400 is also where a register
 of the C166 is, and the C shows the number.
 
+A table is reached by adding an index to a number, and is shown as `name[i]` once
+something is declared at that number, or for a struct or an array, inside it. On
+the keypad, whose RAM is at known addresses, one that nobody has declared has a
+made-up name there, and `xrefs` finds its uses.
+
+On an AVR, the data space starts at `800000`, as in its ELF files: the variable at
+275h is `800275`, and 275h alone is in the flash. The chip's registers have the
+names from its manual until they are given others. A pointer into the flash
+looks like any other pointer, so the debugger follows it into the data space.
+
 Functions are found from the vector table, from calls, and from the annotations. One
 that is only called through a pointer has to be annotated to be seen, or recorded
 while it is called.
 
 The first question that needs every function (`worklist`, `xrefs`, who calls
-what) decompiles them all: about 2 s for the Black Box's 324. So does the first
-one after a change to a type, a prototype or data; a name or a comment for a
-function costs nothing.
+what) decompiles them all: about 2 s for the Black Box's 324, and as long for the
+keypad's 115. So does the first one after a change to a type, a prototype or
+data; a name or a comment for a function costs nothing.
 
 Where a function reaches an instruction that is not described, the C says
 `halt_unimplemented()`.
@@ -232,4 +245,5 @@ Where a function reaches an instruction that is not described, the C says
 | `sim_common_test_profile` | A recording as text and back, and what is not one. |
 | `sim_study_test_study` | Every method over a small program assembled in the test, and what a register holds after a call. |
 | `c166_test_decompile` | The decompiler with types, prototypes, conventions, expected parameters, registers a call leaves alone and known page pointers applied. |
-| `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present. |
+| `avr_test_decompile` | The same over the AVR and avr-gcc's convention, and tables by their names. |
+| `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present, and both boards debugged by their C. |

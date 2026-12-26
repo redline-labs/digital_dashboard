@@ -123,14 +123,14 @@ without tracing the firmware.
 
 ## A core
 
-`sims/cpu/avr` is the smallest; `sims/cpu/c166` is the one to follow for how
-instructions are described.
+`sims/cpu/avr` is the smallest, and the one to follow.
 
 What an instruction does is written once, over a domain that decides what a value
-is (`c166/semantics.h`): numbers for the interpreter, the JIT's intermediate form,
-P-code for the decompiler. The older cores say it once per engine, and only C166
-has [sim study](../sims/study.html) and debugging by the C so far. Start a new
-core with one description; adding it afterwards touches every engine.
+is (`avr/semantics.h`, `c166/semantics.h`): numbers for the interpreter, the
+JIT's intermediate form, P-code for the decompiler. The older cores (HC08, e200,
+ARMv7) say it once per engine, and have no [sim study](../sims/study.html) or
+debugging by the C. Start a new core with one description; adding it afterwards
+touches every engine.
 
 A core has three engines with one contract: the interpreter, a loop over decoded
 blocks, and a JIT on top of `sim_common_jit`. The first is enough to begin with.
@@ -141,7 +141,14 @@ a run with an engine broken on purpose as well, which the tool must catch.
 {: .warning }
 Engines that share one description agree with each other even where it is wrong.
 Each operation needs vectors from the processor's manual, as in
-`c166/tests/test_semantics.cpp`.
+`avr/tests/test_semantics.cpp`.
+
+For the decompiler a core adds its registers and its compiler's calling
+conventions as a constexpr `decompile::Language` (`avr/language.h`), and a
+`decompile::Program` that hands over instructions. A board adds a `study.cpp`,
+which says where the chip's registers and its RAM are. If its pointers are near,
+the core's `Target` overrides `data_address()` and `pointed_to()`; without them
+the debugger reads another memory and shows a plausible wrong value.
 
 Its half of the debugger is `target.h`: a class derived from
 `common::CoreTarget`, given a constexpr `CoreInfo` and a table of registers. The

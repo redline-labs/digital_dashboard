@@ -29,6 +29,7 @@ build/sims/app/sim serve grayhill3k --flash /path/to/flash.bin --eeprom /path/to
 |---|---|
 | `serve` | Runs the keypad in real time with its CAN on the bus, and answers agent calls with `--mcp`. |
 | `run [FLASH]` | Runs it for `--seconds` (default 2) as fast as the emulator can. Frames go to stdout in candump format, the log to stderr. `--candump-in FILE` sends a log's frames to the keypad, the first at 0.3 s. |
+| `study [METHOD [PARAMS]]` | The firmware as C, and what is known about it: names, types, comments. Needs `--flash` only. See [sim study](study.html). |
 
 `serve`'s options (`run` takes the first five):
 
@@ -40,7 +41,7 @@ build/sims/app/sim serve grayhill3k --flash /path/to/flash.bin --eeprom /path/to
 | `--variant NAME` | The board: `8`, `8b`, `12`, `15` or `20` keys. Default `15`. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit` on x86-64, `block` elsewhere. |
 | `-c FILE` | The serve configuration, below. Optional. |
-| `--symbols FILES` | Symbol files for the debugger (ELF or JSON), comma-separated. |
+| `--symbols FILES` | Symbol files for the debugger (ELF or JSON), comma-separated. One that `sim study grayhill3k symbols` wrote has the C as well. |
 | `--stepped` | Simulated time moves only when an agent calls `run` or `step`, not with the wall clock. |
 | `--allow-write` | Lets agents write memory and registers. |
 | `--mcp[=SOCKET]` | The agent control socket; prints `AGENT_READY` when serving. |

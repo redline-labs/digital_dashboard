@@ -59,7 +59,7 @@ variant is a new type.
 | `armv7` | `sims/cpu/armv7` | The Cortex-A9 core (Zynq-7000): A32 and T32, the short-descriptor MMU, VFPv3 and Advanced SIMD; a machine of one to four cores on a little-endian bus, run in slices; interpreter, block and (on AArch64 and x86-64 hosts) JIT engines. | none yet |
 | `avr` | `sims/cpu/avr` | An 8-bit AVR core: instruction set, machine, disassembler, assembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [avr](avr.html) |
 | `c166` | `sims/cpu/c166` | The C166S V2 core (XC2000): instruction set, machine with the interrupt nodes and the PEC, disassembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [c166](c166.html) |
-| `sim_decompile` | `sims/decompile` | C from a core's code: Ghidra's decompiler, unmodified, told about the core by constexpr tables and P-code. C166 only so far. | [sim study](study.html) |
+| `sim_decompile` | `sims/decompile` | C from a core's code: Ghidra's decompiler, unmodified, told about the core by constexpr tables and P-code. C166 and AVR so far. | [sim study](study.html) |
 | `sim_annotations`, `sim_study` | `sims/annotations`, `sims/study` | What is known about a firmware, in SQLite with its history; and the methods that apply it to the C. | [sim study](study.html) |
 | `gz60` | `sims/soc/gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |
 | `atmega32c1` | `sims/soc/atmega32c1` | The ATmega32C1's modules around the AVR core: ports, timers, CAN, EEPROM, watchdog. | [atmega32c1](atmega32c1.html) |

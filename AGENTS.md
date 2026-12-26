@@ -150,11 +150,11 @@ discovery seeing only live traffic, and what `accepted: false` and
   outside-world model (a load, a sensor) in `plant/`, and a firmware container
   format in `firmware/` -- each when its first user arrives, generalised only as
   far as the boards that exist need.
-- **What a C166 instruction does is written once**, in `c166/semantics.h`, over a
-  domain: numbers (interpreter), IR nodes (JIT), P-code (decompiler). So the
-  engines agreeing proves nothing about it any more; an operation there
-  needs vectors from the manual in `test_semantics.cpp`. The JIT keeps its own
-  JBC, JNBS and SCXT.
+- **What a C166 or AVR instruction does is written once**, in the core's
+  `semantics.h`, over a domain: numbers (interpreter), IR nodes (JIT), P-code
+  (decompiler). So the engines agreeing proves nothing about it any more; an
+  operation there needs vectors from the manual in `test_semantics.cpp`. The
+  C166's JIT keeps its own JBC, JNBS and SCXT.
 - **No target code in the tree.** The firmware a simulator runs is the
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
@@ -550,12 +550,12 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     (FlexCAN2; a part is a constexpr Variant), ns16550
   decompile/        C from a core's code: Ghidra's decompiler (vendored
                     unmodified, no SLEIGH), fed P-code and constexpr tables
-                    by the core. C166 only so far
+                    by the core. C166 and AVR so far
   annotations/      what has been worked out about a firmware (names, types,
                     comments, with who, why and undo), in SQLite outside the
                     tree; knows no core
   study/            both of those for an agent and the command line, with what
-                    the simulator was recorded doing: sim study blackbox, the
+                    the simulator was recorded doing: sim study BOARD, the
                     re_* MCP tools -- docs/sims/study.md. What it writes for the
                     debugger (common/debug/source.h) has the C with its lines and
                     where each variable is; a variable nothing holds is said to
@@ -572,7 +572,8 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     image built outside the tree), sim serve|run m150 --
                     docs/sims/m150.md
     grayhill3k/     a Grayhill 3K CANopen keypad (on soc/atmega32c1),
-                    sim serve|run grayhill3k -- docs/sims/grayhill3k.md
+                    sim serve|run|study grayhill3k --
+                    docs/sims/grayhill3k.md
     blackbox/       a Turbosmart Black Box wastegate controller (on
                     soc/xc2300d), sim serve|run|study blackbox --
                     docs/sims/blackbox.md
