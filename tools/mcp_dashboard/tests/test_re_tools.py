@@ -152,3 +152,37 @@ def test_debugging_by_the_c(study, image):
         assert after["reason"] == "step" and after["where"] != where
     finally:
         srv.supervisor.quit("blackbox_sim")
+
+
+@needs_study
+def test_a_keypad_is_debugged_by_its_c(image, tmp_path):
+    """The same on the AVR, whose variables are in registers of a byte."""
+    flash = image("--grayhill3k-flash")
+    srv.supervisor.launch("grayhill3k_study", extra_args=["--flash", flash, "--store", str(tmp_path / "k.db")])
+    try:
+        assert j(re.re_status())["functions"]["found"] > 50
+        assert "TIMSK0" in re.re_search("TIMSK0", in_c=True)  # the chip's own names
+        srv.supervisor.launch(
+            "grayhill3k_sim",
+            extra_args=["--stepped", "--flash", flash, "--eeprom", image("--grayhill3k-eeprom"),
+                        "-c", str(Path(__file__).with_name("grayhill3k_test.yaml"))],
+        )
+        try:
+            assert j(re.re_debug())["functions"] > 50
+            words = 0
+            for item in j(re.re_worklist(limit=8))["items"]:
+                sim.sim_clear()
+                j(sim.sim_break(pc="0x" + item["at"]))
+                stop = j(sim.sim_run(seconds=0.5))
+                if stop["reason"] != "break":
+                    continue
+                shown = j(sim.sim_source())
+                assert f"->{shown['line']:4}  " in shown["c"]
+                variables = j(sim.sim_locals())["variables"]
+                words += sum(v.get("value", 0) > 0xFF for v in variables.values() if isinstance(v.get("value"), int))
+                assert j(sim.sim_step(lines=True, over=True))["reason"] in ("step", "break")
+            assert words > 0  # of two registers
+        finally:
+            srv.supervisor.quit("grayhill3k_sim")
+    finally:
+        srv.supervisor.quit("grayhill3k_study")

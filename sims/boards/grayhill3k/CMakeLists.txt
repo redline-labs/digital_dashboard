@@ -16,8 +16,8 @@ add_library(grayhill3k_top STATIC top/spec.cpp)
 target_link_libraries(grayhill3k_top PUBLIC grayhill3k_board atmega32c1_debug sim_host)
 
 # Its part of the `sim` executable (sims/app).
-add_library(grayhill3k_verbs INTERFACE)
-target_link_libraries(grayhill3k_verbs INTERFACE grayhill3k_top sim_host_verbs)
+add_library(grayhill3k_verbs STATIC study.cpp)
+target_link_libraries(grayhill3k_verbs PUBLIC grayhill3k_top avr_decompile sim_study sim_host_verbs core cli)
 
 # The board with small programs assembled in the tests: no image needed.
 add_executable(grayhill3k_test_board tests/test_board.cpp)
