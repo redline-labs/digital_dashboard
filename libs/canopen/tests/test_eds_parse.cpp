@@ -14,6 +14,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -568,11 +569,71 @@ PDOMapping=1
     check(count_errors(problems) >= 1, "validate() reports the 128-bit mapping");
 }
 
+void test_any_encoding()
+{
+    // Vendors put copyright signs and accented names in Description, in
+    // whichever encoding their tool wrote. The lexy grammar this replaced
+    // wanted UTF-8 and refused the whole file over a Latin-1 byte.
+    for (const std::string name : { "\xC2\xA9 utf-8", "\xA9 latin-1" })
+    {
+        auto result = canopen::parse_eds("[FileInfo]\nDescription=" + name + "\nCreatedBy=me\n");
+        check(result.diagnostics.empty(), "a byte past ASCII is not an error");
+        check(result.od.fileInfo.description == name, "and is kept as written");
+        check(result.od.fileInfo.createdBy == "me", "and does not cost the next line");
+    }
+}
+
+void test_line_endings()
+{
+    for (const std::string eol : { "\n", "\r\n" })
+    {
+        // No newline after the last line, which is where it is usually missing.
+        auto result = canopen::parse_eds("; a comment first" + eol + eol + "[1000]" + eol
+                                         + "ParameterName=Device Type" + eol + "nonsense" + eol
+                                         + "DataType=0x0007");
+        check(result.diagnostics.size() == 1 && result.diagnostics[0].line == 5,
+              "line numbers do not depend on the line ending");
+        const auto* entry = result.od.get(0x1000, 0);
+        check(entry != nullptr && entry->parameterName == "Device Type",
+              "a value does not keep its carriage return");
+        check(entry != nullptr && entry->dataType == canopen::DataType::Unsigned32,
+              "the last line is read");
+    }
+}
+
+void test_unterminated_section_name()
+{
+    // What follows must not be filed under the section before.
+    auto result = canopen::parse_eds("[1000]\nParameterName=Device Type\n"
+                                     "[1001\nParameterName=Error Register\n"
+                                     "[1017]\nParameterName=Heartbeat\n");
+    check(result.diagnostics.size() == 1 && result.diagnostics[0].line == 3,
+          "a header with no ']' is reported once, where it is");
+    check(result.od.get(0x1000) != nullptr
+              && result.od.get(0x1000)->parameterName == "Device Type",
+          "the object before it keeps its own name");
+    check(result.od.get(0x1001) == nullptr, "the unreadable one is not guessed at");
+    check(result.od.get(0x1017) != nullptr, "and the one after it is read");
+}
+
+void test_bad_entries()
+{
+    auto result = canopen::parse_eds("[1000]\nDataType=seven\n=value\nLowLimit=99999999999999999999\n"
+                                     "[1000]\n[10zz]\n[1000sub]\n[1000sub123]\n[]\n");
+    check(count_errors(result.diagnostics) == 4,
+          "an empty key, a bad DataType, a limit past 64 bits and a duplicate section");
+    check(result.diagnostics.size() == 8, "and four section names that mean nothing");
+    check(std::ranges::is_sorted(result.diagnostics, {}, &canopen::Diagnostic::line),
+          "reported in the order they are in the file");
+}
+
 void test_not_an_eds()
 {
     auto result = canopen::parse_eds("\x01\x02\x03 not an ini file at all");
     check(!result.ok(), "binary input is rejected");
     check(!result.diagnostics.empty(), "and says why");
+    check(canopen::parse_eds("one\ntwo\nthree\n").diagnostics.size() == 1,
+          "once, not once per line");
 }
 
 } // namespace
@@ -593,6 +654,10 @@ int main()
     test_validate_catches_sub_count();
     test_validate_catches_undeclared_object();
     test_validate_catches_mapping_overflow();
+    test_any_encoding();
+    test_line_endings();
+    test_unterminated_section_name();
+    test_bad_entries();
     test_not_an_eds();
 
     if (failures != 0)

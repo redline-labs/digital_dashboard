@@ -8,11 +8,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/NativeCodegen.cmake)
 
 add_library(canopen
     src/bus.cpp
-    src/eds_ast.cpp
     src/eds_parser.cpp
     src/lss.cpp
     src/nmt.cpp
-    src/pdo_mapping.cpp
     src/sdo.cpp
     src/stub_device.cpp
     src/virtual_bus.cpp
@@ -22,19 +20,15 @@ target_include_directories(canopen PUBLIC
     include
 )
 
-# Lexy is header-only library available from third_party.  SYSTEM so its own
-# warnings do not pollute our build.
-target_include_directories(canopen SYSTEM PRIVATE
-    ${lexy_SOURCE_DIR}/include
-)
-
 target_link_libraries(canopen
     PRIVATE
         spdlog::spdlog
     # PUBLIC: canopen/bus.h and everything built on it hand out
     # helpers::CanFrame by value, so a consumer needs helpers' headers too.
+    # text_parse likewise: the EDS reader is a header.
     PUBLIC
         helpers
+        text_parse
 )
 
 # The zenoh transport is a separate target on purpose: it pulls in zenoh, capnp
@@ -145,7 +139,6 @@ target_link_libraries(canopen_test_eds_parse
     PRIVATE
         canopen
         spdlog::spdlog
-        lexy_core
 )
 
 # The shipped EDS is part of what is under test: a file this repo generates

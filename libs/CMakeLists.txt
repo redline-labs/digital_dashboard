@@ -37,6 +37,9 @@ add_subdirectory(rauc_client)
 # Recording and replay (MCAP). After config_codec (reflected YAML) and schemas
 # (the schema descriptors it embeds).
 add_subdirectory(bag)
+# The constexpr layer under a hand-written text parser. Before canopen, which
+# reads EDS files with it.
+add_subdirectory(text_parse)
 add_subdirectory(canopen)
 add_subdirectory(can)
 add_subdirectory(can_pcan)

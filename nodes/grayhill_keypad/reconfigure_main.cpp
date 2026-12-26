@@ -23,6 +23,7 @@
 #include "canopen/stub_device.h"
 #include "canopen/virtual_bus.h"
 #include "canopen/zenoh_bus.h"
+#include "grayhill_eds.h"
 
 #include <cxxopts.hpp>
 #include "core/core.h"
@@ -117,8 +118,8 @@ int main(int argc, char** argv)
                              "Change a Grayhill 3K keypad's configuration, once");
     options.add_options()
         ("config", "Desired-state YAML", cxxopts::value<std::string>())
-        ("eds", "Device EDS (default: the copy shipped next to this binary, else the checkout's)",
-         cxxopts::value<std::string>()->default_value(core::paths::resource("eds/grayhill/DS401_3K_C.eds")))
+        ("eds", "Read the device's EDS from a file instead of using the one built in",
+         cxxopts::value<std::string>())
         ("transport", "stub or zenoh", cxxopts::value<std::string>()->default_value("stub"))
         ("apply", "Actually write. Without this the tool prints the plan and exits",
          cxxopts::value<bool>()->default_value("false")->implicit_value("true"))
@@ -177,7 +178,9 @@ int main(int argc, char** argv)
         return kUsageError;
     }
 
-    auto od = load_eds(args["eds"].as<std::string>());
+    std::optional<canopen::ObjectDictionary> od = args.count("eds") != 0
+        ? load_eds(args["eds"].as<std::string>())
+        : grayhill_eds::dictionary();
     if (!od.has_value())
     {
         return kUsageError;

@@ -40,6 +40,7 @@ Every library is listed; the ones without a page yet say so.
 | `can_backends` | `can_backends` | Assembles the backends into one registry so `can` need not know they exist. | [can_backends](can_backends.html) |
 | `dbc_parser` | `dbc_parser` | DBC files parsed, typed decoders generated from them at build time, and decoding at run time from a parsed file. | [dbc_parser](dbc_parser.html) |
 | `canopen` | `canopen` | EDS parsing, SDO, PDO, NMT and LSS, a virtual bus, and code generation from an EDS. | [canopen](canopen.html) |
+| `text_parse` | `text_parse` | What a hand-written parser needs under its grammar: lines, numbers, diagnostics, a sorted map. `constexpr`, header-only. | [text_parse](text_parse.html) |
 
 ## Testing
 

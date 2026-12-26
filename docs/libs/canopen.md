@@ -32,7 +32,8 @@ through [can_bridge](../nodes/can_bridge.html).
 | `canopen/bus.h` | `Bus`: `send`, `poll`, `now`, `subscribe`; `wait_until`. Handlers are called in order and a frame is never consumed. |
 | `canopen/eds_ast.h` | `ObjectDictionary`, `Object`, `SubObject`, `DataType`, `AccessType`, `NodeIdExpr`, `DeviceInfo` with the LSS flag and bit-rate table. |
 | `canopen/eds_parser.h` | `parse_eds` (never throws, never returns nothing), `validate`, `Diagnostic`. |
-| `canopen/eds_grammar.h` | The lexy grammar: bracketed names and raw lines, nothing more. |
+| `canopen/embedded_eds.h` | `embedded_eds<File>`: the same dictionary as a `constexpr` variable, from a file pulled in with `#embed`. |
+| `canopen/eds_reader.h` | The reader both of those are made of. Include one of them instead. |
 | `canopen/sdo.h` | `SdoClient`: typed upload and download, `store_parameters`, `restore_parameters`; `SdoData` with the served width; `SdoAbortCode`. |
 | `canopen/nmt.h` | `NmtMaster`: `command`, `state`, `reset_and_wait`, `wait_for_bootup`, emergency and state callbacks. |
 | `canopen/lss.h` | `LssMaster` behind a `singleNodeBus` assertion; `LssBitrate` and the CiA 301 table. |
@@ -66,6 +67,22 @@ for (;;) {
 The reconfiguration tool swaps in a `VirtualBus` with a `StubDevice` attached
 and runs the same code.
 
+An EDS can also be read by the compiler:
+
+```cpp
+inline constexpr char kFile[] = {
+#embed "device.eds"
+};
+inline constexpr const auto& kDevice = canopen::embedded_eds<kFile>;
+
+static_assert(kDevice.at(0x1017, 0).dataType == canopen::DataType::Unsigned16);
+```
+
+`kDevice` answers `get`, `at`, `defaultValue` and `read_pdo_mapping` like any
+other dictionary. The Grayhill's is in `eds/grayhill/grayhill_eds_constexpr.h`;
+`grayhill_eds.h` offers it to a program that only wants it at run time and
+should not pay for the parse in its own compile.
+
 ## Behaviour worth knowing
 
 EDS section names are hexadecimal and the values inside them are decimal
@@ -83,11 +100,18 @@ Parsing and validation are separate calls. `parse_eds` answers "what does this
 file say"; `validate` answers "is what it says coherent", comparing sub 0
 against the real sub count, declared objects against present ones, PDO
 mappings against the 64-bit limit, and defaults against their own limits. The
-grammar recognises only "a bracketed name followed by lines", so a section it
-cannot classify has nothing to fall through to; the previous grammar dropped
+first pass recognises only "a bracketed name followed by lines", so a section it
+cannot classify has nothing to fall through to; an earlier grammar dropped
 `[1A00]` because `A` is not a decimal digit, and TPDO1's mapping vanished with
 it. The generator runs with `--strict` for the same reason: code that fell
 back to constants would build clean with wrong numbers in it.
+
+An embedded file with anything wrong in it, warnings included, does not
+compile, and both compilers print the reason with its line:
+`100:1: error: expected 'key=value', got 'LowLimit 1'`. What embedding does not
+do is replace the generator: C++23 cannot make a struct with members named after
+what a file says, so the typed PDOs still come from `canopen_code_gen`. Each
+translation unit that names an embedded dictionary parses the file again.
 
 Every SDO exchange is confirmed. The node this replaced sent a heartbeat write
 and never looked at the answer, so a device that aborted looked exactly like
@@ -126,11 +150,14 @@ hardware.
 ## Tests
 
 ```bash
-ctest --test-dir build -L canopen    # canopen_test_eds_parse, canopen_test_runtime, canopen_test_generated_grayhill
+ctest --test-dir build -L canopen    # includes canopen_test_eds_parse and canopen_test_runtime
 ```
 
 `canopen_test_eds_parse` and `canopen_test_runtime` are labelled `canopen` and
-`unit`, as is `canopen_test_generated_grayhill` under `eds/grayhill/`. The
+`unit`, as are `canopen_test_generated_grayhill` and
+`canopen_test_embedded_grayhill` under `eds/grayhill/`. The second holds the
+compiler's reading of the EDS to the manual, to the generated header and, entry
+by entry, to the run-time reader. The
 shipped EDS is part of what is under test: a file this repo generates code
 from has to parse and validate clean, with its hexadecimal indices spelled out.
 
@@ -157,5 +184,6 @@ surviving, the two-step COB-ID write, and LSS refused without the assertion,
 ignored outside configuration mode, run in full, and refusing a bad bit rate
 or node ID. The parser test covers the real EDS and its PDO mappings, a
 survivable malformed line, unknown access and data types, signed limits, a
-sub-section before its parent, the three `validate` catches, and a file that
-is not an EDS at all.
+sub-section before its parent, a header with no closing bracket, Latin-1 bytes,
+both line endings, the three `validate` catches, and a file that is not an EDS
+at all.

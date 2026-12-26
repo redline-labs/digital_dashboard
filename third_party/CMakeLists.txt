@@ -26,7 +26,6 @@ include(zenoh-cpp.cmake)
 include(zenohd.cmake)
 include(capnproto.cmake)
 include(exprtk.cmake)
-include(lexy.cmake)
 
 # The bag format and its compression codecs. mcap.cmake links the two codec
 # targets, so they have to be defined first.

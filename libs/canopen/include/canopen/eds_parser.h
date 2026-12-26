@@ -13,7 +13,7 @@
 #ifndef CANOPEN_EDS_PARSER_H
 #define CANOPEN_EDS_PARSER_H
 
-#include "canopen/eds_ast.h"
+#include "canopen/eds_reader.h"
 
 #include <string>
 #include <string_view>
@@ -22,41 +22,7 @@
 namespace canopen
 {
 
-enum class Severity
-{
-    // The file says something impossible or self-contradictory. Anything
-    // derived from it is suspect.
-    Error,
-    // The file is readable but something in it is unusual enough to be worth
-    // saying out loud -- an unknown data type, a key we do not model.
-    Warning,
-};
-
-struct Diagnostic
-{
-    Severity severity { Severity::Error };
-    // 1-based, 0 when the diagnostic is about the file as a whole rather than a
-    // particular place in it.
-    int line { 0 };
-    int column { 0 };
-    std::string message;
-};
-
-// Formats as "12:5: error: ..." -- the shape editors already know how to jump
-// to, and the shape the code generator prints under --strict.
-std::string to_string(const Diagnostic& diagnostic);
-
-struct ParseResult
-{
-    ObjectDictionary od;
-    std::vector<Diagnostic> diagnostics;
-
-    // Whether anything was reported at Error severity. Note that this is not
-    // "the parse produced nothing" -- a malformed line is skipped and the rest
-    // of the file is still read, so a result can be both unusable as a whole
-    // and useful for finding out why.
-    bool ok() const;
-};
+using ParseResult = BasicParseResult<OwnedStorage>;
 
 // Read an EDS. Never throws and never returns nothing: a file that fails
 // wholesale comes back as an empty dictionary plus the diagnostics explaining

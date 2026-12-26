@@ -497,6 +497,8 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
                     both apps above share), pub_sub (zenoh+capnp), reflection,
                     agent_control, config_codec, qt_helpers, airplay, iap2,
                     apple_usb, plist, canopen, dbc_parser, cli (verb dispatch),
+                    text_parse (the constexpr layer under a hand-written text
+                    parser; canopen reads EDS files with it),
                     bag (MCAP record/replay),
                     can + can_pcan/can_socketcan/can_motec/can_trc/can_backends
                   (CAN channels) -- docs/libs/can_motec.md for the MoTeC one,

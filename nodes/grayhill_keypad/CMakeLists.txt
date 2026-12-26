@@ -59,14 +59,11 @@ add_executable(grayhill_keypad_reconfigure
 target_link_libraries(grayhill_keypad_reconfigure
     PRIVATE
     core
+        grayhill_eds
         grayhill_reconfigure
         canopen_zenoh
         spdlog::spdlog
         cxxopts::cxxopts
-)
-
-target_compile_definitions(grayhill_keypad_reconfigure PRIVATE
-    GRAYHILL_EDS_PATH="${CMAKE_SOURCE_DIR}/eds/grayhill/DS401_3K_C.eds"
 )
 
 # Config parsing and plan building, which is where the tool's judgment lives:
@@ -94,6 +91,6 @@ redline_install(TARGET grayhill_keypad COMPONENT nodes)
 
 # SHIPPED. It had a component of its own until 2026-09-16, because its --eds default was a
 # path on the build machine and the image's QA waiver for an embedded build path can only be
-# applied per package. The default is core::paths::resource() now, the binary embeds no such
+# applied per package. The EDS itself is built in now, the binary embeds no such
 # path, and it packages like any other tool.
 redline_install(TARGET grayhill_keypad_reconfigure COMPONENT nodes)

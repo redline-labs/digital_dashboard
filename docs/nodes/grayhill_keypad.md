@@ -67,7 +67,7 @@ bit rate and the serial number stay as they are.
 | `--single-node-bus` | Assert the keypad is the only CANopen device attached. Required for any plan that moves the node ID or bit rate, because LSS is a broadcast |
 | `--stub-node-id`, `--stub-bitrate` | Where the simulated keypad sits: `10` and `250000` by default, Grayhill's factory settings |
 | `--tx-key`, `--rx-key` | Frame topics for the zenoh transport, default `vehicle/can0/tx` and `vehicle/can0/rx` |
-| `--eds <path>` | The device EDS; defaults to the copy of `eds/grayhill/DS401_3K_C.eds` shipped with the build |
+| `--eds <path>` | Read the device's EDS from a file instead of using the built-in copy of `eds/grayhill/DS401_3K_C.eds` |
 
 Before writing, the tool reads `0x1018:01` to prove a keypad answers at the
 configured address, so a wrong bit rate or node ID is reported as itself rather
