@@ -18,12 +18,12 @@
 #include "pdm32/top/stimulus.h"
 #include "host/debug/symbols.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 struct InstanceConfig {
     std::string firmware_path;  // S-records; default: $PDM_FIRMWARE_HEX, else the build's PDM_FIRMWARE_HEX
-    pdm::config::ImageSet images;
-    CpuEngine engine = kDefaultCpuEngine;
+    config::ImageSet images;
+    hc08::CpuEngine engine = hc08::kDefaultCpuEngine;
     std::string symbols_path;  // default: firmware/pdm_v191.symbols.json in the repository
     std::string dbc_path;      // default: dbcs/motec/PDM_Generic_Output.dbc
     bool cop_enabled = true;
@@ -36,11 +36,11 @@ std::string default_dbc_path();
 
 // The outside world's CAN interface on the PDM's bus: logs every frame, keeps the latest decoded value of every DBC
 // signal, and can send frames to the PDM.
-class ExternalCanNode final : public CanNode {
+class ExternalCanNode final : public common::CanNode {
    public:
     struct Logged {
         uint64_t t;
-        CanFrame frame;
+        common::CanFrame frame;
         bool from_pdm;
     };
 
@@ -48,10 +48,10 @@ class ExternalCanNode final : public CanNode {
 
     const dbc_parser::Database* dbc = nullptr;
     uint64_t tick_hz = 32'000'000;
-    std::function<void(const CanFrame&, uint64_t)> on_frame;  // a bridge to the world outside
+    std::function<void(const common::CanFrame&, uint64_t)> on_frame;  // a bridge to the world outside
 
-    bool receive(const CanFrame& frame, const CanNode& from, uint64_t now) override;
-    void send(CanBus& bus, const CanFrame& frame, uint64_t now);
+    bool receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) override;
+    void send(common::CanBus& bus, const common::CanFrame& frame, uint64_t now);
 
     std::deque<Logged> log;
     uint64_t logged_total = 0;  // frames ever logged (the log's first entry is number logged_total - log.size())
@@ -77,10 +77,10 @@ class Instance {
     plant::Harness harness;
     std::shared_ptr<Stimulus> stimulus;
     ExternalCanNode can_node;
-    Symbols symbols;
+    common::Symbols symbols;
     dbc_parser::Database dbc;
 
-    Machine& m() {
+    hc08::Machine& m() {
         return board.soc.m;
     }
 
@@ -95,7 +95,7 @@ class Instance {
     void power_on();
 
     // Runs until `seconds` of sim time.
-    Stop run_until_seconds(double seconds);
+    hc08::Stop run_until_seconds(double seconds);
 
     // The PDM as the shared debugger sees it (pdm32/top/target.h).
     Pdm32Target& target() {
@@ -106,4 +106,4 @@ class Instance {
     std::unique_ptr<Pdm32Target> target_;
 };
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

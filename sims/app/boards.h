@@ -39,8 +39,8 @@ constexpr auto concat(const std::array<cli::Verb, N>&... tables) {
     return all;
 }
 
-inline constexpr auto kBoardVerbs = concat(::pdm32::cli::kVerbs, ::m150::cli::kVerbs, ::grayhill3k::cli::kVerbs,
-                                           ::bd992_sim::cli::kVerbs, ::blackbox::cli::kVerbs);
+inline constexpr auto kBoardVerbs = concat(pdm32::cli::kVerbs, m150::cli::kVerbs, grayhill3k::cli::kVerbs,
+                                           bd992::cli::kVerbs, blackbox::cli::kVerbs);
 
 // "serve pdm32" -> "serve", "pdm32"
 constexpr std::string_view verb_of(std::string_view row) {

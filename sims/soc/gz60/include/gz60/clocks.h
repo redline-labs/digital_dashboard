@@ -10,8 +10,8 @@
 
 #include <cstdint>
 
-namespace sim::common {
+namespace sim::gz60 {
 
 inline constexpr uint64_t kCrystalHz = 4'000'000;
 
-}  // namespace sim::common
+}  // namespace sim::gz60

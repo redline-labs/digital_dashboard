@@ -1,6 +1,6 @@
 #include "pdm32/config/crc16.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 uint16_t crc16_ccitt(std::span<const uint8_t> bytes, uint16_t crc) {
     for (uint8_t byte : bytes) {
@@ -12,4 +12,4 @@ uint16_t crc16_ccitt(std::span<const uint8_t> bytes, uint16_t crc) {
     return crc;
 }
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

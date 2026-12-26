@@ -17,7 +17,7 @@
 #include "pdm32/top/target.h"
 #include "hc08/image.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 std::string default_firmware_path() {
     if (const char* env = std::getenv("PDM_FIRMWARE_HEX"); env && *env) {
@@ -55,7 +55,7 @@ dbc_parser::Database load_dbc(const std::string& path) {
 
 }  // namespace
 
-bool ExternalCanNode::receive(const CanFrame& frame, const CanNode& from, uint64_t now) {
+bool ExternalCanNode::receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) {
     (void)from;
     log.push_back({now, frame, true});
     logged_total++;
@@ -64,7 +64,7 @@ bool ExternalCanNode::receive(const CanFrame& frame, const CanNode& from, uint64
     }
     if (dbc) {
         if (const dbc_parser::Message* message = dbc_parser::findMessage(*dbc, frame.id, frame.isExtended)) {
-            const auto payload = std::span<const uint8_t>(frame.data.data(), classic_payload_bytes(frame));
+            const auto payload = std::span<const uint8_t>(frame.data.data(), common::classic_payload_bytes(frame));
             for (const auto& [name, value] : dbc_parser::decodeMessage(*message, payload)) {
                 signals[name] = Value{value, now};
             }
@@ -76,7 +76,7 @@ bool ExternalCanNode::receive(const CanFrame& frame, const CanNode& from, uint64
     return true;  // the tester acknowledges every frame
 }
 
-void ExternalCanNode::send(CanBus& bus, const CanFrame& frame, uint64_t now) {
+void ExternalCanNode::send(common::CanBus& bus, const common::CanFrame& frame, uint64_t now) {
     log.push_back({now, frame, false});
     logged_total++;
     if (log.size() > kLogLimit) {
@@ -87,7 +87,7 @@ void ExternalCanNode::send(CanBus& bus, const CanFrame& frame, uint64_t now) {
 
 Instance::~Instance() = default;
 
-Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(MachineConfig{.engine = cfg.engine}) {
+Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(hc08::MachineConfig{.engine = cfg.engine}) {
     target_ = std::make_unique<Pdm32Target>(*this);
     if (cfg.firmware_path.empty()) {
         cfg.firmware_path = default_firmware_path();
@@ -100,19 +100,19 @@ Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(Machin
     }
 
     // the application image, then the flash blocks the bootloader/factory/PDM Manager would have written
-    const Image app = load_srec_file(cfg.firmware_path);
-    load_image(m().mem, app);
+    const hc08::Image app = hc08::load_srec_file(cfg.firmware_path);
+    hc08::load_image(m().mem, app);
     SPDLOG_INFO("firmware: {} ({}, ${:04x}-${:04x})", cfg.firmware_path, app.name, app.lowest(), app.highest());
-    for (const pdm::config::FlashBlock& block : cfg.images.blocks) {
+    for (const config::FlashBlock& block : cfg.images.blocks) {
         for (size_t k = 0; k < block.bytes.size(); k++) {
             m().mem.bytes[uint16_t(block.address + k)] = block.bytes[k];
         }
         SPDLOG_INFO("flash: {} at ${:04x}, {} bytes", block.name, block.address, block.bytes.size());
     }
     // the board's current sense matches the calibration in flash, so the firmware reports the true current
-    if (const pdm::config::FlashBlock* cal_block = cfg.images.find("current_cal")) {
+    if (const config::FlashBlock* cal_block = cfg.images.find("current_cal")) {
         try {
-            const pdm::config::CurrentCal cal = pdm::config::decode_current_cal(cal_block->bytes);
+            const config::CurrentCal cal = config::decode_current_cal(cal_block->bytes);
             for (size_t k = 0; k < Pdm32Board::kOutputs; k++) {
                 board.set_current_sense(k, cal.outputs[k].raw_for_count());
             }
@@ -122,11 +122,11 @@ Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(Machin
     }
     install_boot_stand_in(board);
 
-    stimulus = std::make_shared<Stimulus>(board, harness, Clock([this] { return m().now(); }, &m().cfg.tick_hz));
+    stimulus = std::make_shared<Stimulus>(board, harness, common::Clock([this] { return m().now(); }, &m().cfg.tick_hz));
     m().add(stimulus);
 
     if (std::filesystem::exists(cfg.symbols_path)) {
-        symbols = Symbols::load(cfg.symbols_path);
+        symbols = common::Symbols::load(cfg.symbols_path);
     } else {
         SPDLOG_WARN("symbols: {} not found: names are unavailable", cfg.symbols_path);
     }
@@ -145,13 +145,13 @@ Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(Machin
 }
 
 void Instance::power_on() {
-    m().reset(ResetCause::PowerOn);
+    m().reset(hc08::ResetCause::PowerOn);
     board.soc.cop->set_enabled(cfg.cop_enabled);
     stimulus->apply();
 }
 
-Stop Instance::run_until_seconds(double seconds) {
+hc08::Stop Instance::run_until_seconds(double seconds) {
     return m().run_until(ticks(seconds));
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

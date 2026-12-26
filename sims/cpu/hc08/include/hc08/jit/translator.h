@@ -19,7 +19,7 @@
 #include "hc08/jit/native_abi.h"
 #include "hc08/isa.h"
 
-namespace sim::jit {
+namespace sim::hc08::jit {
 
 inline constexpr int kMaxBlockInstructions = 32;
 
@@ -38,9 +38,9 @@ struct TranslatedBlock {
 
 // Translates `insns` (consecutive, starting at `pc`) into `memory`. Returns null when the code memory is full.
 // `block->insns` must stay where it is while the code can run (the helper calls point into it).
-std::unique_ptr<TranslatedBlock> translate(CodeMemory& memory, uint16_t pc, std::vector<Insn> insns);
+std::unique_ptr<TranslatedBlock> translate(sim::jit::CodeMemory& memory, uint16_t pc, std::vector<Insn> insns);
 
 // Whether this host has an assembler.
 bool host_supported();
 
-}  // namespace sim::jit
+}  // namespace sim::hc08::jit

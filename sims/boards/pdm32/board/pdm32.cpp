@@ -5,7 +5,7 @@
 
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 namespace {
 
@@ -46,7 +46,7 @@ double sensed_count(const std::array<uint8_t, 256>& raw_for_count, double count)
 
 }  // namespace
 
-Pdm32Board::Pdm32Board(MachineConfig config) : Timed("board", Timing::Timed), soc(config), switches_(make_switches()) {
+Pdm32Board::Pdm32Board(hc08::MachineConfig config) : common::Timed("board", common::Timing::Timed), soc(config), switches_(make_switches()) {
     input_v_.fill(std::numeric_limits<double>::quiet_NaN());  // open
     for (std::array<uint8_t, 256>& table : raw_for_count_) {
         for (size_t c = 0; c < 256; c++) {
@@ -55,14 +55,14 @@ Pdm32Board::Pdm32Board(MachineConfig config) : Timed("board", Timing::Timed), so
     }
     load_ohms_.fill(kOpen);
 
-    soc.m.add(std::shared_ptr<Timed>(std::shared_ptr<Timed>{}, this));  // owned by its holder, not the machine
+    soc.m.add(std::shared_ptr<common::Timed>(std::shared_ptr<common::Timed>{}, this));  // owned by its holder, not the machine
     soc.mscan->attach(can);
-    soc.ports->on_drive = [this](Port port, uint8_t level, uint8_t ddr, uint64_t now) {
+    soc.ports->on_drive = [this](gz60::Port port, uint8_t level, uint8_t ddr, uint64_t now) {
         // only the ports with gates, and only when what they drive changed (PTB carries the mux address and changes
         // on every ADC conversion)
         const size_t p = size_t(port);
         const uint8_t driven = uint8_t(level & ddr);
-        if (port == Port::B || port == Port::G || driven == last_driven_[p]) {
+        if (port == gz60::Port::B || port == gz60::Port::G || driven == last_driven_[p]) {
             return;
         }
         last_driven_[p] = driven;
@@ -70,7 +70,7 @@ Pdm32Board::Pdm32Board(MachineConfig config) : Timed("board", Timing::Timed), so
     };
     soc.adc->sample = [this](int channel, uint64_t now) {
         sync(now);
-        return adc_pin(channel, uint8_t(soc.ports->driven(Port::B) & 0x13));
+        return adc_pin(channel, uint8_t(soc.ports->driven(gz60::Port::B) & 0x13));
     };
 }
 
@@ -108,7 +108,7 @@ void Pdm32Board::set_load(size_t index, double ohms) {
 void Pdm32Board::update_gates(uint64_t now) {
     advance(now);
     for (size_t k = 0; k < kOutputs; k++) {
-        const pdm32::Pin pin = pdm32::kOutputPins[k];
+        const Pin pin = kOutputPins[k];
         gates_[k] = ((soc.ports->driven(pin.port) >> pin.bit) & 1) != 0;
     }
     solve_now(now);
@@ -155,50 +155,50 @@ void Pdm32Board::sync(uint64_t now) {
 }
 
 double Pdm32Board::adc_pin(int channel, uint8_t mux) const {
-    const pdm32::SenseSource s = pdm32::sense_source(channel, mux);
+    const SenseSource s = sense_source(channel, mux);
     switch (s.kind) {
-        case pdm32::Sense::Battery:
+        case Sense::Battery:
             return pin_for_count(battery_v_ / kBatteryVoltsPerCount);
-        case pdm32::Sense::Rail9V5:
+        case Sense::Rail9V5:
             return pin_for_count(battery_v_ > 6.0 ? kRailVolts / kRailVoltsPerCount : 0.0);
-        case pdm32::Sense::BoardTemp:
+        case Sense::BoardTemp:
             return pin_for_count(temperature_count(board_temp_c_));
-        case pdm32::Sense::InputVoltage:
+        case Sense::InputVoltage:
             return pin_for_count(input_voltage(s.index) / kInputVoltsPerCount);
-        case pdm32::Sense::OutputVoltage:
+        case Sense::OutputVoltage:
             return pin_for_count(switches_[s.index].output_voltage() / kOutputVoltsPerCount);
-        case pdm32::Sense::OutputCurrent: {
+        case Sense::OutputCurrent: {
             const double amps_per_count = s.index < 8 ? 0.5 : 0.2;
             return pin_for_count(sensed_count(raw_for_count_[s.index], switches_[s.index].current() / amps_per_count));
         }
-        case pdm32::Sense::None:
+        case Sense::None:
             return 0.0;
     }
     return 0.0;
 }
 
 void Pdm32Board::save(std::vector<uint8_t>& out) const {
-    put_value(out, battery_v_);
-    put_value(out, board_temp_c_);
-    put_value(out, input_v_);
-    put_value(out, load_ohms_);
-    put_value(out, gates_);
-    put_value(out, switches_);
-    put_value(out, last_step_);
-    put_value(out, stepping_);
-    put_value(out, last_driven_);
+    common::put_value(out, battery_v_);
+    common::put_value(out, board_temp_c_);
+    common::put_value(out, input_v_);
+    common::put_value(out, load_ohms_);
+    common::put_value(out, gates_);
+    common::put_value(out, switches_);
+    common::put_value(out, last_step_);
+    common::put_value(out, stepping_);
+    common::put_value(out, last_driven_);
 }
 
 void Pdm32Board::load(const uint8_t*& in) {
-    get_value(in, battery_v_);
-    get_value(in, board_temp_c_);
-    get_value(in, input_v_);
-    get_value(in, load_ohms_);
-    get_value(in, gates_);
-    get_value(in, switches_);
-    get_value(in, last_step_);
-    get_value(in, stepping_);
-    get_value(in, last_driven_);
+    common::get_value(in, battery_v_);
+    common::get_value(in, board_temp_c_);
+    common::get_value(in, input_v_);
+    common::get_value(in, load_ohms_);
+    common::get_value(in, gates_);
+    common::get_value(in, switches_);
+    common::get_value(in, last_step_);
+    common::get_value(in, stepping_);
+    common::get_value(in, last_driven_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

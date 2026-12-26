@@ -9,6 +9,7 @@
 #include "hc08/memmap.h"
 
 using namespace sim;
+using namespace sim::hc08;
 
 namespace {
 
@@ -79,7 +80,7 @@ struct Pair {
     CpuState sa;
     CpuState sb;
     DecodeCache cache_b;
-    jit::JitCache jit{size_t(1) << 20};
+    hc08::jit::JitCache jit{size_t(1) << 20};
 
     Pair() {
         b.cache = &cache_b;
@@ -104,7 +105,7 @@ struct Pair {
     void run(uint64_t limit = ~uint64_t(0)) {
         a.limit = b.limit = limit;
         const Stop ra = interpret(sa, a);
-        const Stop rb = jit::run_jit(sb, b, cache_b, jit);
+        const Stop rb = hc08::jit::run_jit(sb, b, cache_b, jit);
         CHECK(ra.kind == rb.kind);
         CHECK_EQ(sb.a, sa.a);
         CHECK_EQ(sb.hx, sa.hx);
@@ -120,7 +121,7 @@ struct Pair {
 }  // namespace
 
 TEST(jit_arithmetic_flags_match) {
-    if (!jit::host_supported()) {
+    if (!hc08::jit::host_supported()) {
         mctest::skip("no JIT assembler");
         return;
     }
@@ -140,7 +141,7 @@ TEST(jit_arithmetic_flags_match) {
 }
 
 TEST(jit_stack_calls_and_indexed_modes) {
-    if (!jit::host_supported()) {
+    if (!hc08::jit::host_supported()) {
         mctest::skip("no JIT assembler");
         return;
     }
@@ -167,7 +168,7 @@ TEST(jit_stack_calls_and_indexed_modes) {
 }
 
 TEST(jit_code_rewritten_under_a_block) {
-    if (!jit::host_supported()) {
+    if (!hc08::jit::host_supported()) {
         mctest::skip("no JIT assembler");
         return;
     }
@@ -181,7 +182,7 @@ TEST(jit_code_rewritten_under_a_block) {
 }
 
 TEST(jit_device_reads_and_the_limit_inside_a_block) {
-    if (!jit::host_supported()) {
+    if (!hc08::jit::host_supported()) {
         mctest::skip("no JIT assembler");
         return;
     }
@@ -196,7 +197,7 @@ TEST(jit_device_reads_and_the_limit_inside_a_block) {
 }
 
 TEST(jit_cli_delay_with_a_pending_interrupt) {
-    if (!jit::host_supported()) {
+    if (!hc08::jit::host_supported()) {
         mctest::skip("no JIT assembler");
         return;
     }

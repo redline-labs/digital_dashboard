@@ -25,7 +25,7 @@
 #include "hc08/block_engine.h"
 #include "hc08/cpu.h"
 
-namespace sim::jit {
+namespace sim::hc08::jit {
 
 struct JitStatistics {
     uint64_t translated = 0;
@@ -89,7 +89,7 @@ class JitCache {
    private:
     TranslatedBlock* insert(uint16_t pc, std::vector<Insn> insns);
 
-    CodeMemory memory_;
+    sim::jit::CodeMemory memory_;
     std::vector<std::unique_ptr<TranslatedBlock>> blocks_;  // by pc (65536)
     std::array<std::vector<uint16_t>, 256> by_page_;
     std::vector<std::unique_ptr<TranslatedBlock>> dropped_;
@@ -213,4 +213,4 @@ Stop run_jit(CpuState& s, Env& env, DecodeCache& cache, JitCache& jit) {
     }
 }
 
-}  // namespace sim::jit
+}  // namespace sim::hc08::jit

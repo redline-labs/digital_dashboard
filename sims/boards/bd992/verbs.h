@@ -5,7 +5,7 @@
 
 #include "cli/program.h"
 
-namespace bd992_sim::cli {
+namespace sim::bd992::cli {
 
 void addServeOptions(cxxopts::Options& options);
 int runServe(::cli::Context& context);
@@ -18,4 +18,4 @@ inline constexpr std::array<::cli::Verb, 2> kVerbs{{
     {"run bd992", "Boot a .timg for a while and print what its serial ports send", addRunOptions, runRun},
 }};
 
-}  // namespace bd992_sim::cli
+}  // namespace sim::bd992::cli

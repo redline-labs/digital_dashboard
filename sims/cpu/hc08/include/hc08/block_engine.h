@@ -18,7 +18,7 @@
 #include "hc08/cpu.h"
 #include "hc08/isa.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 class DecodeCache {
    public:
@@ -106,4 +106,4 @@ inline Stop run_blocks(CpuState& s, Env& env, DecodeCache& cache) {
     });
 }
 
-}  // namespace sim
+}  // namespace sim::hc08

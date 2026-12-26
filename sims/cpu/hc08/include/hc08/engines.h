@@ -15,7 +15,7 @@
 #include <optional>
 #include <string_view>
 
-namespace sim {
+namespace sim::hc08 {
 
 enum class CpuEngine : uint8_t { Interpreter, Block, Jit };
 
@@ -51,4 +51,4 @@ inline std::optional<CpuEngine> parse_engine(std::string_view text) {
     return std::nullopt;
 }
 
-}  // namespace sim
+}  // namespace sim::hc08

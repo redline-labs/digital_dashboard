@@ -13,7 +13,7 @@
 
 #include "pdm32/top/instance.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 // The value of a name, or nothing with `error` set.
 std::optional<double> read_name(Instance& instance, const std::string& name, std::string& error);
@@ -21,4 +21,4 @@ std::optional<double> read_name(Instance& instance, const std::string& name, std
 // Sets a name. Connector names always; memory only with `allow_memory`. Returns "" or the error.
 std::string set_name(Instance& instance, const std::string& name, const nlohmann::json& value, bool allow_memory);
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

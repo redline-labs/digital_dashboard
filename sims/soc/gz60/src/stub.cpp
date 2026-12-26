@@ -2,7 +2,7 @@
 
 #include "common/model_gap.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 model_gap::Once<256> stub_write;
@@ -20,4 +20,4 @@ void StubDevice::wr(uint16_t offset, uint8_t value) {
     regs_[offset] = value;
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

@@ -9,8 +9,8 @@
 #include "host/served_board.h"
 #include "pdm32/top/sim_session.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
-void register_methods(agent_control::Dispatcher& dispatcher, SimSession& session, ServerHooks hooks);
+void register_methods(agent_control::Dispatcher& dispatcher, SimSession& session, common::ServerHooks hooks);
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

@@ -11,7 +11,7 @@
 
 #include "pdm32/config/layout.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 struct OutputCurrentCal {
     std::array<uint8_t, 32> low_lut{};  // raw < 32: the calibrated count is low_lut[raw]
@@ -71,4 +71,4 @@ const CurrentCal& builtin_current_cal(const std::string& name);
 
 inline constexpr const char* kDefaultCurrentCal = "dumped";
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

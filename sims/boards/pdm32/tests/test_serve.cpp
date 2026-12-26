@@ -39,7 +39,7 @@ void check(bool condition, const std::string& what) {
 
 int main() {
     spdlog::set_level(spdlog::level::warn);
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         std::fprintf(stderr, "SKIP: no firmware image\n");
         return PROJECT_TEST_SKIP_CODE;
     }
@@ -50,6 +50,9 @@ int main() {
 
     const std::string prefix = "test/pdm32_sim/p" + std::to_string(::getpid());
     using namespace sim::common;
+    using namespace sim::hc08;
+    using namespace sim::gz60;
+    using namespace sim::pdm32;
     ServeOptions options;
     options.schema = pdm32_serve_schema();
     options.config = default_serve_config(options.schema);

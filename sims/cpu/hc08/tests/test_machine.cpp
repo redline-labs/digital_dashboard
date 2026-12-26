@@ -7,6 +7,7 @@
 #include "common/irq_line.h"
 
 using namespace sim;
+using namespace sim::hc08;
 using namespace sim::common;
 
 namespace {

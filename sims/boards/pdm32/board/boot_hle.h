@@ -14,9 +14,9 @@
 
 #include "pdm32/board/pdm32.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 // Installs the vectors and the reset hook on the board's machine. Call after the application image is loaded.
 void install_boot_stand_in(Pdm32Board& board);
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

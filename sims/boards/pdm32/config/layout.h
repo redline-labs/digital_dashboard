@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace pdm::layout {
+namespace sim::pdm32::layout {
 
 // ------------------------------------------------------------------ the configuration block
 inline constexpr uint16_t kConfig = 0x1E20;  // [0]=0 [1]=9 (format) [2..3]=length, CRC16 in the last 2 bytes
@@ -78,4 +78,4 @@ inline constexpr uint16_t kAppEntry = 0x8006;         // the application entry
 inline constexpr uint16_t kVectorRedirects = 0xC33B;  // 23 x JMP, one per vector
 inline constexpr uint16_t kBootHardwareRevision = 0xFD80;
 
-}  // namespace pdm::layout
+}  // namespace sim::pdm32::layout

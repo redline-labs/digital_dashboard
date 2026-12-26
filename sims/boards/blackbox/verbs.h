@@ -5,7 +5,7 @@
 
 #include "cli/program.h"
 
-namespace blackbox::cli {
+namespace sim::blackbox::cli {
 
 void addServeOptions(cxxopts::Options& options);
 int runServe(::cli::Context& context);
@@ -22,4 +22,4 @@ inline constexpr std::array<::cli::Verb, 3> kVerbs{{
     {"study blackbox", "The firmware as C, and what is known about it: names, types, comments", addStudyOptions, runStudy},
 }};
 
-}  // namespace blackbox::cli
+}  // namespace sim::blackbox::cli

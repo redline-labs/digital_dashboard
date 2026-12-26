@@ -5,7 +5,7 @@
 
 #include "common/common.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 // Condition code register bits (CCR = V 1 1 H I N Z C).
 namespace ccr {
@@ -77,4 +77,4 @@ struct Stop {
     uint16_t detail = 0;  // Illegal: the opcode (with the $9E prefix in the high byte)
 };
 
-}  // namespace sim
+}  // namespace sim::hc08

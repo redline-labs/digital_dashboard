@@ -13,17 +13,17 @@
 #include "hc08/periph.h"
 #include "common/irq_line.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class Adc final : public Periph {
+class Adc final : public hc08::Periph {
    public:
-    Adc() : Periph("adc", Timing::Timed) {
+    Adc() : hc08::Periph("adc", common::Timing::Timed) {
     }
 
     static constexpr double kVref = 5.0;
     static constexpr int kClocksPerConversion = 17;
 
-    IrqLine irq;
+    common::IrqLine irq;
 
     // The voltage at the channel's pin at `now` (ticks).
     std::function<double(int channel, uint64_t now)> sample;
@@ -37,7 +37,7 @@ class Adc final : public Periph {
     void stop_mode(bool entering, uint64_t now) override;
     void reset() override;
     uint8_t peek(uint16_t offset) override;
-    std::span<const DeviceRegister> registers() const override;
+    std::span<const hc08::DeviceRegister> registers() const override;
 
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
@@ -63,4 +63,4 @@ class Adc final : public Periph {
     uint64_t conversions_ = 0;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

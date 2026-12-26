@@ -8,7 +8,7 @@
 #include "hc08/disasm.h"
 #include "host/control.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 namespace {
 
@@ -24,7 +24,7 @@ size_t index_of(const std::string& digits) {
 
 // Everything a snapshot holds: the machine and the world around it.
 struct Saved {
-    Machine::Snapshot machine;
+    hc08::Machine::Snapshot machine;
     Stimulus::State stimulus;
     plant::Harness harness;
     std::map<std::string, ExternalCanNode::Value> signals;
@@ -50,13 +50,13 @@ uint64_t Pdm32Target::stack_pointer() const {
 }
 
 nlohmann::json Pdm32Target::registers() const {
-    const CpuState& c = in_.m().cpu;
+    const hc08::CpuState& c = in_.m().cpu;
     return nlohmann::json{{"pc", c.pc}, {"a", c.a},   {"x", c.x()},     {"h", c.h()},
                           {"hx", c.hx}, {"sp", c.sp}, {"ccr", c.ccr}, {"cycles", c.cycles}};
 }
 
 std::optional<uint64_t> Pdm32Target::read_register(const std::string& name) const {
-    const CpuState& c = in_.m().cpu;
+    const hc08::CpuState& c = in_.m().cpu;
     if (name == "pc") {
         return c.pc;
     }
@@ -82,7 +82,7 @@ std::optional<uint64_t> Pdm32Target::read_register(const std::string& name) cons
 }
 
 bool Pdm32Target::write_register(const std::string& name, uint64_t v) {
-    CpuState& c = in_.m().cpu;
+    hc08::CpuState& c = in_.m().cpu;
     if (name == "pc") {
         c.pc = uint16_t(v);
     } else if (name == "a") {
@@ -96,7 +96,7 @@ bool Pdm32Target::write_register(const std::string& name, uint64_t v) {
     } else if (name == "sp") {
         c.sp = uint16_t(v);
     } else if (name == "ccr") {
-        c.ccr = uint8_t(v | ccr::kOnes);
+        c.ccr = uint8_t(v | hc08::ccr::kOnes);
     } else {
         return false;
     }
@@ -123,15 +123,15 @@ bool Pdm32Target::poke(uint64_t address, const uint8_t* bytes, size_t size) {
     return true;
 }
 
-Decoded Pdm32Target::decode(uint64_t address) {
-    Machine& m = in_.m();
+common::Decoded Pdm32Target::decode(uint64_t address) {
+    hc08::Machine& m = in_.m();
     const uint16_t pc = uint16_t(address);
-    const Insn insn = sim::decode(pc, [&m](uint16_t a) { return m.mem.bytes[a]; });
-    Decoded d;
-    d.text = disassemble(insn, pc);
+    const hc08::Insn insn = hc08::decode(pc, [&m](uint16_t a) { return m.mem.bytes[a]; });
+    common::Decoded d;
+    d.text = hc08::disassemble(insn, pc);
     d.length = insn.length;
-    d.call = insn.op == Op::Jsr || insn.op == Op::Bsr;
-    d.ret = insn.op == Op::Rts;
+    d.call = insn.op == hc08::Op::Jsr || insn.op == hc08::Op::Bsr;
+    d.ret = insn.op == hc08::Op::Rts;
     return d;
 }
 
@@ -143,7 +143,7 @@ void Pdm32Target::skip_pc_once(uint64_t pc) {
 }
 
 int Pdm32Target::add_data_watch(uint64_t begin, uint64_t end, bool on_read, bool on_write, DataWatchFn fn) {
-    Machine::DataWatch dw;
+    hc08::Machine::DataWatch dw;
     dw.begin = uint16_t(begin);
     dw.end = uint16_t(std::min<uint64_t>(end, 0x10000));
     dw.on_read = on_read;
@@ -156,43 +156,43 @@ void Pdm32Target::remove_data_watch(int id) {
 }
 
 namespace {
-TargetStop from(const Stop& stop) {
+common::TargetStop from(const hc08::Stop& stop) {
     switch (stop.kind) {
-        case StopKind::Watch:
-            return {TargetStopKind::PcWatch, stop.pc};
-        case StopKind::Break:
-            return {TargetStopKind::DataWatch, stop.pc};
-        case StopKind::Exit:
-            return {TargetStopKind::Exit, stop.pc};
-        case StopKind::None:
-        case StopKind::Limit:
-        case StopKind::Wait:
-        case StopKind::StopMode:
-        case StopKind::Illegal:
+        case hc08::StopKind::Watch:
+            return {common::TargetStopKind::PcWatch, stop.pc};
+        case hc08::StopKind::Break:
+            return {common::TargetStopKind::DataWatch, stop.pc};
+        case hc08::StopKind::Exit:
+            return {common::TargetStopKind::Exit, stop.pc};
+        case hc08::StopKind::None:
+        case hc08::StopKind::Limit:
+        case hc08::StopKind::Wait:
+        case hc08::StopKind::StopMode:
+        case hc08::StopKind::Illegal:
             break;
     }
-    return {TargetStopKind::Time, stop.pc};
+    return {common::TargetStopKind::Time, stop.pc};
 }
 }  // namespace
 
-TargetStop Pdm32Target::run_until(uint64_t tick) {
+common::TargetStop Pdm32Target::run_until(uint64_t tick) {
     return from(in_.m().run_until(tick));
 }
 
-TargetStop Pdm32Target::step_instruction(uint64_t max_ticks) {
-    Machine& m = in_.m();
+common::TargetStop Pdm32Target::step_instruction(uint64_t max_ticks) {
+    hc08::Machine& m = in_.m();
     const uint64_t cycles = m.cpu.cycles;
     const uint64_t give_up = m.now() + max_ticks;
     stepped_ = false;
     while (m.cpu.cycles == cycles && m.now() < give_up) {
-        const TargetStop stop = from(m.run_until(m.now() + 1));
-        if (stop.kind == TargetStopKind::DataWatch || stop.kind == TargetStopKind::Exit) {
+        const common::TargetStop stop = from(m.run_until(m.now() + 1));
+        if (stop.kind == common::TargetStopKind::DataWatch || stop.kind == common::TargetStopKind::Exit) {
             stepped_ = m.cpu.cycles != cycles;
             return stop;
         }
     }
     stepped_ = m.cpu.cycles != cycles;
-    return {TargetStopKind::Time, m.cpu.pc};
+    return {common::TargetStopKind::Time, m.cpu.pc};
 }
 
 void Pdm32Target::clear_exit() {
@@ -205,7 +205,7 @@ void Pdm32Target::reset() {
 
 std::vector<uint64_t> Pdm32Target::return_addresses() {
     // words on the stack that follow a JSR/BSR
-    Machine& m = in_.m();
+    hc08::Machine& m = in_.m();
     std::vector<uint64_t> out;
     const uint16_t top = std::max<uint16_t>(m.cpu.sp, 0x0934);
     for (uint32_t a = uint32_t(m.cpu.sp) + 1; a + 1 <= top && out.size() < 15; a++) {
@@ -239,7 +239,7 @@ void Pdm32Target::restore(const std::any& snapshot) {
 }
 
 std::optional<double> Pdm32Target::read_device_name(const std::string& name, std::string& error) {
-    Machine& m = in_.m();
+    hc08::Machine& m = in_.m();
     if (name == "battery") {
         return in_.board.battery();
     }
@@ -306,8 +306,8 @@ std::optional<double> Pdm32Target::read_device_name(const std::string& name, std
     }
 
     if (std::regex_match(name, mt, kDeviceRegister)) {
-        if (auto* dev = dynamic_cast<Periph*>(m.find(mt[1].str()))) {
-            for (const DeviceRegister& r : dev->registers()) {
+        if (auto* dev = dynamic_cast<hc08::Periph*>(m.find(mt[1].str()))) {
+            for (const hc08::DeviceRegister& r : dev->registers()) {
                 if (r.name == mt[2].str()) {
                     dev->sync(m.now());
                     return dev->peek(r.offset);
@@ -322,7 +322,7 @@ std::optional<double> Pdm32Target::read_device_name(const std::string& name, std
 
 std::optional<std::string> Pdm32Target::write_device_name(const std::string& name, const nlohmann::json& value) {
     if (name == "battery") {
-        const auto v = parse_number(value);
+        const auto v = common::parse_number(value);
         if (!v) {
             return "battery: expected volts";
         }
@@ -351,7 +351,7 @@ std::optional<std::string> Pdm32Target::write_device_name(const std::string& nam
             plant::InputSource& src = in_.harness.inputs[n - 1];
             if (value.is_string() && value.get<std::string>() == "open") {
                 src.open = true;
-            } else if (const auto v = parse_number(value)) {
+            } else if (const auto v = common::parse_number(value)) {
                 src.open = false;
                 src.volts = *v;
             } else {
@@ -365,4 +365,4 @@ std::optional<std::string> Pdm32Target::write_device_name(const std::string& nam
     return std::nullopt;
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

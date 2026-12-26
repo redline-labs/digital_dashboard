@@ -7,7 +7,7 @@
 
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::hc08 {
 
 Machine::Machine(MachineConfig config) : cfg(config) {
     decode_cache_.on_drop = [this](unsigned page) {
@@ -17,7 +17,7 @@ Machine::Machine(MachineConfig config) : cfg(config) {
     };
 }
 
-void Machine::add(std::shared_ptr<Timed> device) {
+void Machine::add(std::shared_ptr<common::Timed> device) {
     if (auto* periph = dynamic_cast<Periph*>(device.get())) {
         periph->m = this;
         periphs_.push_back(periph);
@@ -30,8 +30,8 @@ void Machine::map(uint16_t base, uint32_t size, Periph& device, uint16_t offset)
     mem.add_device(base, size, &device, offset);
 }
 
-Timed* Machine::find(std::string_view name) const {
-    for (const std::shared_ptr<Timed>& p : devices_) {
+common::Timed* Machine::find(std::string_view name) const {
+    for (const std::shared_ptr<common::Timed>& p : devices_) {
         if (p->name() == name) {
             return p.get();
         }
@@ -46,7 +46,7 @@ void Machine::set_bus_hz(uint64_t hz) {
     }
 
     const uint64_t t = now();
-    for (const std::shared_ptr<Timed>& p : devices_) {
+    for (const std::shared_ptr<common::Timed>& p : devices_) {
         p->sync(t);
     }
 
@@ -76,7 +76,7 @@ void Machine::request_reset(ResetCause cause) {
 void Machine::reset(ResetCause cause) {
     reset_count_++;
     const uint64_t t = now();
-    for (const std::shared_ptr<Timed>& p : devices_) {
+    for (const std::shared_ptr<common::Timed>& p : devices_) {
         p->sync(t);
         p->reset();
     }
@@ -230,7 +230,7 @@ void Machine::enter_mode(CpuMode mode) {
 
     if (was_stop != is_stop) {
         // every device catches up (the board, the stimulus too); those with a register window are told
-        for (const std::shared_ptr<Timed>& device : devices_) {
+        for (const std::shared_ptr<common::Timed>& device : devices_) {
             device->sync(t);
             if (auto* p = dynamic_cast<Periph*>(device.get())) {
                 p->stop_mode(is_stop, t);
@@ -320,7 +320,7 @@ Machine::Snapshot Machine::snapshot() const {
     Snapshot s;
     s.cpu = cpu;
     s.memory.assign(mem.bytes.begin(), mem.bytes.end());
-    for (const std::shared_ptr<Timed>& p : devices_) {
+    for (const std::shared_ptr<common::Timed>& p : devices_) {
         p->save(s.devices);
     }
     s.base_tick = base_tick_;
@@ -335,7 +335,7 @@ void Machine::restore(const Snapshot& s) {
     cpu = s.cpu;
     std::memcpy(mem.bytes.data(), s.memory.data(), mem.bytes.size());
     const uint8_t* in = s.devices.data();
-    for (const std::shared_ptr<Timed>& p : devices_) {
+    for (const std::shared_ptr<common::Timed>& p : devices_) {
         p->load(in);
     }
     base_tick_ = s.base_tick;
@@ -346,4 +346,4 @@ void Machine::restore(const Snapshot& s) {
     decode_cache_.clear();
 }
 
-}  // namespace sim::common
+}  // namespace sim::hc08

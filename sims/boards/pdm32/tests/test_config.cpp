@@ -8,8 +8,8 @@
 #include "mctest/test.h"
 #include "hc08/cpu.h"
 
-using namespace pdm::config;
-namespace layout = pdm::layout;
+using namespace sim::pdm32::config;
+namespace layout = sim::pdm32::layout;
 
 TEST(config_crc16_ccitt_false_check_value) {
     const std::string text = "123456789";
@@ -81,7 +81,7 @@ namespace {
 // runs logic channel `channel`'s routine as the firmware would: JSR ,X at the compiled logic + the lengths up to it
 // (`sets_debounce` false for the unused-channel routine, which leaves it alone)
 uint8_t run_routine(const std::vector<uint8_t>& block, size_t channel, uint8_t input1_raw, bool sets_debounce = true) {
-    sim::test::FlatEnv env;
+    sim::hc08::test::FlatEnv env;
     for (size_t k = 0; k < block.size(); k++) {
         env.mem[layout::kConfig + k] = block[k];
     }
@@ -95,13 +95,13 @@ uint8_t run_routine(const std::vector<uint8_t>& block, size_t channel, uint8_t i
     }
     // a caller: JSR ,X ; WAIT
     env.load(0x9000, {0xFD, 0x8F});
-    sim::CpuState s;
+    sim::hc08::CpuState s;
     s.pc = 0x9000;
     s.hx = at;
     s.sp = 0x00FF;
-    s.ccr = sim::ccr::kOnes | sim::ccr::kI;
-    const sim::Stop stop = sim::interpret(s, env);
-    CHECK(stop.kind == sim::StopKind::Wait);
+    s.ccr = sim::hc08::ccr::kOnes | sim::hc08::ccr::kI;
+    const sim::hc08::Stop stop = sim::hc08::interpret(s, env);
+    CHECK(stop.kind == sim::hc08::StopKind::Wait);
     CHECK_EQ(env.mem[0x42], sets_debounce ? 0 : 0x55);
     return s.a;
 }

@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace sim::plant {
+namespace sim::pdm32::plant {
 
 double Load::resistance() const {
     switch (kind) {
@@ -72,4 +72,4 @@ void Harness::step(double dt, const std::array<double, 32>& output_currents) {
     }
 }
 
-}  // namespace sim::plant
+}  // namespace sim::pdm32::plant

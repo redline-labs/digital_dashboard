@@ -26,9 +26,8 @@
 #include "node_health/reporter.h"
 #include "pub_sub/node_identity.h"
 
-namespace bd992_sim::cli {
+namespace sim::bd992::cli {
 
-using namespace ::sim;
 
 namespace {
 
@@ -385,4 +384,4 @@ int runRun(::cli::Context& context) {
     return stop.kind == armv7::StopKind::Limit ? ::cli::kOk : ::cli::kFailure;
 }
 
-}  // namespace bd992_sim::cli
+}  // namespace sim::bd992::cli

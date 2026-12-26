@@ -12,7 +12,7 @@
 #include "pdm32/top/instance.h"
 #include "pdm32/top/scenario.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 struct SessionOptions {
     InstanceConfig instance;
@@ -27,42 +27,42 @@ class SimSession {
     Instance& instance() {
         return *instance_;
     }
-    Debugger& debugger() {
+    common::Debugger& debugger() {
         return debug_->debugger();
     }
-    DebugSession& debug() {
+    common::DebugSession& debug() {
         return *debug_;
     }
     bool allow_write() const {
         return options_.allow_write;
     }
 
-    RunResult run_until(double t_seconds);
-    RunResult run_for(double seconds);
+    common::RunResult run_until(double t_seconds);
+    common::RunResult run_for(double seconds);
     // `count` instructions; `over` runs a JSR/BSR to its return
-    RunResult step(int count, bool over);
+    common::RunResult step(int count, bool over);
     // runs until the current function returns (an RTS/RTI that takes SP above its value now)
-    RunResult finish();
+    common::RunResult finish();
     // power-on reset of the PDM (the harness, breakpoints and watches stay)
     void reset();
 
     void snapshot(const std::string& name);
     bool restore(const std::string& name);
-    json snapshot_names() const;
+    common::json snapshot_names() const;
 
-    void can_send(const CanFrame& frame);
+    void can_send(const common::CanFrame& frame);
 
-    json status();
-    json outputs();
-    json inputs();
+    common::json status();
+    common::json outputs();
+    common::json inputs();
 
    private:
     SessionOptions options_;
     std::unique_ptr<Instance> instance_;
-    std::unique_ptr<DebugSession> debug_;
+    std::unique_ptr<common::DebugSession> debug_;
 };
 
 // The output status byte in words ("on", "fault", "overcurrent", "retries done", "off").
 std::string describe_output_status(uint8_t status);
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

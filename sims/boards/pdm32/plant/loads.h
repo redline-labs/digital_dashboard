@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace sim::plant {
+namespace sim::pdm32::plant {
 
 struct Load {
     enum class Kind : uint8_t { Open, Resistive, Short, Lamp };
@@ -59,4 +59,4 @@ struct Harness {
     void step(double dt, const std::array<double, 32>& output_currents);
 };
 
-}  // namespace sim::plant
+}  // namespace sim::pdm32::plant

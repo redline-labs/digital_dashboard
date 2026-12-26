@@ -12,7 +12,7 @@
 
 #include "common/common.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 enum class Op : uint8_t {
     Illegal,
@@ -366,4 +366,4 @@ template <class Fetch>
 // The mnemonic (lower case), for disassembly and traces.
 const char* mnemonic(Op op);
 
-}  // namespace sim
+}  // namespace sim::hc08

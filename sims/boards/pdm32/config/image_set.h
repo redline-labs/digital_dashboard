@@ -11,7 +11,7 @@
 
 #include "pdm32/config/config_builder.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 struct FlashBlock {
     std::string name;  // "config", "current_cal", "factory"
@@ -33,4 +33,4 @@ ImageSet synthetic_images(const ConfigSpec& spec);
 // (raw bytes, loaded at the block's address). Paths are relative to `base_dir`.
 ImageSet images_from_json(const nlohmann::json& j, const std::string& base_dir);
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

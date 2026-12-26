@@ -9,6 +9,9 @@
 #include <stdexcept>
 
 using namespace sim::common;
+using namespace sim::hc08;
+using namespace sim::gz60;
+using namespace sim::pdm32;
 
 namespace {
 
@@ -20,7 +23,7 @@ struct Rig {
     Rig() {
         Scenario s = load_scenario(std::string(PDM32_SCENARIO_DIR) + "/short_output.json");
         SessionOptions o;
-        o.instance = instance_config_for(s, sim::test::firmware_hex());
+        o.instance = instance_config_for(s, sim::pdm32::test::firmware_hex());
         o.scenario = s;
         session = std::make_unique<SimSession>(o);
         register_methods(d, *session, ServerHooks{});
@@ -60,7 +63,7 @@ TEST(rpc_errors_carry_their_reason) {
 }
 
 TEST(rpc_can_send_refuses_malformed_frames) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
@@ -81,7 +84,7 @@ TEST(rpc_can_send_refuses_malformed_frames) {
 }
 
 TEST(rpc_session_flow_break_run_read_short) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }

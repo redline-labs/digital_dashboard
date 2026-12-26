@@ -8,11 +8,11 @@
 
 #include "pdm32/top/instance.h"
 
-namespace sim::test {
+namespace sim::pdm32::test {
 
 inline std::string firmware_hex() {
-    const std::string path = sim::common::default_firmware_path();
+    const std::string path = default_firmware_path();
     return std::filesystem::exists(path) ? path : std::string();
 }
 
-}  // namespace sim::test
+}  // namespace sim::pdm32::test

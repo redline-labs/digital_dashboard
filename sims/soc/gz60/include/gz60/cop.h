@@ -7,11 +7,11 @@
 
 #include "hc08/periph.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class Cop final : public Periph {
+class Cop final : public hc08::Periph {
    public:
-    Cop() : Periph("cop", Timing::Timed) {
+    Cop() : hc08::Periph("cop", common::Timing::Timed) {
     }
 
     void set_enabled(bool on);
@@ -44,4 +44,4 @@ class Cop final : public Periph {
     uint64_t feeds_ = 0;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

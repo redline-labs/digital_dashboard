@@ -13,15 +13,15 @@
 #include "hc08/periph.h"
 #include "common/irq_line.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class Tim final : public Periph {
+class Tim final : public hc08::Periph {
    public:
-    Tim(std::string name, size_t channels) : Periph(std::move(name), Timing::Timed), channels_(channels) {
+    Tim(std::string name, size_t channels) : hc08::Periph(std::move(name), common::Timing::Timed), channels_(channels) {
     }
 
-    IrqLine overflow_irq;
-    std::array<IrqLine, 6> channel_irq;
+    common::IrqLine overflow_irq;
+    std::array<common::IrqLine, 6> channel_irq;
 
     uint16_t counter() const;
     uint64_t overflows() const {
@@ -34,7 +34,7 @@ class Tim final : public Periph {
     void stop_mode(bool entering, uint64_t now) override;
     void reset() override;
     uint8_t peek(uint16_t offset) override;
-    std::span<const DeviceRegister> registers() const override;
+    std::span<const hc08::DeviceRegister> registers() const override;
 
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
@@ -68,4 +68,4 @@ class Tim final : public Periph {
     std::array<bool, 6> chf_read_{};
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

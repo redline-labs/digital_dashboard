@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 struct SwitchParams {
     double rds_on = 0.020;        // ohms
@@ -85,4 +85,4 @@ class HiSideSwitch {
     [[maybe_unused]] uint8_t unused_ = 0;  // (common/snapshot_io.h)
 };
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

@@ -8,14 +8,14 @@
 #include "hc08/periph.h"
 #include "common/irq_line.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class Timebase final : public Periph {
+class Timebase final : public hc08::Periph {
    public:
-    Timebase() : Periph("timebase", Timing::Timed) {
+    Timebase() : hc08::Periph("timebase", common::Timing::Timed) {
     }
 
-    IrqLine irq;
+    common::IrqLine irq;
 
     uint64_t period_ticks() const;
     uint64_t next_event() const override;
@@ -36,4 +36,4 @@ class Timebase final : public Periph {
     uint64_t next_ = kNever;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

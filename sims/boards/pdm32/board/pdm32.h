@@ -23,18 +23,18 @@
 #include "gz60/soc.h"
 #include "common/can_bus.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
-class Pdm32Board final : public Timed {
+class Pdm32Board final : public common::Timed {
    public:
     static constexpr size_t kOutputs = 32;
     static constexpr size_t kInputs = 23;
     static constexpr double kOpen = HiSideSwitch::kOpen;
 
-    explicit Pdm32Board(MachineConfig config = {});
+    explicit Pdm32Board(hc08::MachineConfig config = {});
 
-    Gz60 soc;
-    CanBus can;
+    gz60::Gz60 soc;
+    common::CanBus can;
 
     // ------------------------------------------------------------------ the connector side
     void set_battery(double volts);
@@ -94,7 +94,7 @@ class Pdm32Board final : public Timed {
     std::array<std::array<uint8_t, 256>, kOutputs> raw_for_count_;  // configuration, not state: not in snapshots
     uint64_t last_step_ = 0;
     bool stepping_ = false;                          // some switch is away from equilibrium
-    std::array<uint8_t, kPortCount> last_driven_{};  // what each port drove when the gates were last updated
+    std::array<uint8_t, gz60::kPortCount> last_driven_{};  // what each port drove when the gates were last updated
 };
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

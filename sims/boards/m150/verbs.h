@@ -5,7 +5,7 @@
 
 #include "cli/program.h"
 
-namespace m150::cli {
+namespace sim::m150::cli {
 
 void addServeOptions(cxxopts::Options& options);
 int runServe(::cli::Context& context);
@@ -18,4 +18,4 @@ inline constexpr std::array<::cli::Verb, 2> kVerbs{{
     {"run m150", "Run an image for a while and print its console and CAN frames", addRunOptions, runRun},
 }};
 
-}  // namespace m150::cli
+}  // namespace sim::m150::cli

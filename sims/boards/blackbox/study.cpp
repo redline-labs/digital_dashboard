@@ -10,11 +10,10 @@
 #include "c166/program.h"
 #include "study/run.h"
 
-namespace blackbox::cli {
+namespace sim::blackbox::cli {
 
 namespace {
 
-using namespace ::sim;
 
 constexpr const char* kApp = "blackbox_study";
 
@@ -40,9 +39,9 @@ int runStudy(::cli::Context& context) {
         SPDLOG_ERROR("no flash dump: --dump or $BLACKBOX_DUMP");
         return ::cli::kFailure;
     }
-    ::sim::blackbox::Blackbox box;
+    Blackbox box;
     try {
-        ::sim::blackbox::load_dump(box, dump);
+        load_dump(box, dump);
     } catch (const std::exception& e) {
         SPDLOG_ERROR("{}", e.what());
         return ::cli::kFailure;
@@ -56,9 +55,9 @@ int runStudy(::cli::Context& context) {
         return true;
     });
     return study::run(context, {.app = kApp,
-                                .firmware = {::sim::blackbox::kBoard, ::sim::blackbox::firmware_hash(core)},
+                                .firmware = {kBoard, firmware_hash(core)},
                                 .program = program,
                                 .roots = c166::vector_targets(program, c166::kFlashBase)});
 }
 
-}  // namespace blackbox::cli
+}  // namespace sim::blackbox::cli

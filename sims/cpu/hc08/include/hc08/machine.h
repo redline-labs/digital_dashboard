@@ -29,7 +29,7 @@
 #include "common/irq_line.h"
 #include "common/timed.h"
 
-namespace sim::common {
+namespace sim::hc08 {
 
 struct MachineConfig {
     uint64_t tick_hz = 32'000'000;
@@ -43,7 +43,7 @@ enum class ResetCause : uint8_t { PowerOn = 0x80, Pin = 0x40, Cop = 0x20, Illega
 
 enum class CpuMode : uint8_t { Run, Wait, Stop };
 
-class Machine final : public IrqSink {
+class Machine final : public common::IrqSink {
    public:
     explicit Machine(MachineConfig config = {});
 
@@ -54,13 +54,13 @@ class Machine final : public IrqSink {
     // ------------------------------------------------------------------ composition
     // Devices are added in order: the order of snapshots and of events due on the same tick. A Periph is given the
     // machine (Periph::m); any other Timed device (no register window) is only scheduled, reset and snapshotted.
-    void add(std::shared_ptr<Timed> device);
+    void add(std::shared_ptr<common::Timed> device);
     // maps [base, base + size) of the address space to `device` at offsets `offset`..
     void map(uint16_t base, uint32_t size, Periph& device, uint16_t offset = 0);
 
     template <class T>
     T* find() const {
-        for (const std::shared_ptr<Timed>& p : devices_) {
+        for (const std::shared_ptr<common::Timed>& p : devices_) {
             if (T* t = dynamic_cast<T*>(p.get())) {
                 return t;
             }
@@ -68,9 +68,9 @@ class Machine final : public IrqSink {
         return nullptr;
     }
 
-    Timed* find(std::string_view name) const;
+    common::Timed* find(std::string_view name) const;
 
-    const std::vector<std::shared_ptr<Timed>>& devices() const {
+    const std::vector<std::shared_ptr<common::Timed>>& devices() const {
         return devices_;
     }
 
@@ -279,9 +279,9 @@ class Machine final : public IrqSink {
     Stop run_engine();
     void enter_mode(CpuMode mode);
 
-    std::vector<std::shared_ptr<Timed>> devices_;
+    std::vector<std::shared_ptr<common::Timed>> devices_;
     std::vector<Periph*> periphs_;  // the devices with a register window, for the CPU08's notifications
-    Schedule schedule_;
+    common::Schedule schedule_;
 
     uint64_t base_tick_ = 0;
     uint64_t base_cycles_ = 0;
@@ -308,4 +308,4 @@ class Machine final : public IrqSink {
     bool jit_fallback_warned_ = false;
 };
 
-}  // namespace sim::common
+}  // namespace sim::hc08

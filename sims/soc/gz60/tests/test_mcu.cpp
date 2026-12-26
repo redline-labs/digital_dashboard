@@ -3,6 +3,8 @@
 #include "mctest/test.h"
 
 using namespace sim;
+using namespace sim::hc08;
+using namespace sim::gz60;
 using namespace sim::common;
 
 namespace {

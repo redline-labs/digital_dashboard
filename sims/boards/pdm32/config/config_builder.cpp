@@ -9,9 +9,9 @@
 #include "hc08/assembler.h"
 #include "pdm32/config/layout.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
-using sim::Hc08Asm;
+using hc08::Hc08Asm;
 
 namespace {
 
@@ -224,4 +224,4 @@ std::vector<uint8_t> build_factory(uint16_t serial) {
     return block;
 }
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

@@ -3,6 +3,7 @@
 #include "mctest/test.h"
 
 using namespace sim;
+using namespace sim::hc08;
 
 TEST(image_parses_s19_with_header_and_entry) {
     // S0 "HDR", one S1 of 4 bytes at $8000, S9 entry $8000

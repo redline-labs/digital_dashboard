@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace sim {
+namespace sim::hc08 {
 
 // A register window's owner. The offset is the device's own (a device with two windows, such as the ports, gives
 // each window a different offset base).
@@ -112,4 +112,4 @@ class MemoryMap {
     std::vector<Slot> slots_;
 };
 
-}  // namespace sim
+}  // namespace sim::hc08

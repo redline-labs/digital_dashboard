@@ -17,7 +17,7 @@
 #include "common/timed.h"
 #include "hc08/memmap.h"
 
-namespace sim::common {
+namespace sim::hc08 {
 
 class Machine;
 
@@ -27,9 +27,9 @@ struct DeviceRegister {
     uint16_t offset;
 };
 
-class Periph : public Timed, public Device {
+class Periph : public common::Timed, public Device {
    public:
-    explicit Periph(std::string name, Timing timing = Timing::Passive) : Timed(std::move(name), timing) {
+    explicit Periph(std::string name, common::Timing timing = common::Timing::Passive) : common::Timed(std::move(name), timing) {
     }
 
     uint8_t read(uint16_t offset) final {
@@ -68,4 +68,4 @@ class Periph : public Timed, public Device {
     virtual void wr(uint16_t offset, uint8_t value) = 0;
 };
 
-}  // namespace sim::common
+}  // namespace sim::hc08

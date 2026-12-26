@@ -7,7 +7,7 @@
 
 #include "pdm32/config/layout.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 const FlashBlock* ImageSet::find(const std::string& name) const {
     for (const FlashBlock& b : blocks) {
@@ -56,4 +56,4 @@ ImageSet images_from_json(const nlohmann::json& j, const std::string& base_dir) 
     return set;
 }
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

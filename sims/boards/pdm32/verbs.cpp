@@ -27,12 +27,9 @@
 #include "hc08/image.h"
 #include "pdm32/top/scenario.h"
 
-namespace pdm32::cli {
+namespace sim::pdm32::cli {
 
 namespace {
-
-using namespace sim;
-using namespace sim::common;
 
 void addFirmwareOption(cxxopts::Options& options) {
     options.add_options()("firmware", "The PDM application image (S-records); default $PDM_FIRMWARE_HEX",
@@ -57,8 +54,8 @@ void addServeOptions(cxxopts::Options& options) {
 }
 
 int runServe(::cli::Context& context) {
-    const ServeSchema& schema = pdm32_serve_schema();
-    ServeOptions options;
+    const common::ServeSchema& schema = pdm32_serve_schema();
+    common::ServeOptions options;
     options.schema = schema;
     options.config = default_serve_config(schema);
     if (context.has("config")) {
@@ -85,10 +82,10 @@ int runServe(::cli::Context& context) {
     node_health::HealthReporter health(schema.app);
     ::cli::installInterruptHandler();
 
-    std::unique_ptr<BoardServer> server;
+    std::unique_ptr<common::BoardServer> server;
     try {
         auto device = std::make_unique<Pdm32Served>(pdm32_session_options(options.config, allow_write));
-        server = std::make_unique<BoardServer>(options, std::move(device));
+        server = std::make_unique<common::BoardServer>(options, std::move(device));
     } catch (const std::exception& e) {
         SPDLOG_ERROR("{}", e.what());
         return ::cli::kFailure;
@@ -123,7 +120,7 @@ int runRun(::cli::Context& context) {
     try {
         Scenario scenario = load_scenario(*path);
         if (context.has("engine")) {
-            scenario.engine = parse_engine(context.stringOr("engine", ""));
+            scenario.engine = hc08::parse_engine(context.stringOr("engine", ""));
             if (!scenario.engine) {
                 SPDLOG_ERROR("--engine: expected interp, block or jit");
                 return ::cli::kUsage;
@@ -179,9 +176,9 @@ void addDisasmOptions(cxxopts::Options& options) {
 int runDisasm(::cli::Context& context) {
     try {
         const std::string path = context.stringOr("firmware", default_firmware_path());
-        MemoryMap mem;
+        hc08::MemoryMap mem;
         mem.add_flash(0, 0x10000);
-        load_image(mem, load_srec_file(path));
+        hc08::load_image(mem, hc08::load_srec_file(path));
         std::string at = context.stringOr("at", "0x8000");
         if (!at.empty() && at[0] == '$') {
             at = "0x" + at.substr(1);
@@ -189,8 +186,8 @@ int runDisasm(::cli::Context& context) {
         uint16_t pc = uint16_t(std::stoul(at, nullptr, 0));
         const uint64_t count = context.uintOr("count", 20);
         for (uint64_t k = 0; k < count; k++) {
-            const Insn insn = decode(pc, [&mem](uint16_t addr) { return mem.bytes[addr]; });
-            std::printf("%04X  %s\n", pc, disassemble(insn, pc).c_str());
+            const hc08::Insn insn = hc08::decode(pc, [&mem](uint16_t addr) { return mem.bytes[addr]; });
+            std::printf("%04X  %s\n", pc, hc08::disassemble(insn, pc).c_str());
             pc = uint16_t(pc + insn.length);
         }
         return ::cli::kOk;
@@ -200,4 +197,4 @@ int runDisasm(::cli::Context& context) {
     }
 }
 
-}  // namespace pdm32::cli
+}  // namespace sim::pdm32::cli

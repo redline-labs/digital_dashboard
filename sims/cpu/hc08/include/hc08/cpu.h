@@ -20,10 +20,11 @@
 
 #include <cstdint>
 
+#include "hc08/bytes.h"
 #include "hc08/cpu_state.h"
 #include "hc08/isa.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 namespace cpu_detail {
 
@@ -986,4 +987,4 @@ inline Stop interpret(CpuState& s, Env& env) {
                     [&env](uint16_t pc) { return decode(pc, [&env](uint16_t addr) { return env.fetch(addr); }); });
 }
 
-}  // namespace sim
+}  // namespace sim::hc08

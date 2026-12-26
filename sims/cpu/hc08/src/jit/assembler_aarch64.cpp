@@ -13,7 +13,7 @@
 #include "hc08/jit/native_abi.h"
 #include "hc08/memmap.h"
 
-namespace sim::jit {
+namespace sim::hc08::jit {
 
 namespace {
 
@@ -428,6 +428,6 @@ std::unique_ptr<BlockAssembler> make_host_assembler(void* code_holder) {
     return std::make_unique<Aarch64Assembler>(static_cast<asmjit::CodeHolder*>(code_holder));
 }
 
-}  // namespace sim::jit
+}  // namespace sim::hc08::jit
 
 #endif

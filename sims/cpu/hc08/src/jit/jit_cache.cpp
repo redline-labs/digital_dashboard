@@ -4,7 +4,7 @@
 
 #include "hc08/jit/jit_engine.h"
 
-namespace sim::jit {
+namespace sim::hc08::jit {
 
 TranslatedBlock* JitCache::insert(uint16_t pc, std::vector<Insn> insns) {
     std::unique_ptr<TranslatedBlock> block = translate(memory_, pc, insns);
@@ -66,4 +66,4 @@ void JitCache::reset() {
     memory_.reset();
 }
 
-}  // namespace sim::jit
+}  // namespace sim::hc08::jit

@@ -137,7 +137,7 @@ void Session::connect(uint8_t rx_node, uint8_t tx_node) {
     }
     std::array<uint8_t, 8> body{0x00, 0x11, static_cast<uint8_t>(*serial_ >> 8), static_cast<uint8_t>(*serial_),
                                 rx_node, tx_node, 0, 0};
-    const uint16_t crc = pdm::config::crc16_ccitt(std::span<const uint8_t>(body.data(), 6));
+    const uint16_t crc = sim::pdm32::config::crc16_ccitt(std::span<const uint8_t>(body.data(), 6));
     body[6] = static_cast<uint8_t>(crc >> 8);
     body[7] = static_cast<uint8_t>(crc);
 

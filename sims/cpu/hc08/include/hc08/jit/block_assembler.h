@@ -16,7 +16,7 @@
 
 #include "hc08/isa.h"
 
-namespace sim::jit {
+namespace sim::hc08::jit {
 
 enum class JOp : uint8_t { Add, Sub, And, Or, Xor, Shl, Shr, Mul };
 enum class JCond : uint8_t { Eq, Ne, Ltu, Geu, Gtu, Leu };
@@ -71,4 +71,4 @@ class BlockAssembler {
 // The host's assembler writing into `code` (an asmjit::CodeHolder), or null when the host has none.
 std::unique_ptr<BlockAssembler> make_host_assembler(void* code_holder);
 
-}  // namespace sim::jit
+}  // namespace sim::hc08::jit

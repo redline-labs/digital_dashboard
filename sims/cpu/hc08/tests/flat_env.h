@@ -7,7 +7,7 @@
 
 #include "hc08/cpu.h"
 
-namespace sim::test {
+namespace sim::hc08::test {
 
 struct FlatEnv {
     std::array<uint8_t, 65536> mem{};
@@ -59,4 +59,4 @@ inline Stop step(CpuState& s, FlatEnv& env) {
     return execute_insn(s, env, decode(s.pc, [&env](uint16_t a) { return env.fetch(a); }));
 }
 
-}  // namespace sim::test
+}  // namespace sim::hc08::test

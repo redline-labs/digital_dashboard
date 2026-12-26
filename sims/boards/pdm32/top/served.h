@@ -8,15 +8,15 @@
 #include "host/served_board.h"
 #include "pdm32/top/sim_session.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
-const ServeSchema& pdm32_serve_schema();
+const common::ServeSchema& pdm32_serve_schema();
 
 // The session a serve config describes. Throws std::runtime_error when it cannot be built (no firmware image, a
 // scenario that does not parse, an unknown engine).
-SessionOptions pdm32_session_options(const ServeConfig& config, bool allow_write);
+SessionOptions pdm32_session_options(const common::ServeConfig& config, bool allow_write);
 
-class Pdm32Served final : public ServedBoard {
+class Pdm32Served final : public common::ServedBoard {
    public:
     explicit Pdm32Served(SessionOptions options);
 
@@ -25,12 +25,12 @@ class Pdm32Served final : public ServedBoard {
     }
 
     double seconds() const override;
-    RunOutcome run_until(double t_seconds) override;
+    common::RunOutcome run_until(double t_seconds) override;
     const std::vector<std::string>& can_ports() const override;
     void can_send(size_t port, const helpers::CanFrame& frame) override;
     void set_can_sink(size_t port, std::function<void(const helpers::CanFrame&, uint64_t sim_us)> sink) override;
     uint32_t can_bitrate(size_t port) const override;
-    void register_methods(agent_control::Dispatcher& dispatcher, const ServerHooks& hooks) override;
+    void register_methods(agent_control::Dispatcher& dispatcher, const common::ServerHooks& hooks) override;
     nlohmann::json info() const override;
 
    private:
@@ -38,4 +38,4 @@ class Pdm32Served final : public ServedBoard {
     std::string scenario_path_;
 };
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

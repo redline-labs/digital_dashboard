@@ -5,7 +5,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace sim {
+namespace sim::hc08 {
 
 namespace {
 
@@ -162,4 +162,4 @@ void load_image(MemoryMap& mem, const Image& image) {
     }
 }
 
-}  // namespace sim
+}  // namespace sim::hc08

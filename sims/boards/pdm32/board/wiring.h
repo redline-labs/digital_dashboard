@@ -17,10 +17,10 @@
 
 #include "gz60/ports.h"
 
-namespace sim::common::pdm32 {
+namespace sim::pdm32 {
 
 struct Pin {
-    Port port;
+    gz60::Port port;
     uint8_t bit;
 };
 
@@ -40,4 +40,4 @@ extern const std::array<uint8_t, 360> kAdcScanTable;
 // What the ADC sees on `channel` with the multiplexer address `mux` (PTB & $13).
 SenseSource sense_source(int channel, uint8_t mux);
 
-}  // namespace sim::common::pdm32
+}  // namespace sim::pdm32

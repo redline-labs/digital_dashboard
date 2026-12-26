@@ -2,7 +2,7 @@
 
 #include <spdlog/spdlog.h>
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 namespace {
 constexpr uint16_t kRedirectTable = 0xC33B;
@@ -13,7 +13,7 @@ constexpr uint16_t kHardwareRevision = 0xFD80;
 }  // namespace
 
 void install_boot_stand_in(Pdm32Board& board) {
-    Machine& m = board.soc.m;
+    hc08::Machine& m = board.soc.m;
     auto& bytes = m.mem.bytes;
 
     for (uint16_t v = kFirstRedirectedVector, k = 0; v <= kLastRedirectedVector; v += 2, k++) {
@@ -31,16 +31,16 @@ void install_boot_stand_in(Pdm32Board& board) {
         SPDLOG_WARN("boot: no JMP at the vector redirect table ${:04x}: not the v1.91U image?", kRedirectTable);
     }
 
-    m.on_reset = [&board](Machine& machine, ResetCause cause) {
+    m.on_reset = [&board](hc08::Machine& machine, hc08::ResetCause cause) {
         board.soc.cgm->set_bootloader_state();
         board.soc.sim->set_reset_cause(uint8_t(cause));
         machine.cpu.sp = 0x00FF;
         SPDLOG_INFO("boot: reset ({}) -> ${:04x}",
-                    cause == ResetCause::PowerOn ? "power-on"
-                    : cause == ResetCause::Cop   ? "COP"
+                    cause == hc08::ResetCause::PowerOn ? "power-on"
+                    : cause == hc08::ResetCause::Cop   ? "COP"
                                                  : "other",
                     machine.cpu.pc);
     };
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

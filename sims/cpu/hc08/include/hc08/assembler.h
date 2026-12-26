@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace sim {
+namespace sim::hc08 {
 
 class Hc08Asm {
    public:
@@ -81,4 +81,4 @@ class Hc08Asm {
     std::vector<Fixup> fixups_;
 };
 
-}  // namespace sim
+}  // namespace sim::hc08

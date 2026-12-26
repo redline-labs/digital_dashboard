@@ -7,12 +7,12 @@
 
 #include "hc08/periph.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class StubDevice final : public Periph {
+class StubDevice final : public hc08::Periph {
    public:
     StubDevice(std::string name, uint16_t size, std::vector<uint8_t> reset_values = {})
-        : Periph(std::move(name)), regs_(size, 0), reset_(std::move(reset_values)) {
+        : hc08::Periph(std::move(name)), regs_(size, 0), reset_(std::move(reset_values)) {
         reset();
     }
 
@@ -43,4 +43,4 @@ class StubDevice final : public Periph {
     std::vector<uint8_t> reset_;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

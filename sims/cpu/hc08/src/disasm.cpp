@@ -1,8 +1,9 @@
 #include "hc08/disasm.h"
+#include "hc08/bytes.h"
 
 #include <cstdio>
 
-namespace sim {
+namespace sim::hc08 {
 
 namespace {
 
@@ -206,4 +207,4 @@ std::string disassemble(const Insn& in, uint16_t pc) {
     return m;
 }
 
-}  // namespace sim
+}  // namespace sim::hc08

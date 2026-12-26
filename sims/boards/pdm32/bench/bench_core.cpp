@@ -14,6 +14,9 @@
 #include "core/core.h"
 
 using namespace sim;
+using namespace sim::hc08;
+using namespace sim::gz60;
+using namespace sim::pdm32;
 using namespace sim::common;
 
 int main(int argc, char** argv) {

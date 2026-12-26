@@ -1,6 +1,6 @@
 #include "hc08/assembler.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 std::vector<uint8_t> Hc08Asm::finish() const {
     std::vector<uint8_t> out = code_;
@@ -19,4 +19,4 @@ std::vector<uint8_t> Hc08Asm::finish() const {
     return out;
 }
 
-}  // namespace sim
+}  // namespace sim::hc08

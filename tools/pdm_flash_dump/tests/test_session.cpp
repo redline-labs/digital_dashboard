@@ -86,7 +86,7 @@ class FakeUnit final : public Link {
 
     void on_connect(const helpers::CanFrame& frame) {
         const auto body = frame.data_span();
-        const uint16_t crc = pdm::config::crc16_ccitt(body.first(6));
+        const uint16_t crc = sim::pdm32::config::crc16_ccitt(body.first(6));
         const bool ok = !refuse_connect && body.size() == 8 && body[2] == (serial >> 8) && body[3] == uint8_t(serial) &&
                         body[6] == (crc >> 8) && body[7] == uint8_t(crc);
         push(make((uint32_t{tx} << 4) | 0x0F, {9, 0, uint8_t(ok ? 0 : 1)}));
@@ -279,7 +279,7 @@ TEST(dump_blocks_and_srec) {
     Image image;
     // A format-1 block of 10 bytes at the calibration address with a good CRC, and a config whose CRC is wrong.
     std::vector<uint8_t> cal{0, 1, 0, 10, 1, 2, 3, 4};
-    const uint16_t crc = pdm::config::crc16_ccitt(cal);
+    const uint16_t crc = sim::pdm32::config::crc16_ccitt(cal);
     cal.push_back(uint8_t(crc >> 8));
     cal.push_back(uint8_t(crc));
     for (uint32_t k = 0; k < cal.size(); ++k) {

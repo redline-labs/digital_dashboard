@@ -8,13 +8,13 @@
 
 #include "hc08/periph.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 class Cop;
 
-class SimModule final : public Periph {
+class SimModule final : public hc08::Periph {
    public:
-    SimModule() : Periph("sim") {
+    SimModule() : hc08::Periph("sim") {
     }
 
     // offsets: $00..$1F = $FE00..$FE1F; $20 = CONFIG2 ($001E), $21 = CONFIG1 ($001F)
@@ -48,4 +48,4 @@ class SimModule final : public Periph {
     bool config2_written_ = false;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

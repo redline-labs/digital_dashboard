@@ -5,7 +5,7 @@
 
 #include "cli/program.h"
 
-namespace pdm32::cli {
+namespace sim::pdm32::cli {
 
 void addServeOptions(cxxopts::Options& options);
 int runServe(::cli::Context& context);
@@ -26,4 +26,4 @@ inline constexpr std::array<::cli::Verb, 4> kVerbs{{
     {"disasm pdm32", "Disassemble the firmware", addDisasmOptions, runDisasm},
 }};
 
-}  // namespace pdm32::cli
+}  // namespace sim::pdm32::cli

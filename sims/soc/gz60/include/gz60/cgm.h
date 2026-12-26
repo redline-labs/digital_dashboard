@@ -8,11 +8,11 @@
 
 #include "hc08/periph.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class Cgm final : public Periph {
+class Cgm final : public hc08::Periph {
    public:
-    Cgm() : Periph("cgm") {
+    Cgm() : hc08::Periph("cgm") {
     }
 
     static constexpr uint16_t kPctl = 0;
@@ -28,7 +28,7 @@ class Cgm final : public Periph {
     void set_bootloader_state();
 
     void reset() override;
-    std::span<const DeviceRegister> registers() const override;
+    std::span<const hc08::DeviceRegister> registers() const override;
 
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
@@ -42,4 +42,4 @@ class Cgm final : public Periph {
     std::array<uint8_t, 5> regs_{};
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

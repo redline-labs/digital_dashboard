@@ -11,6 +11,9 @@
 #include "mctest/test.h"
 
 using namespace sim;
+using namespace sim::hc08;
+using namespace sim::gz60;
+using namespace sim::pdm32;
 using namespace sim::common;
 
 TEST(board_scan_table_names_every_signal_once) {
@@ -48,7 +51,7 @@ TEST(board_scan_table_names_every_signal_once) {
 }
 
 TEST(board_wiring_matches_the_firmware_image) {
-    const std::string hex = sim::test::firmware_hex();
+    const std::string hex = sim::pdm32::test::firmware_hex();
     if (hex.empty()) {
         mctest::skip("no firmware image");
         return;

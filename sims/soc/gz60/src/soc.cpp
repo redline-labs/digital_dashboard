@@ -1,8 +1,8 @@
 #include "gz60/soc.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-Gz60::Gz60(MachineConfig config) : m(config) {
+Gz60::Gz60(hc08::MachineConfig config) : m(config) {
     // memory
     m.mem.add_ram(0x0040, 0x0400);
     m.mem.add_ram(0x0580, 0x0400);
@@ -76,22 +76,22 @@ Gz60::Gz60(MachineConfig config) : m(config) {
     sim->cop = cop.get();
 
     // interrupts
-    tim1->overflow_irq = IrqLine(&m, irq::kTim1Overflow);
-    tim1->channel_irq[0] = IrqLine(&m, irq::kTim1Ch0);
-    tim1->channel_irq[1] = IrqLine(&m, irq::kTim1Ch1);
-    tim2->overflow_irq = IrqLine(&m, irq::kTim2Overflow);
-    tim2->channel_irq[0] = IrqLine(&m, irq::kTim2Ch0);
-    tim2->channel_irq[1] = IrqLine(&m, irq::kTim2Ch1);
-    tim2->channel_irq[2] = IrqLine(&m, irq::kTim2Ch2);
-    tim2->channel_irq[3] = IrqLine(&m, irq::kTim2Ch3);
-    tim2->channel_irq[4] = IrqLine(&m, irq::kTim2Ch4);
-    tim2->channel_irq[5] = IrqLine(&m, irq::kTim2Ch5);
-    timebase->irq = IrqLine(&m, irq::kTimebase);
-    adc->irq = IrqLine(&m, irq::kAdc);
-    mscan->wakeup_irq = IrqLine(&m, irq::kMscanWakeup);
-    mscan->error_irq = IrqLine(&m, irq::kMscanError);
-    mscan->receive_irq = IrqLine(&m, irq::kMscanReceive);
-    mscan->transmit_irq = IrqLine(&m, irq::kMscanTransmit);
+    tim1->overflow_irq = common::IrqLine(&m, hc08::irq::kTim1Overflow);
+    tim1->channel_irq[0] = common::IrqLine(&m, hc08::irq::kTim1Ch0);
+    tim1->channel_irq[1] = common::IrqLine(&m, hc08::irq::kTim1Ch1);
+    tim2->overflow_irq = common::IrqLine(&m, hc08::irq::kTim2Overflow);
+    tim2->channel_irq[0] = common::IrqLine(&m, hc08::irq::kTim2Ch0);
+    tim2->channel_irq[1] = common::IrqLine(&m, hc08::irq::kTim2Ch1);
+    tim2->channel_irq[2] = common::IrqLine(&m, hc08::irq::kTim2Ch2);
+    tim2->channel_irq[3] = common::IrqLine(&m, hc08::irq::kTim2Ch3);
+    tim2->channel_irq[4] = common::IrqLine(&m, hc08::irq::kTim2Ch4);
+    tim2->channel_irq[5] = common::IrqLine(&m, hc08::irq::kTim2Ch5);
+    timebase->irq = common::IrqLine(&m, hc08::irq::kTimebase);
+    adc->irq = common::IrqLine(&m, hc08::irq::kAdc);
+    mscan->wakeup_irq = common::IrqLine(&m, hc08::irq::kMscanWakeup);
+    mscan->error_irq = common::IrqLine(&m, hc08::irq::kMscanError);
+    mscan->receive_irq = common::IrqLine(&m, hc08::irq::kMscanReceive);
+    mscan->transmit_irq = common::IrqLine(&m, hc08::irq::kMscanTransmit);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

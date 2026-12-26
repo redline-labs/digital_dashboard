@@ -6,7 +6,7 @@
 #include "pdm32/config/current_cal_dumped.h"
 #include "pdm32/config/layout.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 namespace {
 
@@ -67,4 +67,4 @@ const CurrentCal& builtin_current_cal(const std::string& name) {
     throw std::runtime_error("current calibration '" + name + "': unknown (dumped, unity)");
 }
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

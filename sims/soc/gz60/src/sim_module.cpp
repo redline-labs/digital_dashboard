@@ -5,7 +5,7 @@
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 model_gap::Once<64> break_register;
@@ -94,21 +94,21 @@ void SimModule::wr(uint16_t offset, uint8_t value) {
 }
 
 void SimModule::save(std::vector<uint8_t>& out) const {
-    put_value(out, srsr_);
-    put_value(out, regs_);
-    put_value(out, config1_);
-    put_value(out, config2_);
-    put_value(out, config1_written_);
-    put_value(out, config2_written_);
+    common::put_value(out, srsr_);
+    common::put_value(out, regs_);
+    common::put_value(out, config1_);
+    common::put_value(out, config2_);
+    common::put_value(out, config1_written_);
+    common::put_value(out, config2_written_);
 }
 
 void SimModule::load(const uint8_t*& in) {
-    get_value(in, srsr_);
-    get_value(in, regs_);
-    get_value(in, config1_);
-    get_value(in, config2_);
-    get_value(in, config1_written_);
-    get_value(in, config2_written_);
+    common::get_value(in, srsr_);
+    common::get_value(in, regs_);
+    common::get_value(in, config1_);
+    common::get_value(in, config2_);
+    common::get_value(in, config1_written_);
+    common::get_value(in, config2_written_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

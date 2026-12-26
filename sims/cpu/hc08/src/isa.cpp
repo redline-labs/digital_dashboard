@@ -1,6 +1,6 @@
 #include "hc08/isa.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 const char* mnemonic(Op op) {
     static constexpr const char* kNames[] = {
@@ -16,4 +16,4 @@ const char* mnemonic(Op op) {
     return kNames[size_t(op)];
 }
 
-}  // namespace sim
+}  // namespace sim::hc08

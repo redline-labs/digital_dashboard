@@ -3,15 +3,15 @@
 #include "hc08/machine.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
-constexpr DeviceRegister kRegisters[] = {{"PTA", 0x00},  {"PTB", 0x01},  {"PTC", 0x02},  {"PTD", 0x03}, {"DDRA", 0x04},
+constexpr hc08::DeviceRegister kRegisters[] = {{"PTA", 0x00},  {"PTB", 0x01},  {"PTC", 0x02},  {"PTD", 0x03}, {"DDRA", 0x04},
                                          {"DDRB", 0x05}, {"DDRC", 0x06}, {"DDRD", 0x07}, {"PTE", 0x08}, {"DDRE", 0x0C},
                                          {"PTF", 0x40},  {"PTG", 0x41},  {"DDRF", 0x44}, {"DDRG", 0x45}};
 }
 
-std::span<const DeviceRegister> Ports::registers() const {
+std::span<const hc08::DeviceRegister> Ports::registers() const {
     return kRegisters;
 }
 
@@ -120,17 +120,17 @@ void Ports::wr(uint16_t offset, uint8_t value) {
 }
 
 void Ports::save(std::vector<uint8_t>& out) const {
-    put_value(out, latch_);
-    put_value(out, ddr_);
-    put_value(out, pullup_);
-    put_value(out, input_);
+    common::put_value(out, latch_);
+    common::put_value(out, ddr_);
+    common::put_value(out, pullup_);
+    common::put_value(out, input_);
 }
 
 void Ports::load(const uint8_t*& in) {
-    get_value(in, latch_);
-    get_value(in, ddr_);
-    get_value(in, pullup_);
-    get_value(in, input_);
+    common::get_value(in, latch_);
+    common::get_value(in, ddr_);
+    common::get_value(in, pullup_);
+    common::get_value(in, input_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

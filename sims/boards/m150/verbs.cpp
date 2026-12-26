@@ -16,9 +16,8 @@
 #include "node_health/reporter.h"
 #include "pub_sub/node_identity.h"
 
-namespace m150::cli {
+namespace sim::m150::cli {
 
-using namespace ::sim;
 
 namespace {
 
@@ -50,7 +49,7 @@ void addServeOptions(cxxopts::Options& options) {
 }
 
 int runServe(::cli::Context& context) {
-    const common::ServeSchema& schema = ::sim::m150::m150_serve_schema();
+    const common::ServeSchema& schema = m150_serve_schema();
     common::ServeOptions options;
     options.schema = schema;
     options.config = common::default_serve_config(schema);
@@ -74,7 +73,7 @@ int runServe(::cli::Context& context) {
 
     const std::string image = image_or_env(options.config.device_value("image"));
     const std::string engine_text = options.config.device_value("engine");
-    const auto engine = ::sim::m150::parse_engine(engine_text.empty() ? "jit" : engine_text);
+    const auto engine = parse_engine(engine_text.empty() ? "jit" : engine_text);
     if (image.empty() || !engine) {
         SPDLOG_ERROR(image.empty() ? "no image: --image, image: in the config, or $M150_IMAGE"
                                    : "engine: not interp, block or jit");
@@ -87,12 +86,12 @@ int runServe(::cli::Context& context) {
 
     std::unique_ptr<common::BoardServer> server;
     try {
-        ::sim::m150::M150Options device;
+        M150Options device;
         device.image = image;
         device.symbols = common::split_paths(options.config.device_value("symbols"));
         device.engine = *engine;
         device.allow_write = context.flag("allow-write");
-        server = std::make_unique<common::BoardServer>(options, std::make_unique<::sim::m150::M150Served>(device));
+        server = std::make_unique<common::BoardServer>(options, std::make_unique<M150Served>(device));
     } catch (const std::exception& e) {
         SPDLOG_ERROR("{}", e.what());
         return ::cli::kFailure;
@@ -122,14 +121,14 @@ void addRunOptions(cxxopts::Options& options) {
 
 int runRun(::cli::Context& context) {
     const std::string image = image_or_env(context.stringOr("image", ""));
-    const auto engine = ::sim::m150::parse_engine(context.stringOr("engine", "jit"));
+    const auto engine = parse_engine(context.stringOr("engine", "jit"));
     if (image.empty() || !engine) {
         std::fprintf(stderr, "sim run m150: %s\n", image.empty() ? "no image" : "engine: not interp, block or jit");
         return ::cli::kUsage;
     }
     e200::MachineConfig cfg;
     cfg.engine = *engine;
-    ::sim::m150::Board board(cfg);
+    Board board(cfg);
     try {
         board.load_flash_file(image);
     } catch (const std::exception& e) {
@@ -185,4 +184,4 @@ int runRun(::cli::Context& context) {
     return stop.kind == e200::StopKind::Limit ? ::cli::kOk : ::cli::kFailure;
 }
 
-}  // namespace m150::cli
+}  // namespace sim::m150::cli

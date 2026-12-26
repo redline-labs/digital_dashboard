@@ -21,10 +21,8 @@
 #include "node_health/reporter.h"
 #include "pub_sub/node_identity.h"
 
-namespace grayhill3k::cli {
+namespace sim::grayhill3k::cli {
 
-using namespace ::sim;
-using ::sim::grayhill3k::KeypadOptions;
 
 namespace {
 
@@ -68,7 +66,7 @@ bool device_options(Value value, KeypadOptions& out) {
 }
 
 // --eeprom-out, if it was given. False, having said why, when the file could not be written.
-bool save_eeprom(::cli::Context& context, const ::sim::grayhill3k::Keypad& keypad) {
+bool save_eeprom(::cli::Context& context, const Keypad& keypad) {
     const std::string path = context.stringOr("eeprom-out", "");
     if (path.empty()) {
         return true;
@@ -98,7 +96,7 @@ void addServeOptions(cxxopts::Options& options) {
 }
 
 int runServe(::cli::Context& context) {
-    const common::ServeSchema& schema = ::sim::grayhill3k::serve_schema();
+    const common::ServeSchema& schema = serve_schema();
     common::ServeOptions options;
     options.schema = schema;
     options.config = common::default_serve_config(schema);
@@ -132,9 +130,9 @@ int runServe(::cli::Context& context) {
     ::cli::installInterruptHandler();
 
     std::unique_ptr<common::BoardServer> server;
-    const ::sim::grayhill3k::Keypad* keypad = nullptr;  // the server's
+    const Keypad* keypad = nullptr;  // the server's
     try {
-        auto board = std::make_unique<::sim::grayhill3k::KeypadServed>(device);
+        auto board = std::make_unique<KeypadServed>(device);
         keypad = &board->keypad();
         server = std::make_unique<common::BoardServer>(options, std::move(board));
     } catch (const std::exception& e) {
@@ -176,7 +174,7 @@ int runRun(::cli::Context& context) {
     // stdout is the frames'
     core::setupLogging({.program = "grayhill3k_sim", .debug = context.debug(), .stderr_only = true});
     try {
-        const auto keypad = ::sim::grayhill3k::make_keypad(device);
+        const auto keypad = make_keypad(device);
         avr::Machine& m = keypad->m();
         const uint64_t hz = m.cfg.clock_hz;
         common::CanListener printer(0, [hz](const common::CanFrame& f, int bus, uint64_t now) {
@@ -203,4 +201,4 @@ int runRun(::cli::Context& context) {
     }
 }
 
-}  // namespace grayhill3k::cli
+}  // namespace sim::grayhill3k::cli

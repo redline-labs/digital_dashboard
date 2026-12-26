@@ -27,7 +27,7 @@
 #include "hc08/engines.h"
 #include "pdm32/top/instance.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 struct ScenarioEvent {
     double t = 0;
@@ -52,7 +52,7 @@ struct Scenario {
     std::string comment;
     std::string path;  // where it was read from (relative config files resolve against its directory)
     double seconds = 1.0;
-    std::optional<CpuEngine> engine;
+    std::optional<hc08::CpuEngine> engine;
     double battery_v = 13.5;
     nlohmann::json config;
     std::vector<std::pair<int, std::string>> loads;      // output (1-based), load text
@@ -94,4 +94,4 @@ ScenarioResult run_scenario(Instance& instance, const Scenario& scenario);
 // The report as text: the trace table, then one line per expectation.
 std::string format_report(const Scenario& scenario, const ScenarioResult& result);
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

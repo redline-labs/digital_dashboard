@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 void HiSideSwitch::solve(bool gate, double battery_v, double load_ohms, double& power) {
     limited_ = false;
@@ -62,4 +62,4 @@ void HiSideSwitch::step(double dt, bool gate, double battery_v, double load_ohms
     }
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

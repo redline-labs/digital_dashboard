@@ -21,20 +21,20 @@
 #include "common/can_bus.h"
 #include "common/irq_line.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class Mscan final : public Periph, public CanNode {
+class Mscan final : public hc08::Periph, public common::CanNode {
    public:
-    Mscan() : Periph("mscan", Timing::Timed) {
+    Mscan() : hc08::Periph("mscan", common::Timing::Timed) {
     }
 
-    IrqLine wakeup_irq;
-    IrqLine error_irq;
-    IrqLine receive_irq;
-    IrqLine transmit_irq;
+    common::IrqLine wakeup_irq;
+    common::IrqLine error_irq;
+    common::IrqLine receive_irq;
+    common::IrqLine transmit_irq;
 
     // The bus this controller is on (attached by the board).
-    void attach(CanBus& bus);
+    void attach(common::CanBus& bus);
 
     // the bit rate the timing registers select (bits/s), 0 in soft reset
     uint32_t bit_rate() const;
@@ -53,18 +53,18 @@ class Mscan final : public Periph, public CanNode {
     }
 
     // The MSCAN's IDR bytes for a frame, and back.
-    static std::array<uint8_t, 4> encode_id(const CanFrame& frame);
-    static void decode_id(const uint8_t* idr, CanFrame& frame);
+    static std::array<uint8_t, 4> encode_id(const common::CanFrame& frame);
+    static void decode_id(const uint8_t* idr, common::CanFrame& frame);
 
     // CanNode
-    bool receive(const CanFrame& frame, const CanNode& from, uint64_t now) override;
+    bool receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) override;
 
     // Periph
     uint64_t next_event() const override;
     void sync(uint64_t now) override;
     void reset() override;
     uint8_t peek(uint16_t offset) override;
-    std::span<const DeviceRegister> registers() const override;
+    std::span<const hc08::DeviceRegister> registers() const override;
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
 
@@ -73,14 +73,14 @@ class Mscan final : public Periph, public CanNode {
     void wr(uint16_t offset, uint8_t value) override;
 
    private:
-    bool accepts(const CanFrame& frame, uint8_t& hit) const;
-    void deliver_to_foreground(const CanFrame& frame, uint8_t hit);
+    bool accepts(const common::CanFrame& frame, uint8_t& hit) const;
+    void deliver_to_foreground(const common::CanFrame& frame, uint8_t hit);
     void start_next_transmission(uint64_t now);
-    uint64_t frame_ticks(const CanFrame& frame) const;
+    uint64_t frame_ticks(const common::CanFrame& frame) const;
     void update_irqs(uint64_t now);
 
     std::array<uint8_t, 0x80> regs_{};
-    CanBus* bus_ = nullptr;
+    common::CanBus* bus_ = nullptr;
 
     // the transmission in progress: buffer index and when it completes
     int tx_buffer_ = -1;
@@ -88,10 +88,10 @@ class Mscan final : public Periph, public CanNode {
     // TXE bits cleared by the CPU (buffers queued)
     uint8_t queued_ = 0;
 
-    std::optional<std::pair<CanFrame, uint8_t>> background_;
+    std::optional<std::pair<common::CanFrame, uint8_t>> background_;
     uint64_t sent_ = 0;
     uint64_t received_ = 0;
     uint64_t dropped_ = 0;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

@@ -7,7 +7,7 @@
 #include "gz60/clocks.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 constexpr uint8_t kCoco = 0x80;
@@ -15,10 +15,10 @@ constexpr uint8_t kAien = 0x40;
 constexpr uint8_t kAdco = 0x20;
 constexpr uint8_t kChannelMask = 0x1F;
 constexpr uint8_t kOff = 0x1F;
-constexpr DeviceRegister kRegisters[] = {{"ADSCR", 0}, {"ADRH", 1}, {"ADRL", 2}, {"ADCLK", 3}};
+constexpr hc08::DeviceRegister kRegisters[] = {{"ADSCR", 0}, {"ADRH", 1}, {"ADRL", 2}, {"ADCLK", 3}};
 }  // namespace
 
-std::span<const DeviceRegister> Adc::registers() const {
+std::span<const hc08::DeviceRegister> Adc::registers() const {
     return kRegisters;
 }
 
@@ -143,29 +143,29 @@ void Adc::wr(uint16_t offset, uint8_t value) {
 }
 
 void Adc::save(std::vector<uint8_t>& out) const {
-    put_value(out, adscr_);
-    put_value(out, adclk_);
-    put_value(out, adrh_);
-    put_value(out, adrl_);
-    put_value(out, coco_);
-    put_value(out, pending_code_);
-    put_value(out, done_at_);
-    put_value(out, paused_remaining_);
-    put_value(out, paused_);
-    put_value(out, conversions_);
+    common::put_value(out, adscr_);
+    common::put_value(out, adclk_);
+    common::put_value(out, adrh_);
+    common::put_value(out, adrl_);
+    common::put_value(out, coco_);
+    common::put_value(out, pending_code_);
+    common::put_value(out, done_at_);
+    common::put_value(out, paused_remaining_);
+    common::put_value(out, paused_);
+    common::put_value(out, conversions_);
 }
 
 void Adc::load(const uint8_t*& in) {
-    get_value(in, adscr_);
-    get_value(in, adclk_);
-    get_value(in, adrh_);
-    get_value(in, adrl_);
-    get_value(in, coco_);
-    get_value(in, pending_code_);
-    get_value(in, done_at_);
-    get_value(in, paused_remaining_);
-    get_value(in, paused_);
-    get_value(in, conversions_);
+    common::get_value(in, adscr_);
+    common::get_value(in, adclk_);
+    common::get_value(in, adrh_);
+    common::get_value(in, adrl_);
+    common::get_value(in, coco_);
+    common::get_value(in, pending_code_);
+    common::get_value(in, done_at_);
+    common::get_value(in, paused_remaining_);
+    common::get_value(in, paused_);
+    common::get_value(in, conversions_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

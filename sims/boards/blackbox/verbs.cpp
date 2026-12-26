@@ -21,10 +21,8 @@
 #include "node_health/reporter.h"
 #include "pub_sub/node_identity.h"
 
-namespace blackbox::cli {
+namespace sim::blackbox::cli {
 
-using namespace ::sim;
-using ::sim::blackbox::BlackboxOptions;
 
 namespace {
 
@@ -64,7 +62,7 @@ bool device_options(Value value, BlackboxOptions& out) {
 }
 
 // --eeprom-out, if it was given. False, having said why, when the file could not be written.
-bool save_eeprom(::cli::Context& context, const ::sim::blackbox::Blackbox& box) {
+bool save_eeprom(::cli::Context& context, const Blackbox& box) {
     const std::string path = context.stringOr("eeprom-out", "");
     if (path.empty()) {
         return true;
@@ -94,7 +92,7 @@ void addServeOptions(cxxopts::Options& options) {
 }
 
 int runServe(::cli::Context& context) {
-    const common::ServeSchema& schema = ::sim::blackbox::serve_schema();
+    const common::ServeSchema& schema = serve_schema();
     common::ServeOptions options;
     options.schema = schema;
     options.config = common::default_serve_config(schema);
@@ -128,9 +126,9 @@ int runServe(::cli::Context& context) {
     ::cli::installInterruptHandler();
 
     std::unique_ptr<common::BoardServer> server;
-    const ::sim::blackbox::Blackbox* box = nullptr;  // the server's
+    const Blackbox* box = nullptr;  // the server's
     try {
-        auto board = std::make_unique<::sim::blackbox::BlackboxServed>(device);
+        auto board = std::make_unique<BlackboxServed>(device);
         box = &board->blackbox();
         server = std::make_unique<common::BoardServer>(options, std::move(board));
     } catch (const std::exception& e) {
@@ -174,7 +172,7 @@ int runRun(::cli::Context& context) {
     // stdout is the frames'
     core::setupLogging({.program = "blackbox_sim", .debug = context.debug(), .stderr_only = true});
     try {
-        const auto box = ::sim::blackbox::make_blackbox(device);
+        const auto box = make_blackbox(device);
         c166::Machine& m = box->m();
         const uint64_t hz = m.cfg.clock_hz;
         common::CanListener printer(0, [hz](const common::CanFrame& f, int bus, uint64_t now) {
@@ -187,7 +185,7 @@ int runRun(::cli::Context& context) {
                 common::read_candump(context.stringOr("candump-in", ""), hz)));
         }
         const std::string profile = context.stringOr("profile", "");
-        const std::string firmware = ::sim::blackbox::firmware_hash(m.core());
+        const std::string firmware = firmware_hash(m.core());
         c166::Recorder recorder;
         if (!profile.empty()) {
             m.record(&recorder);
@@ -201,7 +199,7 @@ int runRun(::cli::Context& context) {
                     stop.kind == c166::StopKind::Limit ? "" : ": stopped at an instruction that is not modelled");
         if (!profile.empty()) {
             m.record(nullptr);
-            ::sim::blackbox::save_profile(profile, recorder, firmware);
+            save_profile(profile, recorder, firmware);
         }
         const bool saved = save_eeprom(context, *box);
         return saved && stop.kind == c166::StopKind::Limit ? ::cli::kOk : ::cli::kFailure;
@@ -211,4 +209,4 @@ int runRun(::cli::Context& context) {
     }
 }
 
-}  // namespace blackbox::cli
+}  // namespace sim::blackbox::cli

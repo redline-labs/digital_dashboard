@@ -4,7 +4,7 @@
 #include "gz60/clocks.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 constexpr uint8_t kTbif = 0x80;
@@ -67,15 +67,15 @@ void Timebase::wr(uint16_t offset, uint8_t value) {
 }
 
 void Timebase::save(std::vector<uint8_t>& out) const {
-    put_value(out, tbcr_);
-    put_value(out, tbif_);
-    put_value(out, next_);
+    common::put_value(out, tbcr_);
+    common::put_value(out, tbif_);
+    common::put_value(out, next_);
 }
 
 void Timebase::load(const uint8_t*& in) {
-    get_value(in, tbcr_);
-    get_value(in, tbif_);
-    get_value(in, next_);
+    common::get_value(in, tbcr_);
+    common::get_value(in, tbif_);
+    common::get_value(in, next_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

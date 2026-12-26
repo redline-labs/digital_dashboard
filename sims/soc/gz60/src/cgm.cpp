@@ -6,16 +6,16 @@
 #include "gz60/clocks.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 constexpr uint8_t kPllOn = 0x20;
 constexpr uint8_t kBcs = 0x10;
 constexpr uint8_t kLock = 0x40;
-constexpr DeviceRegister kRegisters[] = {{"PCTL", 0}, {"PBWC", 1}, {"PMSH", 2}, {"PMSL", 3}, {"PMRS", 4}};
+constexpr hc08::DeviceRegister kRegisters[] = {{"PCTL", 0}, {"PBWC", 1}, {"PMSH", 2}, {"PMSL", 3}, {"PMRS", 4}};
 }  // namespace
 
-std::span<const DeviceRegister> Cgm::registers() const {
+std::span<const hc08::DeviceRegister> Cgm::registers() const {
     return kRegisters;
 }
 
@@ -76,11 +76,11 @@ void Cgm::wr(uint16_t offset, uint8_t value) {
 }
 
 void Cgm::save(std::vector<uint8_t>& out) const {
-    put_value(out, regs_);
+    common::put_value(out, regs_);
 }
 
 void Cgm::load(const uint8_t*& in) {
-    get_value(in, regs_);
+    common::get_value(in, regs_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

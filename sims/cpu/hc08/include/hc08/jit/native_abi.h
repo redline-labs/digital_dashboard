@@ -19,7 +19,7 @@
 #include "hc08/cpu_state.h"
 #include "hc08/isa.h"
 
-namespace sim::jit {
+namespace sim::hc08::jit {
 
 struct JitContext;
 
@@ -75,4 +75,4 @@ inline constexpr int32_t kStatePc = int32_t(offsetof(CpuState, pc));
 inline constexpr int32_t kStateCcr = int32_t(offsetof(CpuState, ccr));
 inline constexpr int32_t kStateCycles = int32_t(offsetof(CpuState, cycles));
 
-}  // namespace sim::jit
+}  // namespace sim::hc08::jit

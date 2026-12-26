@@ -8,7 +8,7 @@
 #include "gz60/clocks.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 
@@ -40,7 +40,7 @@ constexpr uint8_t kRxf = 0x01;
 constexpr uint8_t kOvrif = 0x02;
 constexpr uint8_t kErrorFlags = 0x7E;
 
-constexpr DeviceRegister kRegisters[] = {
+constexpr hc08::DeviceRegister kRegisters[] = {
     {"CMCR0", 0x00},  {"CMCR1", 0x01},  {"CBTR0", 0x02},   {"CBTR1", 0x03},   {"CRFLG", 0x04},
     {"CRIER", 0x05},  {"CTFLG", 0x06},  {"CTCR", 0x07},    {"CIDAC", 0x08},   {"CRXERR", 0x0E},
     {"CTXERR", 0x0F}, {"CIDAR0", 0x10}, {"CIDAR1", 0x11},  {"CIDAR2", 0x12},  {"CIDAR3", 0x13},
@@ -49,11 +49,11 @@ constexpr DeviceRegister kRegisters[] = {
 
 }  // namespace
 
-std::span<const DeviceRegister> Mscan::registers() const {
+std::span<const hc08::DeviceRegister> Mscan::registers() const {
     return kRegisters;
 }
 
-void Mscan::attach(CanBus& bus) {
+void Mscan::attach(common::CanBus& bus) {
     bus_ = &bus;
     bus.attach(*this);
 }
@@ -75,14 +75,14 @@ uint32_t Mscan::bit_rate() const {
     return uint32_t(clock / (uint64_t(prescaler) * (1 + tseg1 + tseg2)));
 }
 
-uint64_t Mscan::frame_ticks(const CanFrame& frame) const {
+uint64_t Mscan::frame_ticks(const common::CanFrame& frame) const {
     // SOF..EOF + intermission, without stuff bits: 47 bits + 8 per data byte (standard), 67 + 8n (extended)
-    const uint64_t bits = (frame.isExtended ? 67 : 47) + 8ull * classic_payload_bytes(frame);
+    const uint64_t bits = (frame.isExtended ? 67 : 47) + 8ull * common::classic_payload_bytes(frame);
     const uint32_t rate = std::max<uint32_t>(1, bit_rate());
     return bits * m->cfg.tick_hz / rate;
 }
 
-std::array<uint8_t, 4> Mscan::encode_id(const CanFrame& frame) {
+std::array<uint8_t, 4> Mscan::encode_id(const common::CanFrame& frame) {
     std::array<uint8_t, 4> idr{};
     if (frame.isExtended) {
         const uint32_t id = frame.id & 0x1FFFFFFF;
@@ -98,7 +98,7 @@ std::array<uint8_t, 4> Mscan::encode_id(const CanFrame& frame) {
     return idr;
 }
 
-void Mscan::decode_id(const uint8_t* idr, CanFrame& frame) {
+void Mscan::decode_id(const uint8_t* idr, common::CanFrame& frame) {
     frame.isExtended = (idr[1] & 0x08) != 0;
     if (frame.isExtended) {
         frame.id = (uint32_t(idr[0]) << 21) | (uint32_t(idr[1] & 0xE0) << 13) | (uint32_t(idr[1] & 0x07) << 15) |
@@ -110,7 +110,7 @@ void Mscan::decode_id(const uint8_t* idr, CanFrame& frame) {
     }
 }
 
-bool Mscan::accepts(const CanFrame& frame, uint8_t& hit) const {
+bool Mscan::accepts(const common::CanFrame& frame, uint8_t& hit) const {
     const std::array<uint8_t, 4> idr = encode_id(frame);
     const uint8_t* ar = &regs_[kCidar];
     const uint8_t* mr = &regs_[kCidmr];
@@ -145,7 +145,7 @@ bool Mscan::accepts(const CanFrame& frame, uint8_t& hit) const {
     }
 }
 
-void Mscan::deliver_to_foreground(const CanFrame& frame, uint8_t hit) {
+void Mscan::deliver_to_foreground(const common::CanFrame& frame, uint8_t hit) {
     const std::array<uint8_t, 4> idr = encode_id(frame);
     for (size_t k = 0; k < 4; k++) {
         regs_[kRxBuffer + k] = idr[k];
@@ -158,7 +158,7 @@ void Mscan::deliver_to_foreground(const CanFrame& frame, uint8_t hit) {
     regs_[kCrflg] = uint8_t(regs_[kCrflg] | kRxf);
 }
 
-bool Mscan::receive(const CanFrame& frame, const CanNode& from, uint64_t now) {
+bool Mscan::receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) {
     (void)from;
     if (m) {
         sync(now);
@@ -214,7 +214,7 @@ void Mscan::start_next_transmission(uint64_t now) {
         }
     }
 
-    CanFrame frame;
+    common::CanFrame frame;
     decode_id(&regs_[kTxBuffer[best]], frame);
     frame.len = std::min<uint8_t>(regs_[kTxBuffer[best] + kDlr] & 0x0F, 8);
     tx_buffer_ = best;
@@ -229,7 +229,7 @@ void Mscan::sync(uint64_t now) {
     while (tx_buffer_ >= 0 && now >= tx_done_) {
         const int b = tx_buffer_;
         const uint64_t done = tx_done_;
-        CanFrame frame;
+        common::CanFrame frame;
         decode_id(&regs_[kTxBuffer[b]], frame);
         frame.len = std::min<uint8_t>(regs_[kTxBuffer[b] + kDlr] & 0x0F, 8);
         for (size_t k = 0; k < 8; k++) {
@@ -359,39 +359,39 @@ void Mscan::wr(uint16_t offset, uint8_t value) {
 }
 
 void Mscan::save(std::vector<uint8_t>& out) const {
-    put_value(out, regs_);
-    put_value(out, tx_buffer_);
-    put_value(out, tx_done_);
-    put_value(out, queued_);
+    common::put_value(out, regs_);
+    common::put_value(out, tx_buffer_);
+    common::put_value(out, tx_done_);
+    common::put_value(out, queued_);
     const bool has_background = background_.has_value();
-    put_value(out, has_background);
+    common::put_value(out, has_background);
     if (has_background) {
-        put_value(out, background_->first);
-        put_value(out, background_->second);
+        common::put_value(out, background_->first);
+        common::put_value(out, background_->second);
     }
-    put_value(out, sent_);
-    put_value(out, received_);
-    put_value(out, dropped_);
+    common::put_value(out, sent_);
+    common::put_value(out, received_);
+    common::put_value(out, dropped_);
 }
 
 void Mscan::load(const uint8_t*& in) {
-    get_value(in, regs_);
-    get_value(in, tx_buffer_);
-    get_value(in, tx_done_);
-    get_value(in, queued_);
+    common::get_value(in, regs_);
+    common::get_value(in, tx_buffer_);
+    common::get_value(in, tx_done_);
+    common::get_value(in, queued_);
     bool has_background = false;
-    get_value(in, has_background);
+    common::get_value(in, has_background);
     background_.reset();
     if (has_background) {
-        CanFrame frame;
+        common::CanFrame frame;
         uint8_t hit = 0;
-        get_value(in, frame);
-        get_value(in, hit);
+        common::get_value(in, frame);
+        common::get_value(in, hit);
         background_ = std::make_pair(frame, hit);
     }
-    get_value(in, sent_);
-    get_value(in, received_);
-    get_value(in, dropped_);
+    common::get_value(in, sent_);
+    common::get_value(in, received_);
+    common::get_value(in, dropped_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

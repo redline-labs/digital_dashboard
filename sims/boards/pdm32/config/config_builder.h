@@ -16,7 +16,7 @@
 
 #include "pdm32/config/current_cal.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 // "Output `output` is on while input `input` is above `threshold_v`."
 struct OutputRule {
@@ -55,4 +55,4 @@ std::vector<uint8_t> build_factory(uint16_t serial = kDefaultSerial);
 // The logic channel the rule with index `k` uses (the output's driving channel is 8 + this).
 int rule_logic_channel(int k);
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

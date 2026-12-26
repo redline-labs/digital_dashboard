@@ -1,6 +1,8 @@
 #include "pdm32/board/wiring.h"
 
-namespace sim::common::pdm32 {
+namespace sim::pdm32 {
+
+using gz60::Port;
 
 const std::array<Pin, 32> kOutputPins = {{
     {Port::D, 6}, {Port::D, 7},                                                          // O1-O2
@@ -74,4 +76,4 @@ SenseSource sense_source(int channel, uint8_t mux) {
     return sense_map().map[size_t(channel) * 32 + (mux & 0x13)];
 }
 
-}  // namespace sim::common::pdm32
+}  // namespace sim::pdm32

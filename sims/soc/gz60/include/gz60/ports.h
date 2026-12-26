@@ -12,14 +12,14 @@
 
 #include "hc08/periph.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 enum class Port : uint8_t { A, B, C, D, E, F, G };
 inline constexpr size_t kPortCount = 7;
 
-class Ports final : public Periph {
+class Ports final : public hc08::Periph {
    public:
-    Ports() : Periph("ports") {
+    Ports() : hc08::Periph("ports") {
     }
 
     // What the MCU drives on a port: `level` on the pins whose direction bit is set in `ddr`.
@@ -42,7 +42,7 @@ class Ports final : public Periph {
     }
 
     void reset() override;
-    std::span<const DeviceRegister> registers() const override;
+    std::span<const hc08::DeviceRegister> registers() const override;
 
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
@@ -62,4 +62,4 @@ class Ports final : public Periph {
     std::array<uint8_t, kPortCount> input_{};
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

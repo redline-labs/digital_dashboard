@@ -6,14 +6,14 @@
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 constexpr uint8_t kPgm = 0x01;
 constexpr uint8_t kErase = 0x02;
 constexpr uint8_t kMass = 0x04;
 constexpr uint8_t kHven = 0x08;
-constexpr DeviceRegister kRegisters[] = {{"FL1CR", 0}, {"FL2CR", 1}};
+constexpr hc08::DeviceRegister kRegisters[] = {{"FL1CR", 0}, {"FL2CR", 1}};
 
 struct Range {
     uint16_t begin;
@@ -25,7 +25,7 @@ constexpr Range kFlash2[] = {{0x0462, 0x0500}, {0x0980, 0x1B80}, {0x1E20, 0x8000
 model_gap::Once<2> stray_write;
 }  // namespace
 
-std::span<const DeviceRegister> FlashController::registers() const {
+std::span<const hc08::DeviceRegister> FlashController::registers() const {
     return kRegisters;
 }
 
@@ -124,17 +124,17 @@ void FlashController::array_write(uint16_t addr, uint8_t value) {
 }
 
 void FlashController::save(std::vector<uint8_t>& out) const {
-    put_value(out, cr_);
-    put_value(out, latch_);
-    put_value(out, programmed_);
-    put_value(out, erases_);
+    common::put_value(out, cr_);
+    common::put_value(out, latch_);
+    common::put_value(out, programmed_);
+    common::put_value(out, erases_);
 }
 
 void FlashController::load(const uint8_t*& in) {
-    get_value(in, cr_);
-    get_value(in, latch_);
-    get_value(in, programmed_);
-    get_value(in, erases_);
+    common::get_value(in, cr_);
+    common::get_value(in, latch_);
+    common::get_value(in, programmed_);
+    common::get_value(in, erases_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

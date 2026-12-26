@@ -41,7 +41,7 @@ nlohmann::json call(sim::common::BoardServer& server, const std::string& method)
 
 int main() {
     spdlog::set_level(spdlog::level::warn);
-    if (!std::filesystem::exists(sim::common::default_firmware_path())) {
+    if (!std::filesystem::exists(sim::pdm32::default_firmware_path())) {
         std::fprintf(stderr, "SKIP: no firmware image\n");
         return PROJECT_TEST_SKIP_CODE;
     }
@@ -53,6 +53,7 @@ int main() {
     const std::string prefix = "test/pdm_flash_dump/p" + std::to_string(::getpid());
     const std::string scenario_path = std::string(PDM32_SCENARIO_DIR) + "/short_output.json";
     using namespace sim::common;
+    using namespace sim::pdm32;
     ServeOptions options;
     options.schema = pdm32_serve_schema();
     options.config = default_serve_config(options.schema);
@@ -85,7 +86,7 @@ int main() {
             const auto manifest = pdm_flash_dump::write_dump(session, image, plan, 0, out);
             session.close_session();
 
-            const auto loaded = sim::common::instance_config_for(sim::common::load_scenario(scenario_path), "").images;
+            const auto loaded = sim::pdm32::instance_config_for(sim::pdm32::load_scenario(scenario_path), "").images;
             for (const char* name : {"config", "current_cal", "factory"}) {
                 const auto* block = loaded.find(name);
                 std::vector<uint8_t> dumped;

@@ -4,10 +4,10 @@
 
 #include <spdlog/spdlog.h>
 
-namespace sim::common {
+namespace sim::pdm32 {
 
-Stimulus::Stimulus(Pdm32Board& board, plant::Harness& harness, Clock clock)
-    : Timed("stimulus", Timing::Input), board_(board), clock_(std::move(clock)), harness_(harness) {
+Stimulus::Stimulus(Pdm32Board& board, plant::Harness& harness, common::Clock clock)
+    : common::Timed("stimulus", common::Timing::Input), board_(board), clock_(std::move(clock)), harness_(harness) {
 }
 
 void Stimulus::schedule(uint64_t t_ticks, std::string what, std::function<void()> action) {
@@ -69,4 +69,4 @@ void Stimulus::sync(uint64_t now) {
     }
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

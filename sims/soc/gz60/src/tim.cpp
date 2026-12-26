@@ -4,7 +4,7 @@
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 namespace {
 constexpr uint8_t kTof = 0x80;
@@ -13,13 +13,13 @@ constexpr uint8_t kTstop = 0x20;
 constexpr uint8_t kTrst = 0x10;
 constexpr uint8_t kChf = 0x80;
 constexpr uint8_t kChie = 0x40;
-constexpr DeviceRegister kRegisters[] = {{"TSC", 0},   {"TCNTH", 1}, {"TCNTL", 2}, {"TMODH", 3},
+constexpr hc08::DeviceRegister kRegisters[] = {{"TSC", 0},   {"TCNTH", 1}, {"TCNTL", 2}, {"TMODH", 3},
                                          {"TMODL", 4}, {"TSC0", 5},  {"TCH0H", 6}, {"TCH0L", 7},
                                          {"TSC1", 8},  {"TCH1H", 9}, {"TCH1L", 10}};
 model_gap::Once<16> channel_mode;
 }  // namespace
 
-std::span<const DeviceRegister> Tim::registers() const {
+std::span<const hc08::DeviceRegister> Tim::registers() const {
     return kRegisters;
 }
 
@@ -254,37 +254,37 @@ void Tim::wr(uint16_t offset, uint8_t value) {
 }
 
 void Tim::save(std::vector<uint8_t>& out) const {
-    put_value(out, tsc_);
-    put_value(out, modulo_);
-    put_value(out, base_count_);
-    put_value(out, base_tick_);
-    put_value(out, stopped_by_cpu_);
-    put_value(out, tof_);
-    put_value(out, tof_read_);
-    put_value(out, latched_low_);
-    put_value(out, low_latched_);
-    put_value(out, overflows_);
-    put_value(out, next_overflow_);
-    put_value(out, csc_);
-    put_value(out, ch_);
-    put_value(out, chf_read_);
+    common::put_value(out, tsc_);
+    common::put_value(out, modulo_);
+    common::put_value(out, base_count_);
+    common::put_value(out, base_tick_);
+    common::put_value(out, stopped_by_cpu_);
+    common::put_value(out, tof_);
+    common::put_value(out, tof_read_);
+    common::put_value(out, latched_low_);
+    common::put_value(out, low_latched_);
+    common::put_value(out, overflows_);
+    common::put_value(out, next_overflow_);
+    common::put_value(out, csc_);
+    common::put_value(out, ch_);
+    common::put_value(out, chf_read_);
 }
 
 void Tim::load(const uint8_t*& in) {
-    get_value(in, tsc_);
-    get_value(in, modulo_);
-    get_value(in, base_count_);
-    get_value(in, base_tick_);
-    get_value(in, stopped_by_cpu_);
-    get_value(in, tof_);
-    get_value(in, tof_read_);
-    get_value(in, latched_low_);
-    get_value(in, low_latched_);
-    get_value(in, overflows_);
-    get_value(in, next_overflow_);
-    get_value(in, csc_);
-    get_value(in, ch_);
-    get_value(in, chf_read_);
+    common::get_value(in, tsc_);
+    common::get_value(in, modulo_);
+    common::get_value(in, base_count_);
+    common::get_value(in, base_tick_);
+    common::get_value(in, stopped_by_cpu_);
+    common::get_value(in, tof_);
+    common::get_value(in, tof_read_);
+    common::get_value(in, latched_low_);
+    common::get_value(in, low_latched_);
+    common::get_value(in, overflows_);
+    common::get_value(in, next_overflow_);
+    common::get_value(in, csc_);
+    common::get_value(in, ch_);
+    common::get_value(in, chf_read_);
 }
 
-}  // namespace sim::common
+}  // namespace sim::gz60

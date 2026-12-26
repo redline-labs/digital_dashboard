@@ -24,32 +24,32 @@
 #include "gz60/timebase.h"
 #include "common/part.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
 class Gz60 {
    public:
-    explicit Gz60(MachineConfig config = {});
+    explicit Gz60(hc08::MachineConfig config = {});
     Gz60(const Gz60&) = delete;
     Gz60& operator=(const Gz60&) = delete;
 
-    Machine m;
+    hc08::Machine m;
 
-    Part<SimModule> sim;
-    Part<Cgm> cgm;
-    Part<Ports> ports;
-    Part<Cop> cop;
-    Part<Tim> tim1;
-    Part<Tim> tim2;
-    Part<Timebase> timebase;
-    Part<Adc> adc;
-    Part<FlashController> flash;
-    Part<Mscan> mscan;
-    Part<StubDevice> spi;
-    Part<StubDevice> sci;
-    Part<StubDevice> esci;
-    Part<StubDevice> kbi;
-    Part<StubDevice> irq_control;
-    Part<StubDevice> io2;
+    common::Part<SimModule> sim;
+    common::Part<Cgm> cgm;
+    common::Part<Ports> ports;
+    common::Part<Cop> cop;
+    common::Part<Tim> tim1;
+    common::Part<Tim> tim2;
+    common::Part<Timebase> timebase;
+    common::Part<Adc> adc;
+    common::Part<FlashController> flash;
+    common::Part<Mscan> mscan;
+    common::Part<StubDevice> spi;
+    common::Part<StubDevice> sci;
+    common::Part<StubDevice> esci;
+    common::Part<StubDevice> kbi;
+    common::Part<StubDevice> irq_control;
+    common::Part<StubDevice> io2;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60

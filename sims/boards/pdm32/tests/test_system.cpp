@@ -9,6 +9,9 @@
 #include "pdm32/top/sim_session.h"
 
 using namespace sim;
+using namespace sim::hc08;
+using namespace sim::gz60;
+using namespace sim::pdm32;
 using namespace sim::common;
 
 namespace {
@@ -17,7 +20,7 @@ const std::string kScenario = std::string(PDM32_SCENARIO_DIR) + "/short_output.j
 
 std::unique_ptr<Instance> make(CpuEngine engine = kDefaultCpuEngine) {
     Scenario s = load_scenario(kScenario);
-    InstanceConfig cfg = instance_config_for(s, sim::test::firmware_hex());
+    InstanceConfig cfg = instance_config_for(s, sim::pdm32::test::firmware_hex());
     cfg.engine = engine;
     auto in = std::make_unique<Instance>(cfg);
     prepare_scenario(*in, s);
@@ -27,7 +30,7 @@ std::unique_ptr<Instance> make(CpuEngine engine = kDefaultCpuEngine) {
 }  // namespace
 
 TEST(system_boots_into_normal_mode_and_streams) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
@@ -41,7 +44,7 @@ TEST(system_boots_into_normal_mode_and_streams) {
 }
 
 TEST(system_short_output_scenario_passes) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
@@ -55,7 +58,7 @@ TEST(system_short_output_scenario_passes) {
 }
 
 TEST(system_cut_runs_equal_one_run) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
@@ -72,7 +75,7 @@ TEST(system_cut_runs_equal_one_run) {
 }
 
 TEST(system_interpreter_and_block_engine_agree) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
@@ -86,7 +89,7 @@ TEST(system_interpreter_and_block_engine_agree) {
 }
 
 TEST(system_interpreter_and_jit_agree) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
@@ -107,7 +110,7 @@ TEST(system_interpreter_and_jit_agree) {
 }
 
 TEST(system_jit_cut_runs_equal_one_run) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
@@ -123,13 +126,13 @@ TEST(system_jit_cut_runs_equal_one_run) {
 }
 
 TEST(system_snapshot_restore_replays_identically) {
-    if (sim::test::firmware_hex().empty()) {
+    if (sim::pdm32::test::firmware_hex().empty()) {
         mctest::skip("no firmware image");
         return;
     }
     Scenario s = load_scenario(kScenario);
     SessionOptions o;
-    o.instance = instance_config_for(s, sim::test::firmware_hex());
+    o.instance = instance_config_for(s, sim::pdm32::test::firmware_hex());
     o.scenario = s;
     SimSession session(o);
     session.run_until(1.8);

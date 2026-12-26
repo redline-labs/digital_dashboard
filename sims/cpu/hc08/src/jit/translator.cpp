@@ -1,4 +1,5 @@
 #include "hc08/jit/translator.h"
+#include "hc08/bytes.h"
 
 #include <asmjit/core.h>
 
@@ -8,7 +9,7 @@
 #include "hc08/jit/block_assembler.h"
 #include "common/jit/jit_error.h"
 
-namespace sim::jit {
+namespace sim::hc08::jit {
 
 namespace {
 
@@ -1275,7 +1276,7 @@ bool Translator::instruction(const Insn& in, uint32_t remaining, bool last) {
         case Op::Stop:
         case Op::Wait:
         case Op::Rsp:
-            throw JitError(std::string("translator: no form for ") + mnemonic(in.op));
+            throw sim::jit::JitError(std::string("translator: no form for ") + mnemonic(in.op));
     }
 
     pc_ = next();
@@ -1418,7 +1419,7 @@ bool host_supported() {
 #endif
 }
 
-std::unique_ptr<TranslatedBlock> translate(CodeMemory& memory, uint16_t pc, std::vector<Insn> insns) {
+std::unique_ptr<TranslatedBlock> translate(sim::jit::CodeMemory& memory, uint16_t pc, std::vector<Insn> insns) {
     auto block = std::make_unique<TranslatedBlock>();
     block->pc = pc;
     block->insns = std::move(insns);
@@ -1435,7 +1436,7 @@ std::unique_ptr<TranslatedBlock> translate(CodeMemory& memory, uint16_t pc, std:
     code.init(asmjit::Environment::host());
     std::unique_ptr<BlockAssembler> a = make_host_assembler(&code);
     if (!a) {
-        throw JitError("no JIT assembler for this host");
+        throw sim::jit::JitError("no JIT assembler for this host");
     }
 
     a->prologue();
@@ -1450,10 +1451,10 @@ std::unique_ptr<TranslatedBlock> translate(CodeMemory& memory, uint16_t pc, std:
     }
 
     if (code.flatten() != asmjit::Error::kOk) {
-        throw JitError("asmjit flatten failed");
+        throw sim::jit::JitError("asmjit flatten failed");
     }
     const size_t size = code.code_size();
-    CodeMemory::WritableScope scope = memory.make_writable();
+    sim::jit::CodeMemory::WritableScope scope = memory.make_writable();
     auto span = scope.allocate(size);
     if (!span) {
         return nullptr;
@@ -1461,7 +1462,7 @@ std::unique_ptr<TranslatedBlock> translate(CodeMemory& memory, uint16_t pc, std:
     std::byte* runs_at = memory.executable_address(span->data());
     if (code.relocate_to_base(uint64_t(reinterpret_cast<uintptr_t>(runs_at))) != asmjit::Error::kOk ||
         code.copy_flattened_data(span->data(), span->size()) != asmjit::Error::kOk) {
-        throw JitError("asmjit relocate/copy failed");
+        throw sim::jit::JitError("asmjit relocate/copy failed");
     }
     std::memcpy(&block->entry, &runs_at, sizeof(runs_at));
     block->chain.body = runs_at + a->body_offset();
@@ -1469,4 +1470,4 @@ std::unique_ptr<TranslatedBlock> translate(CodeMemory& memory, uint16_t pc, std:
     return block;
 }
 
-}  // namespace sim::jit
+}  // namespace sim::hc08::jit

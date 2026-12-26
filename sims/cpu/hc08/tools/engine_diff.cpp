@@ -20,6 +20,7 @@
 #include "hc08/memmap.h"
 
 using namespace sim;
+using namespace sim::hc08;
 
 namespace {
 
@@ -149,16 +150,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: hc08_engine_diff --engine-diff --engine block|jit|broken [--cases N] [--slices K]\n");
         return 2;
     }
-    if (engine == "jit" && !jit::host_supported()) {
+    if (engine == "jit" && !hc08::jit::host_supported()) {
         std::printf("engine-diff jit: no assembler for this host, skipped\n");
         return 0;
     }
 
     std::mt19937_64 rng(seed);
     uint64_t cycles_total = 0;
-    std::unique_ptr<jit::JitCache> jit_cache;
+    std::unique_ptr<hc08::jit::JitCache> jit_cache;
     if (engine == "jit") {
-        jit_cache = std::make_unique<jit::JitCache>(size_t(8) << 20);
+        jit_cache = std::make_unique<hc08::jit::JitCache>(size_t(8) << 20);
     }
 
     for (int c = 0; c < cases; c++) {
@@ -217,7 +218,7 @@ int main(int argc, char** argv) {
             if (engine == "block") {
                 rb = run_blocks(sb, *b, cache_b);
             } else if (engine == "jit") {
-                rb = jit::run_jit(sb, *b, cache_b, *jit_cache);
+                rb = hc08::jit::run_jit(sb, *b, cache_b, *jit_cache);
             } else {
                 rb = run_core(sb, *b, [&b](uint16_t pc) {
                     Insn insn = decode(pc, [&b](uint16_t x) { return b->fetch(x); });

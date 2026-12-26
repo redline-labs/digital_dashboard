@@ -11,7 +11,7 @@
 #include "host/control.h"
 #include "pdm32/top/probe.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
 namespace {
 
@@ -92,7 +92,7 @@ Scenario parse_scenario(const nlohmann::json& j, const std::string& origin) {
     s.comment = j.value("comment", "");
     s.seconds = j.value("seconds", 1.0);
     if (j.contains("engine")) {
-        s.engine = parse_engine(j.at("engine").get<std::string>());
+        s.engine = hc08::parse_engine(j.at("engine").get<std::string>());
         if (!s.engine) {
             throw fail("engine", "expected interp, block or jit");
         }
@@ -135,7 +135,7 @@ Scenario parse_scenario(const nlohmann::json& j, const std::string& origin) {
         for (const char* op : kOps) {
             if (e.contains(op)) {
                 x.op = op;
-                const auto v = parse_number(e.at(op));
+                const auto v = common::parse_number(e.at(op));
                 if (!v) {
                     throw fail(where, std::string("bad number for ") + op);
                 }
@@ -146,7 +146,7 @@ Scenario parse_scenario(const nlohmann::json& j, const std::string& origin) {
             throw fail(where, "needs one of eq, ne, lt, le, gt, ge");
         }
         if (e.contains("mask")) {
-            x.mask = uint32_t(*parse_number(e.at("mask")));
+            x.mask = uint32_t(*common::parse_number(e.at("mask")));
         }
         x.tolerance = e.value("tol", 0.0);
         x.why = e.value("why", "");
@@ -177,7 +177,7 @@ InstanceConfig instance_config_for(const Scenario& scenario, const std::string& 
     InstanceConfig cfg;
     cfg.firmware_path = firmware_path;
     const std::string base = std::filesystem::path(scenario.path).parent_path().string();
-    cfg.images = pdm::config::images_from_json(
+    cfg.images = config::images_from_json(
         scenario.config.empty() ? nlohmann::json{{"rules", nlohmann::json::array()}} : scenario.config, base);
     if (scenario.engine) {
         cfg.engine = *scenario.engine;
@@ -332,4 +332,4 @@ std::string format_report(const Scenario& s, const ScenarioResult& r) {
     return out.str();
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

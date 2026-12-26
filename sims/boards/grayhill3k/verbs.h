@@ -5,7 +5,7 @@
 
 #include "cli/program.h"
 
-namespace grayhill3k::cli {
+namespace sim::grayhill3k::cli {
 
 void addServeOptions(cxxopts::Options& options);
 int runServe(::cli::Context& context);
@@ -18,4 +18,4 @@ inline constexpr std::array<::cli::Verb, 2> kVerbs{{
     {"run grayhill3k", "Run the keypad for a while and print its CAN frames", addRunOptions, runRun},
 }};
 
-}  // namespace grayhill3k::cli
+}  // namespace sim::grayhill3k::cli

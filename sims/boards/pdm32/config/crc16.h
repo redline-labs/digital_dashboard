@@ -6,8 +6,8 @@
 #include <cstdint>
 #include <span>
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 uint16_t crc16_ccitt(std::span<const uint8_t> bytes, uint16_t crc = 0xFFFF);
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

@@ -6,14 +6,14 @@
 #include "pdm32/top/methods.h"
 #include "pdm32/top/scenario.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
-const ServeSchema& pdm32_serve_schema() {
-    static const ServeSchema schema{"pdm32_sim", "pdm32", {{"CAN", "can0"}}, {"scenario", "firmware", "engine"}};
+const common::ServeSchema& pdm32_serve_schema() {
+    static const common::ServeSchema schema{"pdm32_sim", "pdm32", {{"CAN", "can0"}}, {"scenario", "firmware", "engine"}};
     return schema;
 }
 
-SessionOptions pdm32_session_options(const ServeConfig& config, bool allow_write) {
+SessionOptions pdm32_session_options(const common::ServeConfig& config, bool allow_write) {
     const std::string scenario_path = config.device_value("scenario");
     const std::string firmware = config.device_value("firmware");
     SessionOptions options;
@@ -26,7 +26,7 @@ SessionOptions pdm32_session_options(const ServeConfig& config, bool allow_write
         options.instance = instance_config_for(empty, firmware);
     }
     if (const std::string engine = config.device_value("engine"); !engine.empty()) {
-        const auto parsed = parse_engine(engine);
+        const auto parsed = hc08::parse_engine(engine);
         if (!parsed) {
             throw std::runtime_error("engine: '" + engine + "' is not interp, block or jit");
         }
@@ -44,9 +44,9 @@ double Pdm32Served::seconds() const {
     return session_.instance().seconds();
 }
 
-RunOutcome Pdm32Served::run_until(double t_seconds) {
-    const RunResult r = session_.run_until(t_seconds);
-    return RunOutcome{r.reason, r.t, r.where};
+common::RunOutcome Pdm32Served::run_until(double t_seconds) {
+    const common::RunResult r = session_.run_until(t_seconds);
+    return common::RunOutcome{r.reason, r.t, r.where};
 }
 
 const std::vector<std::string>& Pdm32Served::can_ports() const {
@@ -76,12 +76,12 @@ uint32_t Pdm32Served::can_bitrate(size_t port) const {
     return session_.instance().board.soc.mscan->bit_rate();
 }
 
-void Pdm32Served::register_methods(agent_control::Dispatcher& dispatcher, const ServerHooks& hooks) {
-    sim::common::register_methods(dispatcher, session_, hooks);
+void Pdm32Served::register_methods(agent_control::Dispatcher& dispatcher, const common::ServerHooks& hooks) {
+    pdm32::register_methods(dispatcher, session_, hooks);
 }
 
 nlohmann::json Pdm32Served::info() const {
     return nlohmann::json{{"scenario", scenario_path_}, {"firmware", session_.instance().cfg.firmware_path}};
 }
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

@@ -7,7 +7,7 @@
 
 #include "hc08/memmap.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 struct ImageSegment {
     uint32_t address = 0;
@@ -31,4 +31,4 @@ Image load_srec_file(const std::string& path);
 // Copies every segment into storage (flash or ROM bytes; device windows are refused).
 void load_image(MemoryMap& mem, const Image& image);
 
-}  // namespace sim
+}  // namespace sim::hc08

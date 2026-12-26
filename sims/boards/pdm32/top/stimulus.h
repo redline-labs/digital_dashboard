@@ -17,11 +17,11 @@
 #include "common/timed.h"
 #include "pdm32/plant/loads.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
-class Stimulus final : public Timed {
+class Stimulus final : public common::Timed {
    public:
-    Stimulus(Pdm32Board& board, plant::Harness& harness, Clock clock);
+    Stimulus(Pdm32Board& board, plant::Harness& harness, common::Clock clock);
 
     static constexpr uint64_t kStepUs = 1000;
 
@@ -65,7 +65,7 @@ class Stimulus final : public Timed {
 
    private:
     Pdm32Board& board_;
-    Clock clock_;
+    common::Clock clock_;
     plant::Harness& harness_;
     uint64_t next_step_ = 0;
     uint64_t last_plant_ = 0;
@@ -73,4 +73,4 @@ class Stimulus final : public Timed {
     std::vector<Event> events_;  // sorted by (t, seq)
 };
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

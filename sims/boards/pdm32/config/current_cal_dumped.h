@@ -5,7 +5,7 @@
 
 #include "pdm32/config/current_cal.h"
 
-namespace pdm::config {
+namespace sim::pdm32::config {
 
 inline constexpr CurrentCal kCurrentCalDumped = {
     .outputs = {{
@@ -174,4 +174,4 @@ inline constexpr CurrentCal kCurrentCalDumped = {
 // the dumped block's CRC: encode_current_cal(kCurrentCalDumped) must reproduce it
 inline constexpr uint16_t kCurrentCalDumpedCrc = 0x76F3;
 
-}  // namespace pdm::config
+}  // namespace sim::pdm32::config

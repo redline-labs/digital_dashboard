@@ -6,8 +6,9 @@
 #include "hc08/isa.h"
 
 using namespace sim;
-using sim::test::FlatEnv;
-using sim::test::step;
+using namespace sim::hc08;
+using sim::hc08::test::FlatEnv;
+using sim::hc08::test::step;
 
 namespace {
 

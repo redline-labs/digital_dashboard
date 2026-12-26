@@ -15,9 +15,9 @@
 #include "host/debug/target.h"
 #include "pdm32/top/instance.h"
 
-namespace sim::common {
+namespace sim::pdm32 {
 
-class Pdm32Target final : public DebugTarget {
+class Pdm32Target final : public common::DebugTarget {
    public:
     explicit Pdm32Target(Instance& instance) : in_(instance) {
     }
@@ -40,14 +40,14 @@ class Pdm32Target final : public DebugTarget {
 
     bool peek(uint64_t address, uint8_t* out, size_t size) override;
     bool poke(uint64_t address, const uint8_t* in, size_t size) override;
-    Decoded decode(uint64_t address) override;
+    common::Decoded decode(uint64_t address) override;
 
     void watch_pc(uint64_t pc, bool on) override;
     void skip_pc_once(uint64_t pc) override;
     int add_data_watch(uint64_t begin, uint64_t end, bool on_read, bool on_write, DataWatchFn fn) override;
     void remove_data_watch(int id) override;
-    TargetStop run_until(uint64_t tick) override;
-    TargetStop step_instruction(uint64_t max_ticks) override;
+    common::TargetStop run_until(uint64_t tick) override;
+    common::TargetStop step_instruction(uint64_t max_ticks) override;
     bool stepped() const override {
         return stepped_;
     }
@@ -59,7 +59,7 @@ class Pdm32Target final : public DebugTarget {
     std::any snapshot() override;
     void restore(const std::any& snapshot) override;
 
-    const Symbols& symbols() const override {
+    const common::Symbols& symbols() const override {
         return in_.symbols;
     }
     std::optional<double> read_device_name(const std::string& name, std::string& error) override;
@@ -70,4 +70,4 @@ class Pdm32Target final : public DebugTarget {
     bool stepped_ = false;
 };
 
-}  // namespace sim::common
+}  // namespace sim::pdm32

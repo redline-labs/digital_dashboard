@@ -114,13 +114,13 @@ BlockCheck check_block(const Image& image, uint32_t base, uint8_t format) {
     check.bytes = bytes_of(image, base, base + check.length);
     const auto body = std::span<const uint8_t>(check.bytes).first(check.length - 2);
     const uint16_t stored = static_cast<uint16_t>((check.bytes[check.length - 2] << 8) | check.bytes[check.length - 1]);
-    check.crc_ok = pdm::config::crc16_ccitt(body) == stored;
+    check.crc_ok = sim::pdm32::config::crc16_ccitt(body) == stored;
     return check;
 }
 
 nlohmann::json write_dump(const Session& session, const Image& image, const std::vector<Range>& plan,
                           double seconds, const std::filesystem::path& out) {
-    namespace layout = pdm::layout;
+    namespace layout = sim::pdm32::layout;
     std::filesystem::create_directories(out);
     const std::string serial = session.serial() ? std::to_string(*session.serial()) : "unknown";
     {

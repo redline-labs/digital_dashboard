@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace sim::common {
+namespace sim::hc08 {
 
 namespace irq {
 inline constexpr int kIrq = 2;             // $FFFA
@@ -42,4 +42,4 @@ inline constexpr uint16_t vector_address(int source) {
 inline constexpr uint32_t kStopWakeMask = (1u << kIrq) | (1u << kKeyboard) | (1u << kTimebase) | (1u << kMscanWakeup);
 }  // namespace irq
 
-}  // namespace sim::common
+}  // namespace sim::hc08

@@ -6,9 +6,9 @@
 
 #include "hc08/isa.h"
 
-namespace sim {
+namespace sim::hc08 {
 
 // The text of `insn` at `pc` (branch targets resolved to absolute addresses).
 std::string disassemble(const Insn& insn, uint16_t pc);
 
-}  // namespace sim
+}  // namespace sim::hc08

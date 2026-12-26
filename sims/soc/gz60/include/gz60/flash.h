@@ -13,11 +13,11 @@
 
 #include "hc08/periph.h"
 
-namespace sim::common {
+namespace sim::gz60 {
 
-class FlashController final : public Periph {
+class FlashController final : public hc08::Periph {
    public:
-    FlashController() : Periph("flash") {
+    FlashController() : hc08::Periph("flash") {
     }
 
     // offsets: 0 = FL1CR ($FF88), 1 = FL2CR ($FE08)
@@ -39,7 +39,7 @@ class FlashController final : public Periph {
     }
 
     void reset() override;
-    std::span<const DeviceRegister> registers() const override;
+    std::span<const hc08::DeviceRegister> registers() const override;
 
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
@@ -57,4 +57,4 @@ class FlashController final : public Periph {
     uint64_t erases_ = 0;
 };
 
-}  // namespace sim::common
+}  // namespace sim::gz60
