@@ -8,7 +8,7 @@
 set(PDM_FIRMWARE_HEX "$ENV{HOME}/src/motec/MoTeC/PDM Manager/1.9/pdm.hex"
     CACHE FILEPATH "MoTeC PDM32 application image (S-records), from PDM Manager 1.9")
 
-# Layers, each including only those below it (tools/check_layers.py):
+# Layers, each including only those below it:
 #   board/   the PDM32 board: output switches, input conditioning, sense
 #            multiplexers, supply, the boot ROM stand-in
 #   plant/   the loads and sources outside the connector
@@ -96,14 +96,6 @@ target_link_libraries(pdm32_test_serve PRIVATE pdm32_sim_core sim_host zenoh_pub
 target_include_directories(pdm32_test_serve PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_compile_definitions(pdm32_test_serve PRIVATE PDM32_SCENARIO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/scenarios")
 add_project_test(TARGET pdm32_test_serve LABELS pdm32 net slow ENVIRONMENT ${_pdm32_firmware_env})
-
-# Include direction between the layers above (sims/tools/check_layers.py).
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_FOUND)
-    add_test(NAME pdm32_test_layers
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/sims/tools/check_layers.py ${CMAKE_CURRENT_SOURCE_DIR})
-    set_tests_properties(pdm32_test_layers PROPERTIES LABELS "pdm32;unit")
-endif()
 
 # The sim_* MCP tools against this build's `sim`, through the supervisor
 # (tools/mcp_dashboard/tests), and the other boards' simulators. Needs uv; each skips

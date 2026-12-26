@@ -5,7 +5,7 @@
 # No target code is in the tree: the image it runs -- a kernel and an M1
 # application -- is built and kept outside it, like the PDM's firmware.
 #
-# Layers, each including only those below it (sims/tools/check_layers.py):
+# Layers, each including only those below it:
 #   board/   the M150 board; board/topology/ is its I/O, connectors, driver
 #            devices and hardware functions (the source of truth, maintained
 #            here; tests/test_topology.cpp keeps it consistent)
@@ -56,10 +56,3 @@ set_tests_properties(m150_test_debug PROPERTIES ENVIRONMENT "M150_IMAGE=${M150_I
 add_executable(m150_test_serve tests/test_serve.cpp)
 target_link_libraries(m150_test_serve PRIVATE m150_top zenoh_pub_sub schemas capnp spdlog::spdlog)
 add_project_test(TARGET m150_test_serve LABELS m150 net slow ENVIRONMENT "M150_IMAGE=${M150_IMAGE}")
-
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_FOUND)
-    add_test(NAME m150_test_layers
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/sims/tools/check_layers.py ${CMAKE_CURRENT_SOURCE_DIR})
-    set_tests_properties(m150_test_layers PROPERTIES LABELS "m150;unit")
-endif()

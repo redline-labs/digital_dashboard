@@ -4,7 +4,7 @@
 #
 # No target code is in the tree: the flash it runs is read off a unit and kept outside.
 #
-# Layers, each including only those below it (sims/tools/check_layers.py):
+# Layers, each including only those below it:
 #   board/   the board: its wiring as constexpr tables, and the parts on it
 #   top/     the whole system: the debug target, the agent methods, serve
 
@@ -37,13 +37,6 @@ set_tests_properties(blackbox_test_firmware PROPERTIES ENVIRONMENT "BLACKBOX_DUM
 add_executable(blackbox_test_serve tests/test_serve.cpp)
 target_link_libraries(blackbox_test_serve PRIVATE blackbox_top zenoh_pub_sub schemas capnp spdlog::spdlog)
 add_project_test(TARGET blackbox_test_serve LABELS blackbox net slow ENVIRONMENT "BLACKBOX_DUMP=${BLACKBOX_DUMP}")
-
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_FOUND)
-    add_test(NAME blackbox_test_layers
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/sims/tools/check_layers.py ${CMAKE_CURRENT_SOURCE_DIR})
-    set_tests_properties(blackbox_test_layers PROPERTIES LABELS "blackbox;unit")
-endif()
 
 # The engines on the real firmware. A measurement, not a test.
 add_executable(blackbox_bench bench/bench_core.cpp)

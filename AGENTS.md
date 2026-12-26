@@ -561,7 +561,7 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     docs/sims/blackbox.md
   app/              `sim`, the one executable: sim serve|run BOARD, one board
                     per process; its table of boards is boards.h
-  tools/            check_layers.py (each board's include direction)
+  tools/            check_layers.py (the boards' include direction, by hand)
 nodes/              single-purpose executables that bridge hardware to zenoh,
                     plus map_server (a file rather than hardware) and the two
                     tools: inspect (look at the bus) and bag (record and replay

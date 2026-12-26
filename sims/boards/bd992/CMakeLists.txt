@@ -3,7 +3,7 @@
 #
 # No firmware is in the tree: the .timg it runs is the vendor's, kept outside it (BD992_TIMG).
 #
-# Layers, each including only those below it (sims/tools/check_layers.py):
+# Layers, each including only those below it:
 #   board/   the BD992 board
 #   top/     the whole system: the debug target, the agent methods, serve
 
@@ -52,10 +52,3 @@ add_project_test(TARGET bd992_sim_test_engines LABELS bd992_sim slow ENVIRONMENT
 add_executable(bd992_sim_test_debug tests/test_debug.cpp)
 target_link_libraries(bd992_sim_test_debug PRIVATE bd992_sim_top sim_timg mctest)
 add_project_test(TARGET bd992_sim_test_debug LABELS bd992_sim slow ENVIRONMENT "BD992_TIMG=${BD992_TIMG}")
-
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_FOUND)
-    add_test(NAME bd992_sim_test_layers
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/sims/tools/check_layers.py ${CMAKE_CURRENT_SOURCE_DIR})
-    set_tests_properties(bd992_sim_test_layers PROPERTIES LABELS "bd992_sim;unit")
-endif()

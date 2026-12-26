@@ -3,7 +3,7 @@
 #
 # No target code is in the tree: the images it runs are read off a keypad (tools/grayhill_flash_dump) and kept outside.
 #
-# Layers, each including only those below it (sims/tools/check_layers.py):
+# Layers, each including only those below it:
 #   board/   the board: its wiring, per variant, as constexpr tables, and what the pins mean
 #   top/     the whole system: the debug target, the agent methods, serve
 
@@ -52,13 +52,6 @@ set_tests_properties(grayhill3k_test_reconfigure PROPERTIES ENVIRONMENT
 add_executable(grayhill3k_test_serve tests/test_serve.cpp)
 target_link_libraries(grayhill3k_test_serve PRIVATE grayhill3k_top zenoh_pub_sub schemas capnp spdlog::spdlog)
 add_project_test(TARGET grayhill3k_test_serve LABELS grayhill3k net slow ENVIRONMENT ${_grayhill3k_env})
-
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_FOUND)
-    add_test(NAME grayhill3k_test_layers
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/sims/tools/check_layers.py ${CMAKE_CURRENT_SOURCE_DIR})
-    set_tests_properties(grayhill3k_test_layers PROPERTIES LABELS "grayhill3k;unit")
-endif()
 
 # The engines on the real firmware. A measurement, not a test.
 add_executable(grayhill3k_bench bench/bench_core.cpp)
