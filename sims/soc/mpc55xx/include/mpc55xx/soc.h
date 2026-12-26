@@ -7,7 +7,7 @@
 // flash checked for its boot identifier, and a jump to the reset vector the word after it holds. Booting from the
 // external bus or serially is not modelled.
 //
-// Which MPC55xx the M150 carries is not confirmed; this is the MPC5554's memory map (MPC5554 RM, table 1-2).
+// Which MPC55xx the M150 carries is not confirmed; this is the MPC5554's memory map (mpc55xx/map.h).
 #pragma once
 
 #include <cstdint>
@@ -20,33 +20,10 @@
 #include "mpc55xx/esci.h"
 #include "mpc55xx/flexcan.h"
 #include "mpc55xx/intc.h"
+#include "mpc55xx/map.h"
 #include "mpc55xx/registers.h"
 
 namespace sim::mpc55xx {
-
-namespace map {
-inline constexpr uint32_t kFlash = 0x00000000, kFlashSize = 0x00200000;
-inline constexpr uint32_t kExternal = 0x20000000;
-inline constexpr uint32_t kSram = 0x40000000, kSramSize = 0x00010000;
-inline constexpr uint32_t kBridgeA = 0xC3F00000;
-inline constexpr uint32_t kFmpll = 0xC3F80000, kFlashController = 0xC3F88000, kSiu = 0xC3F90000,
-                          kEmios = 0xC3FA0000, kEtpu = 0xC3FC0000, kEtpuRam = 0xC3FC8000, kEtpuCode = 0xC3FD0000;
-inline constexpr uint32_t kBridgeB = 0xFFF00000;
-inline constexpr uint32_t kXbar = 0xFFF04000, kEcsm = 0xFFF40000, kEdma = 0xFFF44000, kIntc = 0xFFF48000,
-                          kEqadc = 0xFFF80000, kDspiA = 0xFFF90000, kDspiB = 0xFFF94000, kDspiC = 0xFFF98000,
-                          kDspiD = 0xFFF9C000, kEsciA = 0xFFFB0000, kEsciB = 0xFFFB4000, kFlexCanA = 0xFFFC0000,
-                          kFlexCanB = 0xFFFC4000, kFlexCanC = 0xFFFC8000;
-}  // namespace map
-
-// INTC sources (MPC5554 RM, table 10-9): each FlexCAN's buffers 0..15, then 16..31 and 32..63.
-struct FlexCanSources {
-    int buffer0;
-    int buffers_16_31;
-    int buffers_32_63;
-};
-inline constexpr FlexCanSources kFlexCanASources{155, 171, 172};
-inline constexpr FlexCanSources kFlexCanBSources{283, 299, 300};
-inline constexpr FlexCanSources kFlexCanCSources{176, 192, 193};
 
 struct SocConfig {
     uint64_t system_hz = 125'000'000;
@@ -78,7 +55,7 @@ class Mpc5554 {
     bool bam_boot();
 
    private:
-    void add_stub(std::string name, uint32_t base, uint32_t size, std::vector<StubModule::Fixed> fixed = {});
+    common::MmioDevice& device(Module module) const;
 };
 
 }  // namespace sim::mpc55xx

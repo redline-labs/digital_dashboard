@@ -18,6 +18,12 @@ constexpr uint16_t kAck = 0x47;     // a write lowers the line
 constexpr uint16_t kAlarm = 0x48;   // a write of n raises the line n cycles later
 constexpr unsigned kVector = 3;
 
+constexpr auto kProbeRegisters = std::to_array<RegisterRange>({
+    {kCount, kCount, Access::Device, Access::Device},
+    {kAck, kAck, Access::Plain, Access::Device},
+    {kAlarm, kAlarm, Access::Plain, Access::Device},
+});
+
 // A periodic interrupt, and one asked for by a register write.
 class Ticker final : public Device {
    public:
@@ -25,10 +31,8 @@ class Ticker final : public Device {
     }
     void attach(Machine& machine) override {
         Device::attach(machine);
-        machine.claim(kCount, *this, Access::Device, Access::Device);
-        machine.claim(kAck, *this, Access::Plain, Access::Device);
-        machine.claim(kAlarm, *this, Access::Plain, Access::Device);
-        machine.claim_vector(kVector, *this);
+        machine.map(0, kProbeRegisters, *this);
+        machine.map_vector(kVector, *this);
     }
     uint64_t next_event() const override {
         return std::min(next_, alarm_);

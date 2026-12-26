@@ -4,7 +4,7 @@
 // is a different part. It maps the memories (DDR, OCM wherever OCM_CFG puts it, linear Quad-SPI), the models (the
 // MPCore region with the GIC and timers, the SLCR, both UARTs, the L2 cache controller as far as its maintenance
 // operations completing) and a storage stub for every
-// other register window in map.h's table, logged as model gaps.
+// other module, logged as model gaps (map.h has the tables).
 //
 // The BootROM is not in the tree and does not run: boot_rom() does its work for a non-secure Quad-SPI boot (UG585
 // v1.7, 6.3), from the flash's bytes. It finds the header (boot::plan), applies its register initialization pairs
@@ -109,8 +109,7 @@ class Zynq7010 {
     void map_ocm(uint32_t ram_hi);
 
    private:
-    common::StubModule<std::endian::little>& add_stub(const Window& w, std::vector<common::StubModule<std::endian::little>::Fixed> fixed = {},
-                  bool log_writes = true);
+    common::MmioDevice& device(Module module) const;
 
     std::vector<uint8_t> flash_;
 };

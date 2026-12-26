@@ -17,9 +17,9 @@ e200::MachineConfig with_core_clock(e200::MachineConfig config) {
 Board::Board(e200::MachineConfig config)
     : m(with_core_clock(config)), soc(m, mpc55xx::SocConfig{}), topology(topology::m150()) {
     external_ram = m.map_ram(kExternalRam, kExternalRamSize);
-    fpga = std::make_shared<mpc55xx::StubModule>("fpga", 0x10000);
+    fpga = std::make_shared<mpc55xx::StubModule>(kFpga);
     m.add(fpga);
-    m.map(kFpga, 0x10000, *fpga);
+    m.map(kFpga.base, kFpga.size, *fpga);
 }
 
 bool Board::power_on() {

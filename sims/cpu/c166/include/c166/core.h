@@ -23,6 +23,7 @@
 
 #include "c166/isa.h"
 #include "common/run.h"
+#include "common/soc_map.h"
 
 namespace sim::c166 {
 
@@ -43,6 +44,23 @@ inline constexpr uint16_t kDpp0 = 0xFE00, kDpp3 = 0xFE06, kCsp = 0xFE08, kMdh = 
 }  // namespace sfr
 
 enum class Access : uint8_t { Unclaimed, Plain, Device, Core, Ic };
+using RegisterRange = common::RegisterRange<Access>;
+
+// The registers the machine itself has on every part: the CPU's own, and the interrupt controller's, which are storage
+// looked at when a request is served.
+inline constexpr uint16_t kBnksel0 = 0xEC20, kSrcp0 = 0xEC40, kPecseg0 = 0xEC80;
+inline constexpr auto kMachineRegisters = std::to_array<RegisterRange>({
+    {sfr::kDpp0, sfr::kCsp, Access::Core, Access::Core},
+    {sfr::kMdh, sfr::kCpucon2, Access::Core, Access::Core},
+    {sfr::kSpseg, sfr::kVecseg, Access::Core, Access::Core},
+    {sfr::kZeros, sfr::kOnes, Access::Core, Access::Core},
+    {sfr::kTfr, sfr::kTfr, Access::Core, Access::Core},
+    {sfr::kPecc0, sfr::kPecc0 + 14},
+    {sfr::kPecisnc, sfr::kPecisnc},
+    {kBnksel0, kBnksel0 + 6},
+    {kSrcp0, kSrcp0 + 30},
+    {kPecseg0, kPecseg0 + 14},
+});
 
 struct CpuState {
     std::array<uint16_t, 16> r{};  // the active bank

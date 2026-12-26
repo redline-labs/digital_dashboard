@@ -4,15 +4,12 @@
 
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 
 namespace sim::xc2300d {
 
 namespace {
-constexpr uint32_t kKscfg = 0x00, kPisell = 0x04, kId = 0x08, kKscsr = 0x0E, kT12 = 0x10, kT12pr = 0x12,
-                   kT12dtc = 0x14, kCc60r = 0x18, kCc62r = 0x1C, kCc60sr = 0x20, kCc62sr = 0x24, kTctr4 = 0x26, kCmpstat = 0x28,
-                   kCmpmodif = 0x2A, kTctr0 = 0x2C, kTctr2 = 0x2E, kT13 = 0x30, kT13pr = 0x32, kCc63r = 0x34, kCc63sr = 0x36,
-                   kModctr = 0x40, kT12msel = 0x46, kMcmouts = 0x4A, kMcmctr = 0x4E, kIs = 0x50, kIss = 0x52, kIsr = 0x54,
-                   kInp = 0x56, kIen = 0x58;
+using namespace layout::ccu6;
 constexpr uint16_t kCentreAligned = 0x0080;
 
 model_gap::Once<4> gap;
@@ -34,38 +31,6 @@ constexpr unsigned pointer_shift(unsigned flag) {
 
 Ccu6::Ccu6(std::string name, uint32_t base, unsigned first_node)
     : Device(std::move(name), common::Timing::Timed), base_(base), first_node_(first_node) {
-}
-
-void Ccu6::attach(c166::Machine& machine) {
-    using c166::Access;
-    Device::attach(machine);
-    const auto storage = [&](uint32_t first, uint32_t last) { machine.claim_storage(base_ + first, base_ + last); };
-    const auto device = [&](uint32_t first, uint32_t last, Access on_read) {
-        machine.claim(base_ + first, base_ + last, *this, on_read, Access::Device);
-    };
-    storage(kKscfg, kKscfg);
-    storage(kPisell, kId);
-    storage(kKscsr, kKscsr);
-    device(kT12, kT12, Access::Device);
-    device(kT12pr, kT12pr, Access::Device);
-    storage(kT12dtc, kT12dtc);
-    device(kCc60r, kCc62r, Access::Device);
-    device(kCc60sr, kCc62sr, Access::Plain);
-    device(kTctr4, kTctr4, Access::Plain);
-    device(kCmpstat, kCmpstat, Access::Device);
-    device(kCmpmodif, kCmpmodif, Access::Plain);
-    device(kTctr0, kTctr0, Access::Device);
-    device(kTctr2, kTctr2, Access::Plain);
-    device(kT13, kT13pr, Access::Device);
-    device(kCc63r, kCc63r, Access::Device);
-    device(kCc63sr, kCc63sr, Access::Plain);
-    storage(kModctr, kModctr + 4);
-    device(kT12msel, kT12msel, Access::Plain);
-    storage(kMcmouts, kMcmctr);
-    device(kIs, kIs, Access::Device);
-    device(kIss, kIsr, Access::Plain);
-    storage(kInp, kInp);
-    device(kIen, kIen, Access::Plain);
 }
 
 void Ccu6::reset() {

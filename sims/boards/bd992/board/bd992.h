@@ -33,6 +33,7 @@
 
 #include "bd992/board/baseband.h"
 #include "bd992/board/pl.h"
+#include "common/soc_map.h"
 #include "eth_phy/eth_phy.h"
 #include "i2c_regs/i2c_regs.h"
 #include "ns16550/ns16550.h"
@@ -48,7 +49,7 @@ inline constexpr uint32_t kRegionB = 0x140000;
 inline constexpr uint32_t kAppBase = 0x00100000;  // where the boot monitor inflates the application in DDR
 inline constexpr unsigned kBootStrapPin = 9;
 
-inline constexpr uint32_t kGp0 = 0x40000000, kGp1 = 0x80000000, kGpSize = 0x40000000;
+inline constexpr uint32_t kGp0 = zynq7000::map::kGp0, kGp1 = zynq7000::map::kGp1, kGpSize = zynq7000::map::kGpSize;
 inline constexpr std::array<uint32_t, 2> kBaseband{0x60000000, 0x80000000};
 inline constexpr uint32_t kBasebandId = 0x0002;
 inline constexpr uint32_t kPlUart = 0x83C00000, kPlUartStride = 0x10000;
@@ -64,6 +65,35 @@ inline constexpr std::array<std::array<uint8_t, 6>, kEeproms> kMacs{{
     {0x02, 0x00, 0x5E, 0x10, 0x00, 0x03},
 }};
 inline constexpr std::array<uint8_t, 5> kRfAddresses = {0x31, 0x32, 0x33, 0x35, 0x36};
+
+// What answers in the PL's two AXI ports: the epoch's page is cut out of the first baseband's window, and the UARTs out
+// of the second port's.
+enum class PlModule : uint8_t { Gp0, Gp1, Gp1High, Epoch, Uart0, Uart1, Uart2 };
+inline constexpr uint32_t kEpochPage = kBaseband[0] + BasebandEpochPage::kPage, kAfterEpoch = kEpochPage + 0x1000;
+inline constexpr uint32_t kAfterUarts = kPlUart + kPlUarts * kPlUartStride;
+inline constexpr auto kPlWindows = std::to_array<common::Window<PlModule>>({
+    {PlModule::Gp0, kGp0, kEpochPage - kGp0},
+    {PlModule::Epoch, kEpochPage, 0x1000},
+    {PlModule::Gp0, kAfterEpoch, kGp0 + kGpSize - kAfterEpoch, kAfterEpoch - kGp0},
+    {PlModule::Gp1, kGp1, kPlUart - kGp1},
+    {PlModule::Uart0, kPlUart, kPlUartStride},
+    {PlModule::Uart1, kPlUart + kPlUartStride, kPlUartStride},
+    {PlModule::Uart2, kPlUart + 2 * kPlUartStride, kPlUartStride},
+    {PlModule::Gp1High, kAfterUarts, kGp1 + kGpSize - kAfterUarts},
+});
+static_assert(common::are_disjoint(common::ranges_of(kPlWindows)), "two of the PL's windows overlap");
+static_assert(common::are_aligned(common::ranges_of(kPlWindows), 0x1000));
+static_assert(common::has_every_module(kPlWindows, PlModule::Uart2));
+static_assert([] {
+    uint64_t covered = 0;
+    for (const auto& w : kPlWindows) {
+        if (w.base < kGp0 || uint64_t{w.base} + w.size > uint64_t{kGp1} + kGpSize) {
+            return false;
+        }
+        covered += w.size;
+    }
+    return covered == 2 * uint64_t{kGpSize};
+}(), "the PL's windows leave part of its two ports out, or are outside them");
 
 struct BoardConfig {
     armv7::Engine engine = armv7::Engine::Jit;
@@ -112,6 +142,7 @@ class Board {
     zynq7000::boot::Plan power_on();
 
    private:
+    common::MmioDevice& device(PlModule module) const;
     void flash_changed(uint32_t offset, uint32_t length);
     void write_flash_file(uint32_t offset, uint32_t length);
 

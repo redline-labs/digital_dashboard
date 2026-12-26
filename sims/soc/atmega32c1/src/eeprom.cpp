@@ -27,15 +27,6 @@ void Eeprom::load_image(std::span<const uint8_t> image) {
     std::ranges::copy(image, cells_.begin());
 }
 
-void Eeprom::attach(avr::Machine& machine) {
-    Device::attach(machine);
-    machine.claim(reg::EECR, *this, avr::Access::Plain, avr::Access::Device);
-    machine.claim_storage(reg::EEDR);
-    machine.claim_storage(reg::EEARL);
-    machine.claim_storage(reg::EEARH);
-    machine.claim_vector(vector::kEepromReady, *this);
-}
-
 uint64_t Eeprom::next_event() const {
     return std::min(window_ends_, done_);
 }

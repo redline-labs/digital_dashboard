@@ -4,33 +4,19 @@
 
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 #include "xc2300d/registers.h"
 
 namespace sim::xc2300d {
 
 namespace {
-constexpr uint32_t kCount = 0xF050, kReload = 0xF054, kIoc = 0xF066, kKsccfg = 0xFE24, kSem = 0xFE28, kSee = 0xFE2A,
-                   kChannel = 0xFE60, kTcon = 0xFF20, kMode = 0xFF22, kDrm = 0xFF2A, kOut = 0xFF2C;
+using namespace layout::capcom2;
 constexpr unsigned kFirstChannel = 16;
 constexpr uint16_t kNonStaggered = 0x0004;
 model_gap::Once<20> gap;
 }  // namespace
 
 Capcom2::Capcom2() : Device("soc.capcom2", common::Timing::Timed) {
-}
-
-void Capcom2::attach(c166::Machine& machine) {
-    using c166::Access;
-    Device::attach(machine);
-    machine.claim(kCount, kCount + 2, *this, Access::Device, Access::Device);
-    machine.claim_storage(kReload, kReload + 2);
-    machine.claim(kIoc, kIoc, *this, Access::Plain, Access::Device);
-    machine.claim_storage(kKsccfg, kKsccfg);
-    machine.claim_storage(kSem, kSee);
-    machine.claim_storage(kChannel, kChannel + 30);
-    machine.claim(kTcon, kTcon, *this, Access::Plain, Access::Device);
-    machine.claim(kMode, kMode + 6, *this, Access::Plain, Access::Device);
-    machine.claim_storage(kDrm, kOut);
 }
 
 void Capcom2::reset() {

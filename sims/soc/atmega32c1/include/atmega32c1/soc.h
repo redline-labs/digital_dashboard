@@ -11,6 +11,7 @@
 
 #include "atmega32c1/can.h"
 #include "atmega32c1/eeprom.h"
+#include "atmega32c1/map.h"
 #include "atmega32c1/ports.h"
 #include "atmega32c1/system.h"
 #include "atmega32c1/timer.h"
@@ -42,6 +43,9 @@ class Atmega32c1 {
     common::Part<Timer> timer1;
     common::Part<Can> can;
     common::Part<Eeprom> eeprom;
+
+   private:
+    avr::Device& device(Module module) const;
 };
 
 }  // namespace sim::atmega32c1

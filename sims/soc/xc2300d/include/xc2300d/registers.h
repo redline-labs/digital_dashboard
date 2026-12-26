@@ -43,5 +43,7 @@ inline constexpr unsigned kNodeCc16 = 0x10, kNodeT2 = 0x20, kNodeT3 = 0x21, kNod
 // ---- peripherals
 inline constexpr uint32_t kAdcBase = 0x00'E000, kCcu60Base = 0x00'EA00, kCcu63Base = 0x00'EB80, kCanBase = 0x20'0000,
                           kUsic0Base = 0x20'4000, kUsic1Base = 0x20'4800;
+inline constexpr size_t kCanNodes = 2;
+inline constexpr size_t kMessageObjects = 32;
 
 }  // namespace sim::xc2300d

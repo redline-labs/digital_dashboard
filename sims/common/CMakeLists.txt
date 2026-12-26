@@ -20,6 +20,10 @@ add_executable(sim_common_test_files_time tests/test_files_time.cpp)
 target_link_libraries(sim_common_test_files_time PRIVATE sim_common mctest)
 add_project_test(TARGET sim_common_test_files_time LABELS sim_common unit)
 
+add_executable(sim_common_test_soc_map tests/test_soc_map.cpp)
+target_link_libraries(sim_common_test_soc_map PRIVATE sim_common mctest)
+add_project_test(TARGET sim_common_test_soc_map LABELS sim_common unit)
+
 add_executable(sim_common_test_engine_diff tests/test_engine_diff.cpp)
 target_link_libraries(sim_common_test_engine_diff PRIVATE sim_common mctest)
 add_project_test(TARGET sim_common_test_engine_diff LABELS sim_common unit)

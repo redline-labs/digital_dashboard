@@ -1,63 +1,72 @@
 #include "mpc55xx/soc.h"
 
+#include <algorithm>
+#include <stdexcept>
+
 #include <spdlog/spdlog.h>
 
 namespace sim::mpc55xx {
+
+namespace {
+
+using common::IrqLine;
+
+template <size_t Can, const FlexCanSources& Sources>
+constexpr std::array<common::IrqRoute<Mpc5554>, 3> flexcan() {
+    return {{{Sources.buffer0, 16, [](Mpc5554& s, size_t k) -> IrqLine& { return s.can[Can]->buffer_irq[k]; }},
+             {Sources.buffers_16_31, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->buffers_16_31_irq; }},
+             {Sources.buffers_32_63, 1, [](Mpc5554& s, size_t) -> IrqLine& { return s.can[Can]->buffers_32_63_irq; }}}};
+}
+constexpr auto kInterrupts = [] {
+    std::array<common::IrqRoute<Mpc5554>, 9> all{};
+    auto at = std::ranges::copy(flexcan<0, kFlexCanASources>(), all.begin()).out;
+    at = std::ranges::copy(flexcan<1, kFlexCanBSources>(), at).out;
+    std::ranges::copy(flexcan<2, kFlexCanCSources>(), at);
+    return all;
+}();
+// the first eight are the software sources, which no module raises
+static_assert(common::sources_are_sound(kInterrupts, 8, Intc::kSources), "an interrupt source is wired twice");
+
+}  // namespace
+
+common::MmioDevice& Mpc5554::device(Module module) const {
+    switch (module) {
+        case Module::Intc: return *intc;
+        case Module::FlexCanA: return *can[0];
+        case Module::FlexCanB: return *can[1];
+        case Module::FlexCanC: return *can[2];
+        case Module::EsciA: return *esci_a;
+    }
+    throw std::logic_error("mpc5554: no such module");
+}
 
 Mpc5554::Mpc5554(e200::Machine& machine, SocConfig config) : m(machine), cfg(config) {
     flash = m.map_rom(map::kFlash, map::kFlashSize);
     sram = m.map_ram(map::kSram, map::kSramSize);
 
+    // modules, in snapshot / event order
     intc = std::make_shared<Intc>();
     intc->connect([core = &m](bool on) { core->set_external_input(on); });
     m.add(intc);
-    m.map(map::kIntc, 0x4000, *intc);
-
-    const uint32_t bases[3] = {map::kFlexCanA, map::kFlexCanB, map::kFlexCanC};
-    const FlexCanSources sources[3] = {kFlexCanASources, kFlexCanBSources, kFlexCanCSources};
-    const char* names[3] = {"flexcan_a", "flexcan_b", "flexcan_c"};
+    const char* const names[3] = {"flexcan_a", "flexcan_b", "flexcan_c"};
     for (size_t k = 0; k < 3; ++k) {
         can[k] = std::make_shared<FlexCan>(names[k], cfg.system_hz, cfg.oscillator_hz);
         m.add(can[k]);
-        m.map(bases[k], 0x4000, *can[k]);
         can[k]->attach(can_bus[k]);
-        for (int b = 0; b < 16; ++b) {
-            can[k]->buffer_irq[size_t(b)] = intc->line(sources[k].buffer0 + b);
-        }
-        can[k]->buffers_16_31_irq = intc->line(sources[k].buffers_16_31);
-        can[k]->buffers_32_63_irq = intc->line(sources[k].buffers_32_63);
     }
-
     esci_a = std::make_shared<Esci>("esci_a");
     m.add(esci_a);
-    m.map(map::kEsciA, 0x4000, *esci_a);
+    for (const common::Window<Module>& w : kWindows) {
+        m.map(w.base, w.size, device(w.module), w.offset);
+    }
 
-    // the modules not modelled: storage, with what their status registers must say
-    add_stub("fmpll", map::kFmpll, 0x4000, {{0x04, 0x00000008}});  // SYNSR: LOCK
-    add_stub("flash_ctrl", map::kFlashController, 0x4000);
-    add_stub("siu", map::kSiu, 0x4000, {{0x04, 0x55540000}});      // MIDR: MPC5554
-    add_stub("emios", map::kEmios, 0x4000);
-    add_stub("etpu", map::kEtpu, 0x4000);
-    add_stub("etpu_ram", map::kEtpuRam, 0x4000);
-    add_stub("etpu_code", map::kEtpuCode, 0x8000);
-    add_stub("pbridge_a", map::kBridgeA, 0x4000);
-    add_stub("pbridge_b", map::kBridgeB, 0x4000);
-    add_stub("xbar", map::kXbar, 0x4000);
-    add_stub("ecsm", map::kEcsm, 0x4000);
-    add_stub("edma", map::kEdma, 0x4000);
-    add_stub("eqadc", map::kEqadc, 0x4000);
-    add_stub("dspi_a", map::kDspiA, 0x4000);
-    add_stub("dspi_b", map::kDspiB, 0x4000);
-    add_stub("dspi_c", map::kDspiC, 0x4000);
-    add_stub("dspi_d", map::kDspiD, 0x4000);
-    add_stub("esci_b", map::kEsciB, 0x4000);
-}
-
-void Mpc5554::add_stub(std::string name, uint32_t base, uint32_t size, std::vector<StubModule::Fixed> fixed) {
-    auto stub = std::make_shared<StubModule>(std::move(name), size, std::move(fixed));
-    m.add(stub);
-    m.map(base, size, *stub);
-    stubs.push_back(std::move(stub));
+    for (const common::StubWindow& w : kStubs) {
+        auto stub = std::make_shared<StubModule>(w);
+        m.add(stub);
+        m.map(w.base, w.size, *stub);
+        stubs.push_back(std::move(stub));
+    }
+    common::connect<Mpc5554>(kInterrupts, *this, *intc);
 }
 
 bool Mpc5554::load_flash(const std::vector<uint8_t>& image) {

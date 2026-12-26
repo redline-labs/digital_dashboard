@@ -16,16 +16,15 @@ Machine::Machine(MachineConfig config) : cfg(config) {
     core_->sram_size = cfg.sram_size;
     core_->flash.fill(0xFFFF);
     // the registers and the core's own I/O registers are the bytes themselves; every other I/O address is unmodelled
-    // until something claims it
+    // until something is mapped there
     core_->read_access.fill(Access::Device);
     core_->write_access.fill(Access::Device);
-    for (uint16_t a = 0; a < 0x20; a++) {
-        claim_storage(a);
+    for (const RegisterRange& r : kMachineRegisters) {
+        for (uint32_t a = r.first; a <= r.last; a++) {
+            core_->read_access.at(a) = r.on_read;
+            core_->write_access.at(a) = r.on_write;
+        }
     }
-    claim_storage(kSpl);
-    claim_storage(kSph);
-    claim_storage(kSreg);
-    core_->write_access[kSreg] = Access::Sreg;
 }
 
 Machine::~Machine() = default;
@@ -40,22 +39,25 @@ void Machine::add_timed(std::shared_ptr<common::Timed> device) {
     devices_.push_back(std::move(device));
 }
 
-void Machine::claim(uint16_t address, Device& device, Access on_read, Access on_write) {
-    if (address < 0x20 || address >= 0x100 || owner_[address] != nullptr) {
-        throw std::logic_error(fmt::format("avr: register 0x{:02X} claimed twice, or not an I/O register", address));
+void Machine::map(uint32_t base, std::span<const RegisterRange> registers, Device& device) {
+    for (const RegisterRange& r : registers) {
+        const bool storage = r.on_read == Access::Plain && r.on_write == Access::Plain;
+        for (uint32_t a = base + r.first; a <= base + r.last; a++) {
+            // untouched, an address asks a device and has none
+            const bool taken = a >= 0x100 || owner_[a] != nullptr || core_->read_access[a] != Access::Device ||
+                               core_->write_access[a] != Access::Device;
+            if (taken) {
+                throw std::logic_error(fmt::format("avr: register 0x{:02X} mapped twice, or not an I/O register", a));
+            }
+            owner_[a] = storage ? nullptr : &device;
+            core_->read_access[a] = r.on_read;
+            core_->write_access[a] = r.on_write;
+        }
     }
-    owner_[address] = &device;
-    core_->read_access[address] = on_read;
-    core_->write_access[address] = on_write;
 }
 
-void Machine::claim_vector(unsigned vector, Device& device) {
+void Machine::map_vector(unsigned vector, Device& device) {
     vector_owner_.at(vector) = &device;
-}
-
-void Machine::claim_storage(uint16_t address) {
-    core_->read_access.at(address) = Access::Plain;
-    core_->write_access.at(address) = Access::Plain;
 }
 
 void Machine::load_flash(std::span<const uint8_t> image) {

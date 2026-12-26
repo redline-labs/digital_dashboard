@@ -44,7 +44,6 @@ class Ports final : public avr::Device {
 
     void write(uint16_t address, uint8_t value) override;
     void write_bit(uint16_t address, uint8_t bit, bool set) override;
-    void attach(avr::Machine& machine) override;
     void reset() override;
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;

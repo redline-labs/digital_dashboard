@@ -17,7 +17,6 @@ class Capcom2 final : public c166::Device {
 
     uint64_t next_event() const override;
     void sync(uint64_t now) override;
-    void attach(c166::Machine& machine) override;
     void reset() override;
     uint16_t read(uint32_t address) override;
     uint16_t peek(uint32_t address) override;

@@ -35,21 +35,23 @@ constexpr uint8_t kFalling = 0x53;
 constexpr uint16_t kPlainIo = 0x3E;
 constexpr unsigned kVector = 2;
 
+constexpr auto kProbeRegisters = std::to_array<RegisterRange>({
+    {kProbe, kProbe, Access::Device, Access::Device},
+    {kLine, kLine, Access::Device, Access::Device},
+    {kAlarm, kAlarm, Access::Plain, Access::Device},
+    {kGated, kGated, Access::Plain, Access::Gated},
+    {kPin, kPort, Access::Plain, Access::Device},
+    {kPlainIo, kPlainIo},
+});
+
 class Probe final : public Device {
    public:
     Probe() : Device("probe", sim::common::Timing::Timed) {
     }
     void attach(Machine& machine) override {
         Device::attach(machine);
-        machine.claim(kProbe, *this, Access::Device, Access::Device);
-        machine.claim(kLine, *this, Access::Device, Access::Device);
-        machine.claim(kAlarm, *this, Access::Plain, Access::Device);
-        machine.claim(kGated, *this, Access::Plain, Access::Gated);
-        machine.claim(kPin, *this, Access::Plain, Access::Device);
-        machine.claim(kDdr, *this, Access::Plain, Access::Device);
-        machine.claim(kPort, *this, Access::Plain, Access::Device);
-        machine.claim_storage(kPlainIo);
-        machine.claim_vector(kVector, *this);
+        machine.map(0, kProbeRegisters, *this);
+        machine.map_vector(kVector, *this);
     }
     uint64_t next_event() const override {
         return alarm_;

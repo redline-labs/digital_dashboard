@@ -4,15 +4,12 @@
 
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 
 namespace sim::xc2300d {
 
 namespace {
-constexpr uint32_t kFdrl = 0x04, kKscfg = 0x0C, kCcr = 0x10, kInprl = 0x14, kInprh = 0x16, kBrgl = 0x1C, kBrgh = 0x1E,
-                   kDx0cr = 0x20, kDx2cr = 0x28, kSctrl = 0x30, kSctrh = 0x32, kFmrl = 0x38, kFmrh = 0x3A, kTcsrl = 0x3C,
-                   kTcsrh = 0x3E, kPcrl = 0x40, kPcrh = 0x42, kPsr = 0x44, kPscr = 0x48, kRbufd = 0x4C, kRbuf0 = 0x50,
-                   kRbufsr = 0x58, kRbuf = 0x5C, kRbuf01srl = 0x60, kTbuf = 0x80, kTbufEnd = 0xFE, kFifo = 0x100,
-                   kFifoEnd = 0x126;
+using namespace layout::usic;
 constexpr unsigned kRsif = 10, kDlif = 11, kTsif = 12, kTbif = 13, kRif = 14, kAif = 15;  // PSR flags; their CCR enables too
 constexpr unsigned kTsinp = 0, kTbinp = 4, kRinp = 8, kAinp = 12;                       // fields of INPRL
 constexpr uint16_t kTdv = 0x0080, kSof = 0x0020, kEof = 0x0040;
@@ -22,39 +19,6 @@ model_gap::Once<4> gap;
 
 UsicChannel::UsicChannel(std::string name, uint32_t base, unsigned first_node)
     : Device(std::move(name), common::Timing::Timed), base_(base), first_node_(first_node) {
-}
-
-void UsicChannel::attach(c166::Machine& machine) {
-    using c166::Access;
-    Device::attach(machine);
-    const auto claim = [&](uint32_t first, uint32_t last, Access on_read, Access on_write) {
-        machine.claim(base_ + first, base_ + last, *this, on_read, on_write);
-    };
-    const auto storage = [&](uint32_t first, uint32_t last) { machine.claim_storage(base_ + first, base_ + last); };
-    storage(kFdrl, kFdrl + 2);
-    storage(0x08, 0x0A);  // the module's ID
-    storage(kKscfg, kKscfg);
-    claim(kCcr, kCcr, Access::Plain, Access::Device);
-    storage(kInprl, kInprh);
-    storage(0x18, 0x18);  // CCFG
-    storage(kBrgl, kBrgh);
-    storage(kDx0cr, kDx0cr);
-    storage(kDx0cr + 4, kDx0cr + 4);
-    storage(kDx2cr, kDx2cr);
-    storage(kSctrl, kSctrh);
-    claim(kFmrl, kFmrh, Access::Plain, Access::Device);
-    claim(kTcsrl, kTcsrh, Access::Plain, Access::Device);
-    storage(kPcrl, kPcrh);
-    claim(kPsr, kPsr, Access::Plain, Access::Device);
-    claim(kPscr, kPscr, Access::Plain, Access::Device);
-    claim(kRbufd, kRbufd, Access::Plain, Access::Device);
-    claim(kRbuf0, kRbuf0, Access::Plain, Access::Device);
-    claim(kRbuf0 + 4, kRbuf0 + 4, Access::Plain, Access::Device);
-    claim(kRbufsr, kRbufsr, Access::Plain, Access::Device);
-    claim(kRbuf, kRbuf, Access::Device, Access::Device);
-    claim(kRbuf01srl, kRbuf01srl + 2, Access::Plain, Access::Device);
-    claim(kTbuf, kTbufEnd, Access::Plain, Access::Device);
-    claim(kFifo, kFifoEnd, Access::Plain, Access::Device);
 }
 
 void UsicChannel::reset() {

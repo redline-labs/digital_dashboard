@@ -4,13 +4,13 @@
 
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 #include "xc2300d/registers.h"
 
 namespace sim::xc2300d {
 
 namespace {
-constexpr uint32_t kKsccfg = 0xFE1C, kCount = 0xFE40, kT5 = 0xFE46, kCaprel = 0xFE4A, kPisel = 0xFE4C, kControl = 0xFF40,
-                   kT5con = 0xFF46, kT6con = 0xFF48;
+using namespace layout::gpt;
 constexpr size_t kT3 = 1;
 constexpr uint16_t kRun = 0x0040, kDown = 0x0080, kMode = 0x0038;
 // BPS1 (T3CON bits 12 and 11): fGPT over 8, 4, 32, 16
@@ -20,17 +20,6 @@ model_gap::Once<8> gap;
 }  // namespace
 
 Gpt::Gpt() : Device("soc.gpt", common::Timing::Timed) {
-}
-
-void Gpt::attach(c166::Machine& machine) {
-    using c166::Access;
-    Device::attach(machine);
-    machine.claim_storage(kKsccfg, kKsccfg);
-    machine.claim(kCount, kCount + 4, *this, Access::Device, Access::Device);
-    machine.claim_storage(kT5, kCaprel);
-    machine.claim_storage(kPisel, kPisel);
-    machine.claim(kControl, kControl + 4, *this, Access::Plain, Access::Device);
-    machine.claim(kT5con, kT6con, *this, Access::Plain, Access::Device);
 }
 
 void Gpt::reset() {

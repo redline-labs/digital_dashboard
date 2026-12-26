@@ -13,17 +13,6 @@ constexpr uint16_t pin_register(size_t port) {
 }
 }  // namespace
 
-void Ports::attach(avr::Machine& machine) {
-    Device::attach(machine);
-    using avr::Access;
-    for (size_t p = 0; p < outside_.size(); p++) {
-        const uint16_t pin = pin_register(p);
-        machine.claim(pin, *this, Access::Plain, Access::Device);  // PIN is kept current by update()
-        machine.claim(uint16_t(pin + 1), *this, Access::Plain, Access::Device);
-        machine.claim(uint16_t(pin + 2), *this, Access::Plain, Access::Device);
-    }
-}
-
 uint8_t Ports::levels(size_t port) const {
     const uint8_t ddr = reg(uint16_t(pin_register(port) + 1));
     const uint8_t latch = reg(uint16_t(pin_register(port) + 2));

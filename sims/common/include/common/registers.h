@@ -18,6 +18,7 @@
 
 #include "common/mmio.h"
 #include "common/model_gap.h"
+#include "common/soc_map.h"
 
 namespace sim::common {
 
@@ -112,17 +113,17 @@ inline sim::model_gap::Once<4096> stub_first_write;
 template <std::endian Order>
 class StubModule final : public MmioDevice {
    public:
-    struct Fixed {
-        uint32_t offset;
-        uint32_t value;  // a 32-bit register that always reads this
-    };
-
-    StubModule(std::string name, uint32_t size, std::vector<Fixed> fixed = {})
-        : MmioDevice(std::move(name)), regs_(size), written_(size / 4, false), fixed_(std::move(fixed)) {
+    explicit StubModule(const StubWindow& row)
+        : MmioDevice(std::string(row.name)),
+          log_writes(row.log_writes),
+          self_clearing(row.self_clearing.begin(), row.self_clearing.end()),
+          regs_(row.size),
+          written_(row.size / 4, false),
+          fixed_(row.fixed.begin(), row.fixed.end()) {
     }
 
     uint32_t read(uint32_t offset, unsigned size) override {
-        for (const Fixed& f : fixed_) {
+        for (const RegisterValue& f : fixed_) {
             if ((offset & ~3u) == f.offset) {
                 return RegisterFile<Order>::slice(f.value, offset, size);
             }
@@ -137,7 +138,7 @@ class StubModule final : public MmioDevice {
                                  "{}: register 0x{:04x} written (0x{:x}), stored only", name(), offset & ~3u, value);
         }
         regs_.set(offset, size, value);
-        for (const Fixed& a : self_clearing) {
+        for (const RegisterValue& a : self_clearing) {
             if ((offset & ~3u) == a.offset) {
                 regs_.set32(a.offset, regs_.get32(a.offset) & ~a.value);
             }
@@ -155,15 +156,15 @@ class StubModule final : public MmioDevice {
 
     // False for a module whose registers configure only what is not modelled (a DDR controller's timing), where a
     // write is expected and a warning per register would bury the ones that matter.
-    bool log_writes = true;
+    const bool log_writes;
     // Command bits that clear themselves once the action is done (a reset, a flush): here it is done at once, so a
     // driver that polls for the bit to clear goes on. `value` is the mask.
-    std::vector<Fixed> self_clearing;
+    const std::vector<RegisterValue> self_clearing;
 
    private:
     RegisterFile<Order> regs_;
     std::vector<bool> written_;
-    std::vector<Fixed> fixed_;
+    std::vector<RegisterValue> fixed_;
 };
 
 }  // namespace sim::common

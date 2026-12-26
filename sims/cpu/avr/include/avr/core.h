@@ -22,6 +22,7 @@
 
 #include "avr/isa.h"
 #include "common/run.h"
+#include "common/soc_map.h"
 
 namespace sim::avr {
 
@@ -33,6 +34,14 @@ inline constexpr size_t kFlashWords = 0x4000;  // 32 KB, the largest part modell
 inline constexpr uint16_t kPcMask = kFlashWords - 1;
 
 enum class Access : uint8_t { Plain, Device, Gated, Sreg };
+using RegisterRange = common::RegisterRange<Access>;
+
+// The registers the machine itself has on every part, r0 to r31 among them.
+inline constexpr auto kMachineRegisters = std::to_array<RegisterRange>({
+    {0x00, 0x1F},
+    {kSpl, kSph},
+    {kSreg, kSreg, Access::Plain, Access::Sreg},
+});
 
 struct CpuState {
     std::array<uint8_t, 0x10000> data{};

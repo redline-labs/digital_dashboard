@@ -1,13 +1,14 @@
 // The M150 (ecu120) topology: the source of truth, maintained by hand. First derived from the M1 system 01.04.00
-// hardware description. The schema is board/topology/topology.h; tests/test_topology.cpp checks that it is consistent.
+// hardware description. The schema is board/topology/topology.h; it is held to the rules in board/topology/check.h at compile time.
 // Nested tables are spans into the flat arrays below.
 // NOLINTBEGIN
+#include "m150/board/topology/check.h"
 #include "m150/board/topology/topology.h"
 
 namespace sim::m150::topology {
 namespace {
 
-const std::string_view kStrings[] = {
+constexpr std::string_view kStrings[] = {
     "initcall_cfg",
     "slave",
     "UDIG_IO",
@@ -242,7 +243,7 @@ const std::string_view kStrings[] = {
     "exitcall_resource",
 };
 
-const Feature kFeatureList[] = {
+constexpr Feature kFeatureList[] = {
     Feature::Cfg,
     Feature::Cfg,
     Feature::Cfg,
@@ -252,7 +253,7 @@ const Feature kFeatureList[] = {
     Feature::Cfg,
 };
 
-const Argument kArguments[] = {
+constexpr Argument kArguments[] = {
     {"value", "periodic_slave"},
     {"value", "periodic_sample_teeth"},
     {"out", "periodic_freq"},
@@ -473,7 +474,7 @@ const Argument kArguments[] = {
     {"value", "serial_threshold"},
 };
 
-const Property kProperties[] = {
+constexpr Property kProperties[] = {
     {"periodic_state", "s32", "enum", "State", "", ""},
     {"periodic_freq", "f32", "Hz", "Frequency", "", ""},
     {"periodic_duty", "f32", "ratio", "Duty Cycle", "", ""},
@@ -715,7 +716,7 @@ const Property kProperties[] = {
     {"comp_filter_limit", "f32", "s", "Comparator Filter Time", "", ""},
 };
 
-const EnumValue kEnums[] = {
+constexpr EnumValue kEnums[] = {
     {"periodic_state", "OFF", "Off", 0, ""},
     {"periodic_state", "ON", "On", 1, ""},
     {"periodic_diagnostic", "SLAVE_INVALID", "Invalid Stave Output", -3, ""},
@@ -1252,7 +1253,7 @@ const EnumValue kEnums[] = {
     {"av_out", "OUT_LS6", "Low Side Injector 6", 201, ""},
 };
 
-const PropertyMask kMasks[] = {
+constexpr PropertyMask kMasks[] = {
     {"pulse_cfg", "EDGE_MASK", "Angle Edge", 1},
     {"pulse_cfg", "ANGLE_MASK", "Angle Measurement", 6},
     {"port_pin_drive", "ENABLE_MASK", "Enable", 1},
@@ -1277,7 +1278,7 @@ const PropertyMask kMasks[] = {
     {"inj_d_cfg", "DRIVE", "Drive", 1},
 };
 
-const PropertyInfo kInfo[] = {
+constexpr PropertyInfo kInfo[] = {
     {"periodic_state", "", "", "", "", ""},
     {"periodic_freq", "0", "20000", "", "", ""},
     {"periodic_duty", "0", "1", "", "", ""},
@@ -1621,7 +1622,7 @@ const PropertyInfo kInfo[] = {
     {"cylinders", "0", "12", "", "", ""},
 };
 
-const Characteristic kCharacteristics[] = {
+constexpr Characteristic kCharacteristics[] = {
     {"ain_impedance", "100000"},
     {"ain_source", "0"},
     {"ain_bandwidth", "230"},
@@ -1729,7 +1730,7 @@ const Characteristic kCharacteristics[] = {
     {"timer_clock", "10416666.666"},
 };
 
-const Function kFunctions[] = {
+constexpr Function kFunctions[] = {
     {"periodic_cfg", "Initialise", "init", "cfg", "dev", 2, std::span<const Argument>(kArguments + 0, 2), "error", "", {}, std::span<const std::string_view>(kStrings + 0, 1), std::span<const std::string_view>(kStrings + 1, 2)},
     {"periodic_state_get", "Update", "default", "", "dev", 3, std::span<const Argument>(kArguments + 2, 5), "property", "periodic_state", std::span<const std::string_view>(kStrings + 3, 7), {}, {}},
     {"ref_cfg", "Initialise", "init", "cfg", "dev", 4, std::span<const Argument>(kArguments + 7, 4), "property", "cycle_degrees", {}, std::span<const std::string_view>(kStrings + 10, 1), std::span<const std::string_view>(kStrings + 11, 1)},
@@ -1808,7 +1809,7 @@ const Function kFunctions[] = {
     {"serial_cfg", "Initialise", "init", "cfg", "dev", 160, std::span<const Argument>(kArguments + 216, 2), "error", "", {}, std::span<const std::string_view>(kStrings + 227, 1), {}},
 };
 
-const Method kMethods[] = {
+constexpr Method kMethods[] = {
     {Feature::Din, "periodic", "Periodic Input", 2, 1, std::span<const Property>(kProperties + 0, 7), std::span<const EnumValue>(kEnums + 0, 8), {}, std::span<const PropertyInfo>(kInfo + 0, 8), std::span<const Function>(kFunctions + 0, 2), {}},
     {Feature::Din, "ref", "Reference", 4, 1, std::span<const Property>(kProperties + 7, 17), std::span<const EnumValue>(kEnums + 8, 167), {}, std::span<const PropertyInfo>(kInfo + 8, 19), std::span<const Function>(kFunctions + 2, 4), {}},
     {Feature::Din, "decode", "Decode", 9, 1, std::span<const Property>(kProperties + 24, 2), std::span<const EnumValue>(kEnums + 175, 26), {}, std::span<const PropertyInfo>(kInfo + 27, 2), std::span<const Function>(kFunctions + 6, 2), {}},
@@ -1846,7 +1847,7 @@ const Method kMethods[] = {
     {Feature::Cfg, "SERIAL_IO", "Serial Interface", 160, 1, std::span<const Property>(kProperties + 230, 2), std::span<const EnumValue>(kEnums + 507, 3), {}, std::span<const PropertyInfo>(kInfo + 259, 2), std::span<const Function>(kFunctions + 75, 1), {}},
 };
 
-const FeatureDef kFeatureDefs[] = {
+constexpr FeatureDef kFeatureDefs[] = {
     {Feature::Din, "din", "Digital Input", 3, std::span<const Property>(kProperties + 71, 3), std::span<const Method>(kMethods + 0, 9)},
     {Feature::Dout, "dout", "Digital Output", 1, std::span<const Property>(kProperties + 154, 3), std::span<const Method>(kMethods + 9, 12)},
     {Feature::Ain, "ain", "Analogue Input", 4, std::span<const Property>(kProperties + 187, 5), std::span<const Method>(kMethods + 21, 6)},
@@ -1854,7 +1855,7 @@ const FeatureDef kFeatureDefs[] = {
     {Feature::Cfg, "cfg", "Configuration", 5, std::span<const Property>(kProperties + 232, 7), std::span<const Method>(kMethods + 28, 7)},
 };
 
-const Implements kImplements[] = {
+constexpr Implements kImplements[] = {
     {Feature::Ain, {}},
     {Feature::Ain, {}},
     {Feature::Ain, {}},
@@ -1894,7 +1895,7 @@ const Implements kImplements[] = {
     {Feature::Cfg, {}},
 };
 
-const IoType kIoTypes[] = {
+constexpr IoType kIoTypes[] = {
     {"AV", "Analogue Voltage Input", "", "", std::span<const Implements>(kImplements + 0, 1), std::span<const Characteristic>(kCharacteristics + 0, 6), std::span<const PropertyInfo>(kInfo + 261, 5)},
     {"AT", "Analogue Temperature Input", "", "", std::span<const Implements>(kImplements + 1, 1), std::span<const Characteristic>(kCharacteristics + 6, 6), std::span<const PropertyInfo>(kInfo + 266, 5)},
     {"LA_NB", "Lambda Narrow Input", "", "", std::span<const Implements>(kImplements + 2, 1), std::span<const Characteristic>(kCharacteristics + 12, 6), std::span<const PropertyInfo>(kInfo + 271, 5)},
@@ -1932,7 +1933,7 @@ const IoType kIoTypes[] = {
     {"E8XX_OUT", "E8XX Output", "", "", {}, {}, {}},
 };
 
-const DeviceType kDeviceTypes[] = {
+constexpr DeviceType kDeviceTypes[] = {
     {"eqadc", "IntADC", 45, 'a'},
     {"ad7490", "ExtADC", 46, 'b'},
     {"emios", "Timer", 24, 'c'},
@@ -1940,14 +1941,14 @@ const DeviceType kDeviceTypes[] = {
     {"comms", "COMMS", 64, 'e'},
 };
 
-const MemorySection kMemorySections[] = {
+constexpr MemorySection kMemorySections[] = {
     {"ecu_cal", 0},
     {"ecu_data", 1},
     {"ecu_fdata", 2},
     {"ecu_bdata", 3},
 };
 
-const CharacteristicDefn kCharacteristicDefns[] = {
+constexpr CharacteristicDefn kCharacteristicDefns[] = {
     {"ain_impedance", "f32", "ohm", "Input Impedance"},
     {"ain_source", "f32", "V", "Input Source"},
     {"ain_minimum", "f32", "V", "Input Minimum"},
@@ -1959,14 +1960,14 @@ const CharacteristicDefn kCharacteristicDefns[] = {
     {"timer_clock", "f32", "Hz", "Timer Clock"},
 };
 
-const Connector kConnectors[] = {
+constexpr Connector kConnectors[] = {
     {"A", "Superseal 34 Position Keying 2 + 3", "J04", "Tyco 6473427-1 A", "Tyco 4-1437290-1"},
     {"B", "Superseal 26 Position Keying 2 + 3", "J04", "Tyco 6473427-1 B", "Tyco 1473416-1"},
     {"C", "Superseal 34 Position Keying 1", "J01", "Tyco 6437288-3 A", "Tyco 4-1437290-0"},
     {"D", "Superseal 26 Position Keying 1", "J01", "Tyco 6437288-3 B", "Tyco 3-1437290-7"},
 };
 
-const Pin kPins[] = {
+constexpr Pin kPins[] = {
     {"C", 14},
     {"C", 15},
     {"C", 16},
@@ -2089,7 +2090,7 @@ const Pin kPins[] = {
     {"D", 25},
 };
 
-const SubIo kSubIos[] = {
+constexpr SubIo kSubIos[] = {
     {Feature::Ain, 0, "Positive", "KNOCK1"},
     {Feature::Ain, 1, "Negative", "KNOCK2"},
     {Feature::Ain, 0, "Positive", "KNOCK3"},
@@ -2120,7 +2121,7 @@ const SubIo kSubIos[] = {
     {Feature::Din, 1, "Phase B", "UDIG12"},
 };
 
-const Io kIos[] = {
+constexpr Io kIos[] = {
     {"AV1", "Analogue Voltage Input 1", "", "AV", std::span<const Pin>(kPins + 0, 1), {}, {}},
     {"AV2", "Analogue Voltage Input 2", "", "AV", std::span<const Pin>(kPins + 1, 1), {}, {}},
     {"AV3", "Analogue Voltage Input 3", "", "AV", std::span<const Pin>(kPins + 2, 1), {}, {}},
@@ -2410,7 +2411,7 @@ const Io kIos[] = {
     {"E8XX_OUT8", "E8xx Output 8", "", "E8XX_OUT", {}, {}, {}},
 };
 
-const MethodRef kMethodRefs[] = {
+constexpr MethodRef kMethodRefs[] = {
     {Feature::Ain, "abs"},
     {Feature::Ain, "ratio"},
     {Feature::Ain, "knock_level"},
@@ -2511,7 +2512,7 @@ const MethodRef kMethodRefs[] = {
     {Feature::Dout, "pwm"},
 };
 
-const DeviceChannel kChannels[] = {
+constexpr DeviceChannel kChannels[] = {
     {Feature::Ain, 0, "KNOCK1"},
     {Feature::Ain, 1, "KNOCK2"},
     {Feature::Ain, 2, "KNOCK3"},
@@ -2942,7 +2943,7 @@ const DeviceChannel kChannels[] = {
     {Feature::Dout, 127, "E8XX_OUT8"},
 };
 
-const DeviceGroup kDeviceGroups[] = {
+constexpr DeviceGroup kDeviceGroups[] = {
     {std::span<const MethodRef>(kMethodRefs + 0, 5), std::span<const DeviceChannel>(kChannels + 0, 4)},
     {std::span<const MethodRef>(kMethodRefs + 5, 3), std::span<const DeviceChannel>(kChannels + 4, 2)},
     {std::span<const MethodRef>(kMethodRefs + 8, 4), std::span<const DeviceChannel>(kChannels + 6, 2)},
@@ -2985,7 +2986,7 @@ const DeviceGroup kDeviceGroups[] = {
     {std::span<const MethodRef>(kMethodRefs + 97, 1), std::span<const DeviceChannel>(kChannels + 396, 32)},
 };
 
-const Device kDevices[] = {
+constexpr Device kDevices[] = {
     {"eqadc", std::span<const DeviceGroup>(kDeviceGroups + 0, 5)},
     {"ad7490", std::span<const DeviceGroup>(kDeviceGroups + 5, 5)},
     {"emios", std::span<const DeviceGroup>(kDeviceGroups + 10, 2)},
@@ -2993,7 +2994,7 @@ const Device kDevices[] = {
     {"comms", std::span<const DeviceGroup>(kDeviceGroups + 36, 4)},
 };
 
-const Event kEvents[] = {
+constexpr Event kEvents[] = {
     {"1S", "1Hz", 1.0, -11, 0},
     {"500MS", "2Hz", 0.5, -13, 1},
     {"200MS", "5Hz", 0.2, -15, 2},
@@ -3006,16 +3007,16 @@ const Event kEvents[] = {
     {"1MS", "1000Hz", 0.001, -29, 9},
 };
 
-const MemorySize kMemorySizes[] = {
+constexpr MemorySize kMemorySizes[] = {
     {"chan", 65536u},
     {"log", 134217728u},
 };
 
-const FpgaImage kFpgaImages[] = {
+constexpr FpgaImage kFpgaImages[] = {
     {"070b", "1", "E7_rev_P_type1.stream"},
 };
 
-const Topology kTopology = {
+constexpr Topology kTopology = {
     "01.04.00",
     std::span<const CharacteristicDefn>(kCharacteristicDefns + 0, 9),
     std::span<const IoType>(kIoTypes + 0, 35),
@@ -3024,6 +3025,11 @@ const Topology kTopology = {
     std::span<const MemorySection>(kMemorySections + 0, 4),
     {"ecu120", "M150", 5, std::span<const Characteristic>(kCharacteristics + 102, 3), std::span<const EnumValue>(kEnums + 510, 24), std::span<const PropertyInfo>(kInfo + 340, 1), std::span<const Connector>(kConnectors + 0, 4), std::span<const Io>(kIos + 0, 287), std::span<const Device>(kDevices + 0, 5), std::span<const Event>(kEvents + 0, 10), std::span<const std::string_view>(kStrings + 228, 4), std::span<const MemorySize>(kMemorySizes + 0, 2), std::span<const FpgaImage>(kFpgaImages + 0, 1)},
 };
+
+static_assert(ios_resolve(kTopology), "an I/O's id, type, connector or part is wrong");
+static_assert(devices_resolve(kTopology), "a device's type, a mode or what a channel serves is wrong");
+static_assert(functions_are_sound(kTopology), "a hardware function's number, kind or property is wrong");
+static_assert(events_are_the_trigger_bits(kTopology), "the task events are not the trigger bits, slowest first");
 
 }  // namespace
 

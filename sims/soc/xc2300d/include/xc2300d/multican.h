@@ -14,11 +14,10 @@
 
 #include "c166/machine.h"
 #include "common/can_bus.h"
+#include "xc2300d/registers.h"
 
 namespace sim::xc2300d {
 
-inline constexpr size_t kCanNodes = 2;
-inline constexpr size_t kMessageObjects = 32;
 
 class MultiCan final : public c166::Device {
    public:
@@ -41,7 +40,6 @@ class MultiCan final : public c166::Device {
 
     uint64_t next_event() const override;
     void sync(uint64_t now) override;
-    void attach(c166::Machine& machine) override;
     void reset() override;
     void write(uint32_t address, uint16_t value, uint16_t mask) override;
     void save(std::vector<uint8_t>& out) const override;

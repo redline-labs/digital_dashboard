@@ -1,7 +1,9 @@
 #include "xc2300d/soc.h"
 
+#include <stdexcept>
+
 #include "common/model_gap.h"
-#include "xc2300d/registers.h"
+#include "xc2300d/map.h"
 
 namespace sim::xc2300d {
 
@@ -18,38 +20,41 @@ c166::MachineConfig machine_config(const Config& config) {
     return out;
 }
 
-constexpr bool nodes_are_unique() {
-    for (size_t a = 0; a < kNodes.size(); a++) {
-        for (size_t b = a + 1; b < kNodes.size(); b++) {
-            if (kNodes[a].number == kNodes[b].number || kNodes[a].ic == kNodes[b].ic) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-static_assert(nodes_are_unique());
-
 // CAPCOM2's inputs on port 2: CC16 is at P2.3
 constexpr unsigned kFirstCapturePin = 3, kFirstCaptureChannel = 16, kCapturePins = 8;
 
 }  // namespace
 
-Xc2300d::Xc2300d(const Config& config) : m(machine_config(config)) {
-    for (const Node& node : kNodes) {
-        m.claim_node(node.number, node.ic);
+c166::Device& Xc2300d::device(Module module) const {
+    switch (module) {
+        case Module::Scu: return *scu;
+        case Module::Ports: return *ports;
+        case Module::Gpt: return *gpt;
+        case Module::Capcom2: return *capcom2;
+        case Module::Ccu60: return *ccu60;
+        case Module::Ccu63: return *ccu63;
+        case Module::Adc: return *adc;
+        case Module::Usic0Ch0: return *usic[0];
+        case Module::Usic0Ch1: return *usic[1];
+        case Module::Usic1Ch0: return *usic[2];
+        case Module::Usic1Ch1: return *usic[3];
+        case Module::Can: return *can;
     }
+    throw std::logic_error("xc2300d: no such module");
+}
+
+Xc2300d::Xc2300d(const Config& config) : m(machine_config(config)) {
     scu.create("soc.scu");
     ports.create("soc.ports");
     gpt.create("soc.gpt");
     capcom2.create("soc.capcom2");
-    ccu60.create("soc.ccu60", "soc.ccu60", kCcu60Base, kNodeCcu60);
-    ccu63.create("soc.ccu63", "soc.ccu63", kCcu63Base, kNodeCcu63);
+    ccu60.create("soc.ccu60", "soc.ccu60", base_of(Module::Ccu60), first_node_of(Module::Ccu60));
+    ccu63.create("soc.ccu63", "soc.ccu63", base_of(Module::Ccu63), first_node_of(Module::Ccu63));
     adc.create("soc.adc");
-    usic[0].create("soc.u0c0", "soc.u0c0", kUsic0Base, kNodeUsic);
-    usic[1].create("soc.u0c1", "soc.u0c1", kUsic0Base + 0x200, kNodeUsic + 3);
-    usic[2].create("soc.u1c0", "soc.u1c0", kUsic1Base, kNodeUsic + 6);
-    usic[3].create("soc.u1c1", "soc.u1c1", kUsic1Base + 0x200, kNodeUsic + 9);
+    usic[0].create("soc.u0c0", "soc.u0c0", base_of(Module::Usic0Ch0), first_node_of(Module::Usic0Ch0));
+    usic[1].create("soc.u0c1", "soc.u0c1", base_of(Module::Usic0Ch1), first_node_of(Module::Usic0Ch1));
+    usic[2].create("soc.u1c0", "soc.u1c0", base_of(Module::Usic1Ch0), first_node_of(Module::Usic1Ch0));
+    usic[3].create("soc.u1c1", "soc.u1c1", base_of(Module::Usic1Ch1), first_node_of(Module::Usic1Ch1));
     can.create("soc.can");
     m.add(scu.shared());
     m.add(ports.shared());
@@ -62,6 +67,12 @@ Xc2300d::Xc2300d(const Config& config) : m(machine_config(config)) {
         m.add(channel.shared());
     }
     m.add(can.shared());
+    for (const auto& p : kPlacements) {
+        m.map(p.base, p.registers, device(p.module));
+    }
+    for (const Node& node : kNodes) {
+        m.map_node(node.number, node.ic);
+    }
 
     ports->on_pins = [this](Port port, uint16_t before, uint16_t after) {
         if (port != Port::P2) {

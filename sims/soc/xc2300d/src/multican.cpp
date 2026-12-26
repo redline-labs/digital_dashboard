@@ -7,22 +7,15 @@
 
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 #include "xc2300d/registers.h"
 
 namespace sim::xc2300d {
 
 namespace {
+using namespace layout::multican;
 
 using common::CanFrame;
-
-constexpr uint32_t kId = kCanBase + 0x08, kFdr = kCanBase + 0x0C, kList = kCanBase + 0x100, kMspnd = kCanBase + 0x140,
-                   kMsid = kCanBase + 0x180, kMsimask = kCanBase + 0x1C0, kPanctrl = kCanBase + 0x1C4, kPanctrh = kCanBase + 0x1C6,
-                   kMcr = kCanBase + 0x1C8, kMitr = kCanBase + 0x1CC;
-// of a node, from kCanBase + 200h + 100h * n
-constexpr uint32_t kNcr = 0x00, kNsr = 0x04, kNipr = 0x08, kNpcr = 0x0C, kNbtrl = 0x10, kNbtrh = 0x12, kNecnt = 0x14, kNfcr = 0x18;
-// of a message object
-constexpr uint32_t kMofcrl = 0x00, kMofcrh = 0x02, kMoiprl = 0x08, kMoamrl = 0x0C, kMoamrh = 0x0E, kModata = 0x10, kMoarl = 0x18,
-                   kMoarh = 0x1A, kMostatl = 0x1C, kMostath = 0x1E;
 
 constexpr uint16_t kInit = 0x0001, kTrie = 0x0002, kCce = 0x0040, kCalm = 0x0080;                      // NCR
 constexpr uint16_t kTxok = 0x0008, kRxok = 0x0010;                                                     // NSR
@@ -35,13 +28,6 @@ constexpr size_t kMaxIncoming = 1024;
 constexpr unsigned kIntermission = 3;
 
 model_gap::Once<8> gap;
-
-constexpr uint32_t node_base(size_t node) {
-    return kCanBase + 0x200 + uint32_t(0x100 * node);
-}
-constexpr uint32_t object_base(size_t object) {
-    return kCanBase + 0x1000 + uint32_t(0x20 * object);
-}
 
 unsigned frame_bits(const CanFrame& f) {
     return (f.isExtended ? 67u : 47u) + 8u * common::classic_payload_bytes(f) - kIntermission;
@@ -67,24 +53,6 @@ MultiCan::MultiCan() : Device("soc.can", common::Timing::Timed) {
 void MultiCan::attach_bus(size_t node, common::CanBus& bus) {
     nodes_.at(node).bus = &bus;
     bus.attach(nodes_.at(node));
-}
-
-void MultiCan::attach(c166::Machine& machine) {
-    using c166::Access;
-    Device::attach(machine);
-    machine.claim_storage(kCanBase, kCanBase + 0x0E);
-    machine.claim(kList, kList + 0x1E, *this, Access::Plain, Access::Device);
-    machine.claim(kMspnd, kMspnd + 0x1E, *this, Access::Plain, Access::Device);
-    machine.claim(kMsid, kMsid + 0x1E, *this, Access::Plain, Access::Device);
-    machine.claim(kMsimask, kMitr + 2, *this, Access::Plain, Access::Device);
-    for (size_t k = 0; k < nodes_.size(); k++) {
-        machine.claim(node_base(k), node_base(k) + 0x1A, *this, Access::Plain, Access::Device);
-    }
-    for (size_t k = 0; k < kMessageObjects; k++) {
-        // Looked at when a frame starts or ends; only the control register does something at once.
-        machine.claim_storage(object_base(k), object_base(k) + kMoarh);
-        machine.claim(object_base(k) + kMostatl, object_base(k) + kMostath, *this, Access::Plain, Access::Device);
-    }
 }
 
 void MultiCan::reset() {

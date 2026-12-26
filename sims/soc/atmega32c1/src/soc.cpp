@@ -1,6 +1,8 @@
 #include "atmega32c1/soc.h"
 
-#include "atmega32c1/registers.h"
+#include <stdexcept>
+
+#include "atmega32c1/map.h"
 #include "common/model_gap.h"
 
 namespace sim::atmega32c1 {
@@ -19,6 +21,18 @@ avr::MachineConfig machine_config(const Config& config) {
 }
 }  // namespace
 
+avr::Device& Atmega32c1::device(Module module) const {
+    switch (module) {
+        case Module::System: return *system;
+        case Module::Ports: return *ports;
+        case Module::Timer0: return *timer0;
+        case Module::Timer1: return *timer1;
+        case Module::Can: return *can;
+        case Module::Eeprom: return *eeprom;
+    }
+    throw std::logic_error("atmega32c1: no such module");
+}
+
 Atmega32c1::Atmega32c1(const Config& config) : m(machine_config(config)) {
     system.create("soc.system", config.fuses);
     ports.create("soc.ports");
@@ -32,6 +46,12 @@ Atmega32c1::Atmega32c1(const Config& config) : m(machine_config(config)) {
     m.add(timer1.shared());
     m.add(can.shared());
     m.add(eeprom.shared());
+    for (const auto& p : kPlacements) {
+        m.map(p.base, p.registers, device(p.module));
+    }
+    for (const VectorOwner& v : kVectors) {
+        m.map_vector(v.vector, device(v.module));
+    }
     system->on_pull_ups = [this] { ports->refresh(); };
 
     m.on_unmodelled = [](uint16_t address, bool write, uint8_t value) {

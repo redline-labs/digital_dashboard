@@ -70,17 +70,6 @@ void Can::attach_bus(common::CanBus& bus) {
     bus.attach(*this);
 }
 
-void Can::attach(avr::Machine& machine) {
-    Device::attach(machine);
-    using avr::Access;
-    for (uint16_t a = reg::CANGCON; a <= reg::CANMSG; a++) {
-        const bool computed = a == reg::CANTIML || a == reg::CANTIMH || a == reg::CANMSG;
-        machine.claim(a, *this, computed ? Access::Device : Access::Plain, Access::Device);
-    }
-    machine.claim_vector(vector::kCan, *this);
-    machine.claim_vector(vector::kCanTimerOverrun, *this);
-}
-
 // ---------------------------------------------------------------------------------------------- the MObs
 
 common::CanFrame Can::frame_of(const Mob& mob) {

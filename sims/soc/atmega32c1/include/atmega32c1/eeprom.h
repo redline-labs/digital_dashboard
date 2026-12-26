@@ -33,7 +33,6 @@ class Eeprom final : public avr::Device {
     void sync(uint64_t now) override;
     void reset() override;
     void write(uint16_t address, uint8_t value) override;
-    void attach(avr::Machine& machine) override;
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
 

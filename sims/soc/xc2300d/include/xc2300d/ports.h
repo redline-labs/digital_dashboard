@@ -26,7 +26,6 @@ class Ports final : public c166::Device {
     // After any change of what the pins of a port read.
     std::function<void(Port port, uint16_t before, uint16_t after)> on_pins;
 
-    void attach(c166::Machine& machine) override;
     void reset() override;
     void write(uint32_t address, uint16_t value, uint16_t mask) override;
     void save(std::vector<uint8_t>& out) const override;

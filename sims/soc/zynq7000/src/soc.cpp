@@ -1,8 +1,8 @@
 #include "zynq7000/soc.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 
 #include "common/model_gap.h"
@@ -70,14 +70,56 @@ constexpr uint32_t kLockdownCode[] = {
     0xEAFFFFFD,  // b <the wfi>
 };
 
-const Window& window(std::string_view name) {
-    for (const Window& w : kWindows) {
-        if (w.name == name) return w;
-    }
-    std::abort();  // a name from the table below; misspelling it is a programming error
+using common::IrqLine;
+
+constexpr int source(unsigned id) {
+    return static_cast<int>(id);
 }
+constexpr auto kInterrupts = std::to_array<common::IrqRoute<Zynq7010>>({
+    {source(irq::kDevcfg), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.devcfg->irq; }},
+    {source(irq::kDmacAbort), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.dmac->abort_irq; }},
+    {source(irq::kDmac0), 4, [](Zynq7010& s, size_t k) -> IrqLine& { return s.dmac->irq[k]; }},
+    {source(irq::kDmac4), 4, [](Zynq7010& s, size_t k) -> IrqLine& { return s.dmac->irq[4 + k]; }},
+    {source(irq::kQspi), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.qspi->irq; }},
+    {source(irq::kGpio), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.gpio->irq; }},
+    {source(irq::kGem0), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.gem[0]->irq; }},
+    {source(irq::kGem1), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.gem[1]->irq; }},
+    {source(irq::kSdio0), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.sd[0]->irq; }},
+    {source(irq::kSdio1), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.sd[1]->irq; }},
+    {source(irq::kI2c0), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.i2c[0]->irq; }},
+    {source(irq::kI2c1), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.i2c[1]->irq; }},
+    {source(irq::kUart0), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.uart[0]->irq; }},
+    {source(irq::kUart1), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.uart[1]->irq; }},
+    {source(irq::kCan0), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.can[0]->irq; }},
+    {source(irq::kCan1), 1, [](Zynq7010& s, size_t) -> IrqLine& { return s.can[1]->irq; }},
+});
+static_assert(common::sources_are_sound(kInterrupts, source(irq::kFirstShared), source(irq::kCount)),
+              "an interrupt ID is wired twice");
 
 }  // namespace
+
+common::MmioDevice& Zynq7010::device(Module module) const {
+    switch (module) {
+        case Module::MpCore: return *mpcore;
+        case Module::Slcr: return *slcr;
+        case Module::Uart0: return *uart[0];
+        case Module::Uart1: return *uart[1];
+        case Module::I2c0: return *i2c[0];
+        case Module::I2c1: return *i2c[1];
+        case Module::Gpio: return *gpio;
+        case Module::Qspi: return *qspi;
+        case Module::Devcfg: return *devcfg;
+        case Module::Can0: return *can[0];
+        case Module::Can1: return *can[1];
+        case Module::Sdio0: return *sd[0];
+        case Module::Sdio1: return *sd[1];
+        case Module::Gem0: return *gem[0];
+        case Module::Gem1: return *gem[1];
+        case Module::Dmac: return *dmac;
+        case Module::L2c: return *l2c;
+    }
+    throw std::logic_error("zynq7000: no such module");
+}
 
 Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(config)) {
     cfg.ddr_bytes = std::min(cfg.ddr_bytes, map::kDdrMax);
@@ -86,120 +128,71 @@ Zynq7010::Zynq7010(SocConfig config) : cfg(config), machine(machine_config(confi
     linear_qspi = machine.map_rom(map::kLinearQspi, map::kLinearQspiSize);
     std::memset(linear_qspi, 0xFF, map::kLinearQspiSize);  // erased
 
+    // modules, in snapshot / event order
     mpcore = std::make_shared<MpCore>(machine);
     machine.add(mpcore);
-    machine.map(map::kMpCore, window("mpcore").size, *mpcore);
 
     slcr = std::make_shared<Slcr>(id_code(cfg.revision, kDevice7z010), cfg.boot_mode);
     slcr->on_ocm_cfg = [this](uint32_t ram_hi) { map_ocm(ram_hi); };
     machine.add(slcr);
-    machine.map(map::kSlcr, 0x1000, *slcr);
 
-    const unsigned uart_irq[2] = {irq::kUart0, irq::kUart1};
-    const uint32_t uart_base[2] = {map::kUart0, map::kUart1};
     for (size_t k = 0; k < 2; ++k) {
         uart[k] = std::make_shared<Uart>("uart" + std::to_string(k), cfg.uart_ref_hz);
-        uart[k]->irq = mpcore->line(uart_irq[k]);
         machine.add(uart[k]);
-        machine.map(uart_base[k], 0x1000, *uart[k]);
     }
 
-    const unsigned i2c_irq[2] = {irq::kI2c0, irq::kI2c1};
-    const uint32_t i2c_base[2] = {map::kI2c0, map::kI2c1};
     for (size_t k = 0; k < 2; ++k) {
         i2c[k] = std::make_shared<I2c>("i2c" + std::to_string(k));
-        i2c[k]->irq = mpcore->line(i2c_irq[k]);
         machine.add(i2c[k]);
-        machine.map(i2c_base[k], 0x1000, *i2c[k]);
     }
 
     gpio = std::make_shared<Gpio>();
-    gpio->irq = mpcore->line(irq::kGpio);
     machine.add(gpio);
-    machine.map(map::kGpio, 0x1000, *gpio);
 
     qspi = std::make_shared<Qspi>();
-    qspi->irq = mpcore->line(irq::kQspi);
     machine.add(qspi);
-    machine.map(map::kQspi, 0x1000, *qspi);
 
     devcfg = std::make_shared<Devcfg>();
-    devcfg->irq = mpcore->line(irq::kDevcfg);
     machine.add(devcfg);
-    machine.map(map::kDevcfg, 0x1000, *devcfg);
 
-    const unsigned can_irq[2] = {irq::kCan0, irq::kCan1};
-    const uint32_t can_base[2] = {map::kCan0, map::kCan1};
     for (size_t k = 0; k < 2; ++k) {
         can[k] = std::make_shared<CanPs>("can" + std::to_string(k), cfg.can_ref_hz);
-        can[k]->irq = mpcore->line(can_irq[k]);
         can[k]->attach(can_bus[k]);
         machine.add(can[k]);
-        machine.map(can_base[k], 0x1000, *can[k]);
     }
 
-    const unsigned sd_irq[2] = {irq::kSdio0, irq::kSdio1};
-    const uint32_t sd_base[2] = {map::kSdio0, map::kSdio1};
     for (size_t k = 0; k < 2; ++k) {
         sd[k] = std::make_shared<Sdhci>("sdio" + std::to_string(k));
-        sd[k]->irq = mpcore->line(sd_irq[k]);
         machine.add(sd[k]);
-        machine.map(sd_base[k], 0x1000, *sd[k]);
     }
 
     // Ethernet: the board wires each MAC's management bus to its PHY and its frames to the outside
-    const unsigned gem_irq[2] = {irq::kGem0, irq::kGem1};
-    const uint32_t gem_base[2] = {map::kGem0, map::kGem1};
     for (size_t k = 0; k < 2; ++k) {
         gem[k] = std::make_shared<Gem>("gem" + std::to_string(k));
-        gem[k]->irq = mpcore->line(gem_irq[k]);
         gem[k]->bus_read = [this](uint32_t pa, unsigned size, uint32_t* v) { return machine.bus_read(pa, size, v); };
         gem[k]->bus_write = [this](uint32_t pa, unsigned size, uint32_t v) { return machine.bus_write(pa, size, v); };
         machine.add(gem[k]);
-        machine.map(gem_base[k], 0x1000, *gem[k]);
     }
 
-    // One controller behind both its secure and non-secure windows: security is not modelled
     dmac = std::make_shared<Pl330>();
-    for (unsigned k = 0; k < Pl330::kIrqs; ++k) {
-        dmac->irq[k] = mpcore->line(k < 4 ? irq::kDmac0 + k : irq::kDmac4 + k - 4);
-    }
-    dmac->abort_irq = mpcore->line(irq::kDmacAbort);
     dmac->bus_read = [this](uint32_t pa, unsigned size, uint32_t* v) { return machine.bus_read(pa, size, v); };
     dmac->bus_write = [this](uint32_t pa, unsigned size, uint32_t v) { return machine.bus_write(pa, size, v); };
     machine.add(dmac);
-    machine.map(map::kDmacSecure, 0x1000, *dmac);
-    machine.map(map::kDmacNonSecure, 0x1000, *dmac);
 
     l2c = std::make_shared<L2c310>();
     machine.add(l2c);
-    machine.map(map::kL2c, 0x1000, *l2c);
 
-    // DDR controller: its timing registers are electrical and expected; the mode status reads "normal operation"
-    add_stub(window("ddrc"), {{0x054, 0x1}}, false);
-    // USB: USBCMD's controller reset completes at once
-    for (std::string_view usb : {"usb0", "usb1"}) {
-        add_stub(window(usb)).self_clearing = {{0x140, 1u << 1}};
+    for (const common::Window<Module>& w : kWindows) {
+        machine.map(w.base, w.size, device(w.module), w.offset);
     }
-    for (const Window& w : kWindows) {
-        const std::string_view modelled[] = {"mpcore", "slcr", "uart0", "uart1", "l2c",  "ddrc", "devcfg", "i2c0",
-                                             "i2c1",   "qspi", "gpio",  "usb0",  "usb1", "gem0", "gem1",
-                                             "can0",   "can1",  "sdio0", "sdio1", "dmac_s", "dmac_ns"};
-        if (std::find(std::begin(modelled), std::end(modelled), w.name) == std::end(modelled)) {
-            add_stub(w);
-        }
+    for (const common::StubWindow& w : kStubs) {
+        auto stub = std::make_shared<Stub>(w);
+        machine.add(stub);
+        machine.map(w.base, w.size, *stub);
+        stubs.push_back(std::move(stub));
     }
+    common::connect<Zynq7010>(kInterrupts, *this, *mpcore);
     map_ocm(0);
-}
-
-common::StubModule<std::endian::little>& Zynq7010::add_stub(const Window& w, std::vector<Stub::Fixed> fixed,
-                                                             bool log_writes) {
-    auto stub = std::make_shared<Stub>(std::string(w.name), w.size, std::move(fixed));
-    stub->log_writes = log_writes;
-    machine.add(stub);
-    machine.map(w.base, w.size, *stub);
-    stubs.push_back(stub);
-    return *stub;
 }
 
 void Zynq7010::map_ocm(uint32_t ram_hi) {

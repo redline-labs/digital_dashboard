@@ -52,7 +52,6 @@ class Can final : public avr::Device, public common::CanNode {
     uint8_t read(uint16_t address) override;
     uint8_t peek(uint16_t address) override;
     void write(uint16_t address, uint8_t value) override;
-    void attach(avr::Machine& machine) override;
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
 

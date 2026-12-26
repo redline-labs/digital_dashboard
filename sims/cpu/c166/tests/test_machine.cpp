@@ -19,15 +19,19 @@ constexpr unsigned kNode = 0x20;
 constexpr uint32_t kIc = 0xFF60, kRaise = 0xE000, kData = 0xE002;
 constexpr uint32_t kMain = 0xC0'0400, kSub = 0xC0'0600, kHandler = 0xC0'0700;
 
+constexpr auto kProbeRegisters = std::to_array<RegisterRange>({
+    {kRaise, kRaise, Access::Plain, Access::Device},
+    {kData, kData},
+});
+
 class Source final : public Device {
    public:
     Source() : Device("source") {
     }
     void attach(Machine& machine) override {
         Device::attach(machine);
-        machine.claim(kRaise, kRaise, *this, Access::Plain, Access::Device);
-        machine.claim_storage(kData, kData);
-        machine.claim_node(kNode, kIc);
+        machine.map(0, kProbeRegisters, *this);
+        machine.map_node(kNode, kIc);
     }
     void write(uint32_t, uint16_t, uint16_t) override {
         m().request(kNode);

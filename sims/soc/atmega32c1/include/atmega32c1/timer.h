@@ -9,6 +9,7 @@
 #include <array>
 #include <string>
 
+#include "atmega32c1/registers.h"
 #include "avr/machine.h"
 
 namespace sim::atmega32c1 {
@@ -20,8 +21,12 @@ struct TimerLayout {
     uint16_t tccra, tccrb, tcnt, ocra, ocrb, icr, timsk, tifr;
     unsigned overflow, compare_a, compare_b;
 };
-extern const TimerLayout kTimer0;
-extern const TimerLayout kTimer1;
+inline constexpr TimerLayout kTimer0{"timer0",    false,       reg::TCCR0A, reg::TCCR0B,          reg::TCNT0,
+                                     reg::OCR0A,  reg::OCR0B,  0,           reg::TIMSK0,          reg::TIFR0,
+                                     vector::kT0Overflow, vector::kT0CompareA, vector::kT0CompareB};
+inline constexpr TimerLayout kTimer1{"timer1",    true,        reg::TCCR1A, reg::TCCR1B,          reg::TCNT1L,
+                                     reg::OCR1AL, reg::OCR1BL, reg::ICR1L,  reg::TIMSK1,          reg::TIFR1,
+                                     vector::kT1Overflow, vector::kT1CompareA, vector::kT1CompareB};
 
 class Timer final : public avr::Device {
    public:
@@ -41,7 +46,6 @@ class Timer final : public avr::Device {
     void write(uint16_t address, uint8_t value) override;
     void write_bit(uint16_t address, uint8_t bit, bool set) override;
     void acknowledge(unsigned vector) override;
-    void attach(avr::Machine& machine) override;
     void save(std::vector<uint8_t>& out) const override;
     void load(const uint8_t*& in) override;
 

@@ -1,12 +1,5 @@
 // The MC68HC908GZ60 as a whole: the machine with the GZ60's memory map, every module at its address and the
-// interrupt wiring (MC68HC908GZ60 data sheet, "Memory Map" and the register tables).
-//
-//   $0000-$003F  I/O registers           $0040-$043F  RAM-1 (1 KB)
-//   $0440-$0461  I/O (PTF/PTG, TIM2 2-5)  $0462-$04FF  FLASH-2
-//   $0500-$057F  MSCAN08                 $0580-$097F  RAM-2 (1 KB)
-//   $0980-$1B7F  FLASH-2                 $1E20-$7FFF  FLASH-2
-//   $8000-$FDFF  FLASH-1                 $FE00-$FE1F  SIM, FL2CR, break
-//   $FE20-$FF7F  monitor ROM             $FF80-$FFFF  FLASH-1 (FLxBPR, FL1CR at $FF88, vectors; COPCTL at $FFFF)
+// interrupt wiring. The map is gz60/map.h.
 #pragma once
 
 #include <memory>
@@ -16,6 +9,7 @@
 #include "gz60/cgm.h"
 #include "gz60/cop.h"
 #include "gz60/flash.h"
+#include "gz60/map.h"
 #include "gz60/mscan.h"
 #include "gz60/ports.h"
 #include "gz60/sim_module.h"
@@ -50,6 +44,9 @@ class Gz60 {
     common::Part<StubDevice> kbi;
     common::Part<StubDevice> irq_control;
     common::Part<StubDevice> io2;
+
+   private:
+    hc08::Periph& device(Module module) const;
 };
 
 }  // namespace sim::gz60

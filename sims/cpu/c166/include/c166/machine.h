@@ -34,7 +34,7 @@ class Machine;
 class Recorder;
 
 // A peripheral: a Timed device with registers in segment 0 or 20h. Its registers' words live in the core's `io`, where
-// a Plain access reads and writes them without the device hearing of it; claim() says which accesses it does hear of.
+// a Plain access reads and writes them without the device hearing of it; its row says which accesses it does hear of.
 class Device : public common::Timed {
    public:
     using common::Timed::Timed;
@@ -52,7 +52,7 @@ class Device : public common::Timed {
         return reg(address);
     }
 
-    // Called once, when the machine takes the device: claim registers.
+    // Called once, when the machine takes the device.
     virtual void attach(Machine& machine) {
         m_ = &machine;
     }
@@ -143,13 +143,11 @@ class Machine {
     // Devices are added in order: the order of snapshots and of events due at the same cycle.
     void add(std::shared_ptr<Device> device);
     void add_timed(std::shared_ptr<common::Timed> device);  // no registers: the board's parts
-    // How accesses to the words from `first` to `last` reach `device`.
-    void claim(uint32_t first, uint32_t last, Device& device, Access on_read, Access on_write);
-    // The registers are storage and that is all they are.
-    void claim_storage(uint32_t first, uint32_t last);
+    // Puts a device's registers at `base`. Those that are Plain both ways are storage: it never hears of them.
+    void map(uint32_t base, std::span<const RegisterRange> registers, Device& device);
     // The interrupt node with this trap number has its xxIC register here.
-    void claim_node(unsigned node, uint32_t ic_address);
-    // Called for a register nobody claimed, or an address where there is nothing.
+    void map_node(unsigned node, uint32_t ic_address);
+    // Called for a register nothing is mapped at, or an address where there is nothing.
     std::function<void(uint32_t address, bool write, uint16_t value)> on_unmodelled;
     // A write into the flash's address range: a command sequence.
     std::function<void(uint32_t address, uint16_t value)> on_flash_write;

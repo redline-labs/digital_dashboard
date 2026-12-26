@@ -19,6 +19,7 @@
 #include "xc2300d/capcom2.h"
 #include "xc2300d/ccu6.h"
 #include "xc2300d/gpt.h"
+#include "xc2300d/map.h"
 #include "xc2300d/multican.h"
 #include "xc2300d/ports.h"
 #include "xc2300d/scu.h"
@@ -49,6 +50,9 @@ class Xc2300d {
     // USIC0 channels 0 and 1, USIC1 channels 0 and 1
     std::array<common::Part<UsicChannel>, 4> usic;
     common::Part<MultiCan> can;
+
+   private:
+    c166::Device& device(Module module) const;
 };
 
 }  // namespace sim::xc2300d

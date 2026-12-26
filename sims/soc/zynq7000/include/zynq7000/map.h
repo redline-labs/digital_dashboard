@@ -1,9 +1,11 @@
 // The Zynq-7000 PS's physical address map and its interrupt IDs (UG585 v1.7, table 4-1 and table 7-4), as tables
-// checked at compile time: every window page-aligned and none overlapping another.
+// checked at compile time. The SoC (zynq7000/soc.h) maps its modules and stubs from them.
 #pragma once
 
+#include <array>
 #include <cstdint>
-#include <string_view>
+
+#include "common/soc_map.h"
 
 namespace sim::zynq7000 {
 
@@ -37,43 +39,70 @@ inline constexpr uint32_t kMpCore = 0xF8F00000;  // SCU, GIC CPU interface, glob
 inline constexpr uint32_t kL2c = 0xF8F02000;
 }  // namespace map
 
-// A device window on the bus. The memories (DDR, OCM, linear QSPI, the PL ports) are placed by the SoC and the board;
-// these are the register windows, the SoC's fixed part.
-struct Window {
-    std::string_view name;
-    uint32_t base;
-    uint32_t size;
+// The modules modelled.
+enum class Module : uint8_t {
+    MpCore, Slcr, Uart0, Uart1, I2c0, I2c1, Gpio, Qspi, Devcfg, Can0, Can1, Sdio0, Sdio1, Gem0, Gem1, Dmac, L2c,
 };
 
-inline constexpr Window kWindows[] = {
-    {"uart0", map::kUart0, 0x1000},        {"uart1", map::kUart1, 0x1000},   {"usb0", map::kUsb0, 0x1000},
-    {"usb1", map::kUsb1, 0x1000},          {"i2c0", map::kI2c0, 0x1000},     {"i2c1", map::kI2c1, 0x1000},
-    {"spi0", map::kSpi0, 0x1000},          {"spi1", map::kSpi1, 0x1000},     {"can0", map::kCan0, 0x1000},
-    {"can1", map::kCan1, 0x1000},          {"gpio", map::kGpio, 0x1000},     {"gem0", map::kGem0, 0x1000},
-    {"gem1", map::kGem1, 0x1000},          {"qspi", map::kQspi, 0x1000},     {"smc", map::kSmc, 0x1000},
-    {"sdio0", map::kSdio0, 0x1000},        {"sdio1", map::kSdio1, 0x1000},   {"slcr", map::kSlcr, 0x1000},
-    {"ttc0", map::kTtc0, 0x1000},          {"ttc1", map::kTtc1, 0x1000},     {"dmac_s", map::kDmacSecure, 0x1000},
-    {"dmac_ns", map::kDmacNonSecure, 0x1000}, {"swdt", map::kSwdt, 0x1000}, {"ddrc", map::kDdrc, 0x1000},
-    {"devcfg", map::kDevcfg, 0x1000},      {"axi_hp", map::kAxiHp, 0x4000}, {"ocm_ctrl", map::kOcmController, 0x1000},
-    {"mpcore", map::kMpCore, 0x2000},      {"l2c", map::kL2c, 0x1000},
-};
+inline constexpr auto kWindows = std::to_array<common::Window<Module>>({
+    {Module::Uart0, map::kUart0, 0x1000},
+    {Module::Uart1, map::kUart1, 0x1000},
+    {Module::I2c0, map::kI2c0, 0x1000},
+    {Module::I2c1, map::kI2c1, 0x1000},
+    {Module::Can0, map::kCan0, 0x1000},
+    {Module::Can1, map::kCan1, 0x1000},
+    {Module::Gpio, map::kGpio, 0x1000},
+    {Module::Gem0, map::kGem0, 0x1000},
+    {Module::Gem1, map::kGem1, 0x1000},
+    {Module::Qspi, map::kQspi, 0x1000},
+    {Module::Sdio0, map::kSdio0, 0x1000},
+    {Module::Sdio1, map::kSdio1, 0x1000},
+    {Module::Slcr, map::kSlcr, 0x1000},
+    // one controller behind both its secure and its non-secure window: security is not modelled
+    {Module::Dmac, map::kDmacSecure, 0x1000},
+    {Module::Dmac, map::kDmacNonSecure, 0x1000},
+    {Module::Devcfg, map::kDevcfg, 0x1000},
+    {Module::MpCore, map::kMpCore, 0x2000},
+    {Module::L2c, map::kL2c, 0x1000},
+});
+
+inline constexpr common::RegisterValue kDdrNormal[] = {{0x054, 0x1}};         // the mode status: normal operation
+inline constexpr common::RegisterValue kUsbReset[] = {{0x140, 1u << 1}};      // USBCMD: a controller reset is done at once
+
+// The rest: storage.
+inline constexpr auto kStubs = std::to_array<common::StubWindow>({
+    // the DDR controller's timing registers are electrical, and writes to them expected
+    {.name = "ddrc", .base = map::kDdrc, .size = 0x1000, .fixed = kDdrNormal, .log_writes = false},
+    {.name = "usb0", .base = map::kUsb0, .size = 0x1000, .self_clearing = kUsbReset},
+    {.name = "usb1", .base = map::kUsb1, .size = 0x1000, .self_clearing = kUsbReset},
+    {.name = "spi0", .base = map::kSpi0, .size = 0x1000},
+    {.name = "spi1", .base = map::kSpi1, .size = 0x1000},
+    {.name = "smc", .base = map::kSmc, .size = 0x1000},
+    {.name = "ttc0", .base = map::kTtc0, .size = 0x1000},
+    {.name = "ttc1", .base = map::kTtc1, .size = 0x1000},
+    {.name = "swdt", .base = map::kSwdt, .size = 0x1000},
+    {.name = "axi_hp", .base = map::kAxiHp, .size = 0x4000},
+    {.name = "ocm_ctrl", .base = map::kOcmController, .size = 0x1000},
+});
+
+// Where memory and the programmable logic are, whatever the board fits.
+inline constexpr std::array<common::AddressRange, 5> kMemory{{{map::kDdr, map::kDdrMax},
+                                                              {map::kGp0, map::kGpSize},
+                                                              {map::kGp1, map::kGpSize},
+                                                              {map::kLinearQspi, map::kLinearQspiSize},
+                                                              {map::kOcmHigh, map::kOcmSize}}};
 
 namespace detail {
-constexpr bool windows_valid() {
-    for (const Window& a : kWindows) {
-        if (a.base % 0x1000 != 0 || a.size % 0x1000 != 0 || a.size == 0) return false;
-        for (const Window& b : kWindows) {
-            if (&a != &b && a.base < b.base + b.size && b.base < a.base + a.size) return false;
-        }
-    }
-    return true;
-}
+inline constexpr auto kAll = common::ranges_of(kMemory, kWindows, kStubs);
 }  // namespace detail
-static_assert(detail::windows_valid(), "a register window is unaligned or overlaps another");
+static_assert(common::are_disjoint(detail::kAll), "two of the Zynq's areas overlap");
+static_assert(common::are_aligned(detail::kAll, 0x1000), "the armv7 machine maps whole pages");
+static_assert(common::has_every_module(kWindows, Module::L2c), "a module has no registers");
 
 // Interrupt IDs at the GIC: 0-15 software, 16-31 private to each core, 32-95 shared (UG585 table 7-4).
 namespace irq {
 inline constexpr unsigned kGlobalTimer = 27, kPrivateTimer = 29, kPrivateWatchdog = 30;
+inline constexpr unsigned kFirstShared = 32;
 inline constexpr unsigned kL2 = 34, kOcm = 35, kDevcfg = 40, kSwdt = 41;
 inline constexpr unsigned kTtc0 = 42;  // 42-44, one per counter
 inline constexpr unsigned kDmacAbort = 45, kDmac0 = 46, kDmac4 = 72;  // DMAC events 0-3 are 46-49, 4-7 are 72-75

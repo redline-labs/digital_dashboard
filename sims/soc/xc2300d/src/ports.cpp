@@ -3,58 +3,15 @@
 #include <span>
 
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 
 namespace sim::xc2300d {
 
 namespace {
-
-struct Layout {
-    uint8_t number;
-    uint8_t pins;
-    bool outputs;  // P5 is input only
-};
-constexpr auto kPorts = std::to_array<Layout>({{2, 14, true}, {5, 16, false}, {6, 4, true}, {10, 16, true}});
-
-constexpr uint32_t out_register(size_t n) {
-    return uint32_t(0xFFA2 + 2 * n);
-}
-constexpr uint32_t in_register(size_t n) {
-    return uint32_t(0xFF80 + 2 * n);
-}
-constexpr uint32_t omr_register(size_t n) {
-    return uint32_t(0xE9C0 + 4 * n);
-}
-constexpr uint32_t iocr_register(size_t n) {
-    return uint32_t(0xE800 + 0x20 * n);
-}
-constexpr uint32_t pocon_register(size_t n) {
-    return uint32_t(0xE8A0 + 2 * n);
-}
-constexpr uint16_t kP2Didis = 0xE9FE, kP5Didis = 0xFE8A, kP6Didis = 0xFE4E;
-static_assert(out_register(2) == 0xFFA6 && out_register(10) == 0xFFB6 && in_register(2) == 0xFF84);
-static_assert(iocr_register(10) == 0xE940 && omr_register(10) == 0xE9E8 && pocon_register(6) == 0xE8AC);
-
+using namespace layout::ports;
 }  // namespace
 
 Ports::Ports() : Device("soc.ports") {
-}
-
-void Ports::attach(c166::Machine& machine) {
-    using c166::Access;
-    Device::attach(machine);
-    for (const Layout& p : kPorts) {
-        const size_t n = p.number;
-        machine.claim(in_register(n), in_register(n), *this, Access::Plain, Access::Device);
-        if (p.outputs) {
-            machine.claim(out_register(n), out_register(n), *this, Access::Plain, Access::Device);
-            machine.claim(omr_register(n), omr_register(n) + 2, *this, Access::Plain, Access::Device);
-            machine.claim(iocr_register(n), iocr_register(n) + 2 * (p.pins - 1u), *this, Access::Plain, Access::Device);
-            machine.claim_storage(pocon_register(n), pocon_register(n));
-        }
-    }
-    machine.claim_storage(kP2Didis, kP2Didis);
-    machine.claim_storage(kP5Didis, kP5Didis);
-    machine.claim_storage(kP6Didis, kP6Didis);
 }
 
 void Ports::reset() {

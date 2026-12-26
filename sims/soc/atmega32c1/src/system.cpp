@@ -26,14 +26,6 @@ System::System(Fuses fuses) : Device("system", common::Timing::Timed), fuses_(fu
 
 void System::attach(avr::Machine& machine) {
     Device::attach(machine);
-    using avr::Access;
-    for (const uint16_t a : {reg::MCUSR, reg::MCUCR, reg::SMCR, reg::WDTCSR}) {
-        machine.claim(a, *this, Access::Plain, Access::Device);
-    }
-    for (const uint16_t a : {reg::GPIOR0, reg::GPIOR1, reg::GPIOR2}) {
-        machine.claim_storage(a);
-    }
-    machine.claim_vector(vector::kWatchdog, *this);
     machine.set_reset_pc(fuses_.reset_to_boot ? fuses_.boot_start : 0u);
 }
 

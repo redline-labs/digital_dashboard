@@ -16,9 +16,6 @@ namespace sim::c166 {
 namespace {
 
 constexpr uint32_t kPageBytes = 1u << kPageShift;
-constexpr uint16_t kBnksel0 = 0xEC20;
-constexpr uint16_t kSrcp0 = 0xEC40;
-constexpr uint16_t kPecseg0 = 0xEC80;
 constexpr unsigned kEopNode = 0x6F;
 constexpr uint32_t kPsramBase = 0xE0'0000;
 constexpr uint32_t kPsramMirror = 0xE8'0000;
@@ -47,20 +44,12 @@ Machine::Machine(MachineConfig config) : cfg(std::move(config)) {
     }
     c.flash.fill(0xFF);
 
-    for (uint32_t a = sfr::kDpp0; a <= sfr::kCpucon2; a += 2) {
-        if (a != 0xFE0A) {
-            c.read_access[a / 2] = c.write_access[a / 2] = Access::Core;
+    for (const RegisterRange& r : kMachineRegisters) {
+        for (uint32_t a = r.first; a <= r.last; a += 2) {
+            c.read_access[a / 2] = r.on_read;
+            c.write_access[a / 2] = r.on_write;
         }
     }
-    for (const uint32_t a : {sfr::kSpseg, sfr::kMdc, sfr::kPsw, sfr::kVecseg, sfr::kZeros, sfr::kOnes, sfr::kTfr}) {
-        c.read_access[a / 2] = c.write_access[a / 2] = Access::Core;
-    }
-    // the interrupt controller's: storage, looked at when a request is served
-    claim_storage(sfr::kPecc0, sfr::kPecc0 + 14);
-    claim_storage(sfr::kPecisnc, sfr::kPecisnc);
-    claim_storage(kBnksel0, kBnksel0 + 6);
-    claim_storage(kSrcp0, kSrcp0 + 30);
-    claim_storage(kPecseg0, kPecseg0 + 14);
     remap();
 }
 
@@ -129,33 +118,30 @@ uint64_t Machine::sync_due(uint64_t t) {
     return t;
 }
 
-void Machine::claim(uint32_t first, uint32_t last, Device& device, Access on_read, Access on_write) {
-    for (uint32_t a = first; a <= last; a += 2) {
-        const uint32_t word = io_offset(a) / 2;
-        if (!in_io(a) || (a & 1) != 0 || core_->read_access[word] != Access::Unclaimed) {
-            throw std::logic_error(fmt::format("c166: register {:06X} claimed twice, or not a register", a));
+void Machine::map(uint32_t base, std::span<const RegisterRange> registers, Device& device) {
+    for (const RegisterRange& r : registers) {
+        const bool storage = r.on_read == Access::Plain && r.on_write == Access::Plain;
+        for (uint32_t a = base + r.first; a <= base + r.last; a += 2) {
+            const uint32_t word = io_offset(a) / 2;
+            if (!in_io(a) || (a & 1) != 0 || core_->read_access[word] != Access::Unclaimed) {
+                throw std::logic_error(fmt::format("c166: register {:06X} mapped twice, or not a register", a));
+            }
+            owner_[word] = storage ? nullptr : &device;
+            core_->read_access[word] = r.on_read;
+            core_->write_access[word] = r.on_write;
         }
-        owner_[word] = &device;
-        core_->read_access[word] = on_read;
-        core_->write_access[word] = on_write;
     }
 }
 
-void Machine::claim_storage(uint32_t first, uint32_t last) {
-    for (uint32_t a = first; a <= last; a += 2) {
-        const uint32_t word = io_offset(a) / 2;
-        if (!in_io(a) || core_->read_access[word] != Access::Unclaimed) {
-            throw std::logic_error(fmt::format("c166: register {:06X} claimed twice, or not a register", a));
-        }
-        core_->read_access[word] = core_->write_access[word] = Access::Plain;
+void Machine::map_node(unsigned node, uint32_t ic_address) {
+    const uint32_t word = ic_address / 2;
+    if (!in_io(ic_address) || (ic_address & 1) != 0 || core_->read_access.at(word) != Access::Unclaimed) {
+        throw std::logic_error(fmt::format("c166: register {:06X} mapped twice, or not a register", ic_address));
     }
-}
-
-void Machine::claim_node(unsigned node, uint32_t ic_address) {
-    claim_storage(ic_address, ic_address);
-    core_->write_access[ic_address / 2] = Access::Ic;
+    core_->read_access[word] = Access::Plain;
+    core_->write_access[word] = Access::Ic;
     node_ic_.at(node) = ic_address;
-    ic_node_.at(ic_address / 2) = uint8_t(node);
+    ic_node_.at(word) = uint8_t(node);
 }
 
 void Machine::erase_flash() {

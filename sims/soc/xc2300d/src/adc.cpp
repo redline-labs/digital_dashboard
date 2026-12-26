@@ -5,17 +5,13 @@
 
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 #include "xc2300d/registers.h"
 
 namespace sim::xc2300d {
 
 namespace {
-constexpr uint32_t kB = kAdcBase;
-constexpr uint32_t kGlobctr = kB + 0x10, kGlobstr = kB + 0x12, kAsenr = kB + 0x18, kChctr = kB + 0x20, kResr = kB + 0x40,
-                   kVfr = kB + 0x80, kRssr = kB + 0x82, kEvinfr = kB + 0xA0, kEvincr = kB + 0xA2, kEvinpr0 = kB + 0xA8,
-                   kEvinpr8 = kB + 0xAC, kEvinpr12 = kB + 0xAE, kRcr = kB + 0xB0, kInpcr = kB + 0xC0, kQueue0 = kB + 0xE0,
-                   kCrcr1 = kB + 0xE8, kCrpr1 = kB + 0xEA, kCrmr1 = kB + 0xEC, kQueue2 = kB + 0xF0, kChctrHigh = kB + 0x220,
-                   kCrcr1e = kB + 0x214, kCrpr1e = kB + 0x216;
+using namespace layout::adc;
 constexpr unsigned kScanEvent = 1, kResultEvent = 8;
 constexpr uint16_t kWaitForRead = 0x40, kResultInterrupt = 0x10;
 
@@ -23,32 +19,6 @@ model_gap::Once<4> gap;
 }  // namespace
 
 Adc::Adc() : Device("soc.adc", common::Timing::Timed) {
-}
-
-void Adc::attach(c166::Machine& machine) {
-    using c166::Access;
-    Device::attach(machine);
-    machine.claim_storage(kB, kB + 0x0E);       // trigger inputs, KSCFG, ID
-    machine.claim_storage(kGlobctr, kGlobctr);
-    machine.claim(kGlobstr, kGlobstr, *this, Access::Device, Access::Device);
-    machine.claim_storage(kB + 0x14, kAsenr);
-    machine.claim_storage(kChctr, kChctr + 30);
-    machine.claim(kResr, kResr + 0x3E, *this, Access::Device, Access::Device);
-    machine.claim(kVfr, kVfr, *this, Access::Device, Access::Device);
-    machine.claim(kRssr, kRssr, *this, Access::Plain, Access::Device);
-    machine.claim_storage(kB + 0x84, kB + 0x8A);  // limits
-    machine.claim_storage(kB + 0x90, kB + 0x9E);  // channel events
-    machine.claim(kEvinfr, kEvincr, *this, Access::Plain, Access::Device);
-    machine.claim_storage(kEvinpr0, kEvinpr12);
-    machine.claim(kRcr, kRcr + 14, *this, Access::Device, Access::Device);
-    machine.claim_storage(kInpcr, kInpcr + 2);
-    machine.claim_storage(kB + 0xC8, kB + 0xDE);
-    machine.claim(kQueue0, kQueue0 + 6, *this, Access::Plain, Access::Device);
-    machine.claim(kCrcr1, kCrmr1, *this, Access::Device, Access::Device);
-    machine.claim(kQueue2, kQueue2 + 6, *this, Access::Plain, Access::Device);
-    machine.claim_storage(kB + 0x200, kB + 0x20A);
-    machine.claim(kCrcr1e, kCrpr1e, *this, Access::Device, Access::Device);
-    machine.claim_storage(kChctrHigh, kChctrHigh + 10);
 }
 
 void Adc::reset() {

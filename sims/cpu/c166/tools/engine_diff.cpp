@@ -35,19 +35,23 @@ constexpr uint16_t kIc[2] = {0xFF60, 0xFF62};
 constexpr unsigned kNode[2] = {20, 21};
 constexpr uint16_t kPecPointers = 0xEC40;
 
+constexpr auto kProbeRegisters = std::to_array<RegisterRange>({
+    {kProbe, kProbe, Access::Device, Access::Device},
+    {kRaise, kRaise, Access::Device, Access::Device},
+    {kAlarm, kAlarm, Access::Plain, Access::Device},
+    {kPlainIo, kPlainIo},
+    {kSfr, kSfr, Access::Plain, Access::Device},
+});
+
 class Probe final : public Device {
    public:
     Probe() : Device("probe", sim::common::Timing::Timed) {
     }
     void attach(Machine& machine) override {
         Device::attach(machine);
-        machine.claim(kProbe, kProbe, *this, Access::Device, Access::Device);
-        machine.claim(kRaise, kRaise, *this, Access::Device, Access::Device);
-        machine.claim(kAlarm, kAlarm, *this, Access::Plain, Access::Device);
-        machine.claim_storage(kPlainIo, kPlainIo);
-        machine.claim(kSfr, kSfr, *this, Access::Plain, Access::Device);
+        machine.map(0, kProbeRegisters, *this);
         for (size_t k = 0; k < 2; k++) {
-            machine.claim_node(kNode[k], kIc[k]);
+            machine.map_node(kNode[k], kIc[k]);
         }
     }
     uint64_t next_event() const override {

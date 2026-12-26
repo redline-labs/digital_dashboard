@@ -23,35 +23,52 @@ zynq7000::SocConfig soc_config(const BoardConfig& config) {
 
 constexpr devices::SpiNorConfig kFlashPart{{0xC2, 0x20, 0x1A}};
 
+constexpr int kFirstPl = static_cast<int>(zynq7000::irq::kPl0);
+constexpr auto kPlInterrupts = std::to_array<common::IrqRoute<Board>>({
+    {kFirstPl + static_cast<int>(kEpochIrq), 1, [](Board& b, size_t) -> common::IrqLine& { return b.epoch->irq; }},
+    {kFirstPl + static_cast<int>(kPlUartIrq), static_cast<int>(kPlUarts),
+     [](Board& b, size_t k) -> common::IrqLine& { return b.pl_uart[k]->irq; }},
+});
+static_assert(common::sources_are_sound(kPlInterrupts, kFirstPl, kFirstPl + 8), "a PL interrupt is wired twice");
+
 }  // namespace
+
+common::MmioDevice& Board::device(PlModule module) const {
+    switch (module) {
+        case PlModule::Gp0: return *pl[0];
+        case PlModule::Gp1: return *pl[1];
+        case PlModule::Gp1High: return *pl[2];
+        case PlModule::Epoch: return *epoch;
+        case PlModule::Uart0: return *pl_uart[0];
+        case PlModule::Uart1: return *pl_uart[1];
+        case PlModule::Uart2: return *pl_uart[2];
+    }
+    throw std::logic_error("bd992: no such window");
+}
 
 Board::Board(BoardConfig config)
     : soc(soc_config(config)), flash_bytes(kFlashBytes, 0xFF), flash(kFlashPart, flash_bytes) {
     soc.qspi->flash = &flash;
     flash.on_change = [this](uint32_t offset, uint32_t length) { flash_changed(offset, length); };
 
-    // The UARTs' 64 KB windows split GP1; the rest of both ports is storage.
-    auto window = [this](std::string name, uint32_t base, uint32_t size, std::vector<PlWindow::Fixed> fixed) {
-        auto w = std::make_shared<PlWindow>(std::move(name), std::move(fixed));
-        soc.machine.add(w);
-        soc.machine.map(base, size, *w);
-        pl.push_back(w);
+    // The PL: register storage, the first baseband's epoch and the UARTs
+    const auto window = [this](std::string name, std::vector<PlWindow::Fixed> fixed) {
+        pl.push_back(std::make_shared<PlWindow>(std::move(name), std::move(fixed)));
+        soc.machine.add(pl.back());
     };
-    window("pl.gp0", kGp0, kGpSize, {{kBaseband[0] - kGp0, kBasebandId}});
-    window("pl.gp1", kGp1, kPlUart - kGp1, {{kBaseband[1] - kGp1, kBasebandId}});
-    const uint32_t uarts_end = kPlUart + kPlUarts * kPlUartStride;
-    window("pl.gp1_high", uarts_end, kGp1 + kGpSize - uarts_end, {});
+    window("pl.gp0", {{kBaseband[0] - kGp0, kBasebandId}});
+    window("pl.gp1", {{kBaseband[1] - kGp1, kBasebandId}});
+    window("pl.gp1_high", {});
     epoch = std::make_shared<BasebandEpochPage>("pl.baseband0.epoch");
-    epoch->irq = soc.mpcore->line(zynq7000::irq::kPl0 + kEpochIrq);
     soc.machine.add(epoch);
-    soc.machine.map(kBaseband[0] + BasebandEpochPage::kPage, 0x1000, *epoch);  // over the window's page
     for (unsigned k = 0; k < kPlUarts; ++k) {
-        auto u = std::make_shared<peripherals::Ns16550>("pl.uart" + std::to_string(k), kPlUartRefHz);
-        u->irq = soc.mpcore->line(zynq7000::irq::kPl0 + kPlUartIrq + k);
-        soc.machine.add(u);
-        soc.machine.map(kPlUart + k * kPlUartStride, kPlUartStride, *u);
-        pl_uart[k] = u;
+        pl_uart[k] = std::make_shared<peripherals::Ns16550>("pl.uart" + std::to_string(k), kPlUartRefHz);
+        soc.machine.add(pl_uart[k]);
     }
+    for (const common::Window<PlModule>& w : kPlWindows) {
+        soc.machine.map(w.base, w.size, device(w.module), w.offset);
+    }
+    common::connect<Board>(kPlInterrupts, *this, *soc.mpcore);
 
     for (uint8_t address : kRfAddresses) {
         rf.push_back(std::make_unique<devices::I2cRegisters>("rf"));

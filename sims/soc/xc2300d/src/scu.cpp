@@ -2,39 +2,13 @@
 
 #include "common/model_gap.h"
 #include "common/snapshot_io.h"
+#include "xc2300d/layout.h"
 
 namespace sim::xc2300d {
 
 namespace {
-constexpr uint16_t kSwrstcon = 0xF0AE, kRststat0 = 0xF0B2, kPllstat = 0xF0BC, kSlc = 0xF0C0, kSls = 0xF0C2, kStatclr1 = 0xF0E2,
-                   kHposccon = 0xF1B4, kPllcon0 = 0xF1B8, kPllcon1 = 0xF1BA, kPllcon2 = 0xF1BC, kPllcon3 = 0xF1BE;
-constexpr uint16_t kSyscon0 = 0xFF4A, kStmem0 = 0xF0A0;
+using namespace layout::scu;
 constexpr uint16_t kAck = 0x8000;
-
-struct ResetValue {
-    uint16_t address;
-    uint16_t value;
-};
-// Registers that only have to read as written, and what they hold when the boot ROM jumps to the flash after power-on (the
-// manual's table 11-5 over the reset values).
-constexpr auto kStorage = std::to_array<ResetValue>({
-    {0xF030, 0}, {0xF032, 0}, {0xF034, 0}, {0xF036, 0},                   // external request unit inputs
-    {0xF078, 0x1313}, {0xF07A, 0x3028}, {0xF07C, 0x2801}, {0xF07E, 0x1820},  // IDPROG, IDMEM, IDCHIP, IDMANUF
-    {0xF080, 0x0941}, {0xF082, 0}, {0xF084, 0x0100}, {0xF086, 0x0101}, {0xF094, 0x00DB}, {0xF096, 0x001B},
-    {0xF0A0, 0x0010}, {0xF0B0, 0xFFFF}, {0xF0B2, 0}, {0xF0B4, 0xF000}, {0xF0B6, 0}, {0xF0B8, 0}, {0xF0BA, 0x0002},
-    {0xF0C4, 0}, {0xF0DA, 0}, {0xF0DC, 0x000F}, {0xF0E0, 0}, {0xF0E4, 0}, {0xF0E6, 0},
-    {0xF100, 0x000E}, {0xF102, 0x0002}, {0xF104, 0x0002}, {0xF1A0, 0}, {0xF1A8, 0}, {0xF1AA, 0}, {0xF1AE, 0}, {0xF1B0, 0},
-    {0xF1B2, 0x0A0A}, {0xF1B6, 0}, {0xF1E0, 0x8000}, {0xF1E4, 0x2544},
-    {0xFE1E, 0},  // MultiCAN's KSCCFG
-    {0xFE80, 0}, {0xFE82, 0}, {0xFE84, 0}, {0xFE86, 0x4444}, {0xFE88, 0x1111}, {0xFE8C, 0}, {0xFE8E, 0}, {0xFE90, 0x009F},
-    {0xFE92, 0x8254}, {0xFE96, 0}, {0xFE98, 0}, {0xFED0, 0}, {0xFED2, 0}, {0xFF00, 0}, {0xFF02, 0}, {0xFF04, 0}, {0xFF2E, 0},
-});
-
-constexpr auto kClock = std::to_array<ResetValue>({
-    {kHposccon, 0x053D},  // PLLV: the external clock is there
-    {kPllcon0, 0x0F00}, {kPllcon1, 0x000A}, {kPllcon2, 0x0001}, {kPllcon3, 0x0007},
-    {kSyscon0, 0x0002},
-});
 
 model_gap::Once<1> watchdog_gap;
 model_gap::Once<1> loader_gap;
@@ -44,18 +18,7 @@ Scu::Scu() : Device("soc.scu") {
 }
 
 void Scu::attach(c166::Machine& machine) {
-    using c166::Access;
     Device::attach(machine);
-    for (const ResetValue& r : kStorage) {
-        machine.claim_storage(r.address, r.address);
-    }
-    machine.claim_storage(kSyscon0, kSyscon0);
-    machine.claim(kSwrstcon, kSwrstcon, *this, Access::Plain, Access::Device);
-    machine.claim(kPllstat, kPllstat, *this, Access::Device, Access::Device);
-    machine.claim(kSlc, kSls, *this, Access::Plain, Access::Device);
-    machine.claim(kStatclr1, kStatclr1, *this, Access::Plain, Access::Device);
-    machine.claim(kHposccon, kHposccon, *this, Access::Plain, Access::Device);
-    machine.claim(kPllcon0, kPllcon3, *this, Access::Plain, Access::Plain);
     machine.on_diswdt = [this] { s_.watchdog = false; };
     machine.on_srvwdt = [] {};
     machine.on_einit = [this] {

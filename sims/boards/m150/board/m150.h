@@ -6,6 +6,7 @@
 // is assumed. The NOR flash is not mapped.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -19,7 +20,11 @@ namespace sim::m150 {
 
 inline constexpr uint32_t kExternalRam = 0x20000000;
 inline constexpr uint32_t kExternalRamSize = 0x00400000;
-inline constexpr uint32_t kFpga = 0x2F000000;
+inline constexpr common::StubWindow kFpga{.name = "fpga", .base = 0x2F000000, .size = 0x10000};
+
+static_assert(common::are_disjoint(common::ranges_of(
+                  std::array<common::AddressRange, 1>{{{kExternalRam, kExternalRamSize}}}, std::array{kFpga}, mpc55xx::kOnChip)),
+              "the board's memory and FPGA overlap, or are over the MPC5554's own");
 
 class Board {
    public:

@@ -36,7 +36,6 @@ class UsicChannel final : public c166::Device {
         return std::min(shifted_, arrives_);
     }
     void sync(uint64_t now) override;
-    void attach(c166::Machine& machine) override;
     void reset() override;
     uint16_t read(uint32_t address) override;
     uint16_t peek(uint32_t address) override;

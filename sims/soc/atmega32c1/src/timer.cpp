@@ -8,13 +8,6 @@
 
 namespace sim::atmega32c1 {
 
-const TimerLayout kTimer0{"timer0",    false,       reg::TCCR0A, reg::TCCR0B,          reg::TCNT0,
-                          reg::OCR0A,  reg::OCR0B,  0,           reg::TIMSK0,          reg::TIFR0,
-                          vector::kT0Overflow, vector::kT0CompareA, vector::kT0CompareB};
-const TimerLayout kTimer1{"timer1",    true,        reg::TCCR1A, reg::TCCR1B,          reg::TCNT1L,
-                          reg::OCR1AL, reg::OCR1BL, reg::ICR1L,  reg::TIMSK1,          reg::TIFR1,
-                          vector::kT1Overflow, vector::kT1CompareA, vector::kT1CompareB};
-
 namespace {
 constexpr uint8_t kTov = 0x01, kOcfA = 0x02, kOcfB = 0x04;
 constexpr uint8_t kFlags = kTov | kOcfA | kOcfB;
@@ -25,31 +18,6 @@ sim::model_gap::Once<32> mode_gap;
 
 Timer::Timer(const TimerLayout& layout)
     : Device(std::string(layout.name), common::Timing::Timed), at_(layout) {
-}
-
-void Timer::attach(avr::Machine& machine) {
-    Device::attach(machine);
-    using avr::Access;
-    const auto registers = [&](uint16_t low, Access on_read, Access on_write) {
-        machine.claim(low, *this, on_read, on_write);
-        if (at_.wide) {
-            machine.claim(uint16_t(low + 1), *this, on_read, on_write);
-        }
-    };
-    machine.claim(at_.tccra, *this, Access::Plain, Access::Device);
-    machine.claim(at_.tccrb, *this, Access::Plain, Access::Device);
-    registers(at_.tcnt, Access::Device, Access::Device);
-    registers(at_.ocra, Access::Plain, Access::Device);
-    registers(at_.ocrb, Access::Plain, Access::Device);
-    if (at_.icr != 0) {
-        registers(at_.icr, Access::Plain, Access::Device);
-    }
-    // an interrupt's mask is often written to what it was, or while its flag is down: update_lines() keeps the gate
-    machine.claim(at_.timsk, *this, Access::Plain, Access::Gated);
-    machine.claim(at_.tifr, *this, Access::Device, Access::Device);
-    machine.claim_vector(at_.overflow, *this);
-    machine.claim_vector(at_.compare_a, *this);
-    machine.claim_vector(at_.compare_b, *this);
 }
 
 uint32_t Timer::value(uint16_t low) const {

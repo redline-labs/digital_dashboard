@@ -30,7 +30,7 @@ class JitEngine;
 class Machine;
 
 // A peripheral: a Timed device with registers in the data space. Its registers' bytes live in the core's `data`, where
-// a Plain access reads and writes them without the device hearing of it; claim() says which accesses it does hear of.
+// a Plain access reads and writes them without the device hearing of it; its row says which accesses it does hear of.
 class Device : public common::Timed {
    public:
     using common::Timed::Timed;
@@ -57,7 +57,7 @@ class Device : public common::Timed {
         (void)vector;
     }
 
-    // Called once, when the machine takes the device: claim registers and vectors.
+    // Called once, when the machine takes the device.
     virtual void attach(Machine& machine) {
         m_ = &machine;
     }
@@ -110,13 +110,12 @@ class Machine {
     // Devices are added in order: the order of snapshots and of events due at the same cycle.
     void add(std::shared_ptr<Device> device);
     void add_timed(std::shared_ptr<common::Timed> device);  // no registers: the board's parts
-    // How accesses to `address` reach `device`. Unclaimed registers are plain storage.
-    void claim(uint16_t address, Device& device, Access on_read, Access on_write);
-    void claim_vector(unsigned vector, Device& device);
-    // Called for a register nobody claimed, on its first access of each kind: the SoC's model gaps.
+    // Puts a device's registers at `base`. Those that are Plain both ways are storage: it never hears of them.
+    void map(uint32_t base, std::span<const RegisterRange> registers, Device& device);
+    // `device` acknowledges this vector's interrupt.
+    void map_vector(unsigned vector, Device& device);
+    // Called for a register nothing is mapped at, on its first access of each kind: the SoC's model gaps.
     std::function<void(uint16_t address, bool write, uint8_t value)> on_unmodelled;
-    // The register is storage and that is all it is.
-    void claim_storage(uint16_t address);
 
     const std::vector<std::shared_ptr<common::Timed>>& devices() const {
         return devices_;
