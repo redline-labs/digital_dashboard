@@ -21,6 +21,10 @@ target_link_libraries(avr
         asmjit::asmjit
 )
 
+# The core as the shared debugger sees it, for a board's target to derive from.
+add_library(avr_debug STATIC src/target.cpp)
+target_link_libraries(avr_debug PUBLIC avr sim_common_debug)
+
 # ---------------------------------------------------------------------- tests
 
 add_executable(avr_test_core
@@ -40,4 +44,8 @@ add_project_test(TARGET avr_engine_diff NAME avr_test_engine_diff_block LABELS a
 add_project_test(TARGET avr_engine_diff NAME avr_test_engine_diff_jit LABELS avr slow
     ARGS --engine jit --cases 20000)
 add_project_test(TARGET avr_engine_diff NAME avr_test_engine_diff_catches_broken LABELS avr slow
-    ARGS --engine broken --cases 2000 WILL_FAIL)
+    ARGS --engine broken --cases 2000)
+
+add_executable(avr_test_target tests/test_target.cpp)
+target_link_libraries(avr_test_target PRIVATE avr_debug sim_common_debug_test mctest)
+add_project_test(TARGET avr_test_target LABELS avr unit)

@@ -101,7 +101,7 @@ uint8_t run_routine(const std::vector<uint8_t>& block, size_t channel, uint8_t i
     s.sp = 0x00FF;
     s.ccr = sim::hc08::ccr::kOnes | sim::hc08::ccr::kI;
     const sim::hc08::Stop stop = sim::hc08::interpret(s, env);
-    CHECK(stop.kind == sim::hc08::StopKind::Wait);
+    CHECK(stop.kind == sim::hc08::StopKind::Sleep);
     CHECK_EQ(env.mem[0x42], sets_debounce ? 0 : 0x55);
     return s.a;
 }

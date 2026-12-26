@@ -28,6 +28,10 @@ target_link_libraries(armv7
 # The A9 has no fused multiply-add: a contracted a*b+c would round once where the part rounds twice.
 target_compile_options(armv7 PRIVATE -ffp-contract=off)
 
+# The core as the shared debugger sees it, for a board's target to derive from.
+add_library(armv7_debug STATIC src/target.cpp)
+target_link_libraries(armv7_debug PUBLIC armv7 sim_common_debug)
+
 add_executable(armv7_test_core tests/test_core.cpp)
 target_link_libraries(armv7_test_core PRIVATE armv7 mctest)
 add_project_test(TARGET armv7_test_core LABELS armv7 unit)
@@ -41,8 +45,12 @@ add_project_test(TARGET armv7_test_machine LABELS armv7 unit)
 add_executable(armv7_engine_diff tools/engine_diff.cpp)
 target_link_libraries(armv7_engine_diff PRIVATE armv7)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_block LABELS armv7 slow
-    ARGS --engine block --cases 300)
+    ARGS --engine block --cases 3000)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_jit LABELS armv7 slow
-    ARGS --engine jit --cases 300)
+    ARGS --engine jit --cases 3000)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_catches_broken LABELS armv7 slow
-    ARGS --engine broken --cases 20 WILL_FAIL)
+    ARGS --engine broken --cases 20)
+
+add_executable(armv7_test_target tests/test_target.cpp)
+target_link_libraries(armv7_test_target PRIVATE armv7_debug sim_common_debug_test mctest)
+add_project_test(TARGET armv7_test_target LABELS armv7 unit)

@@ -394,7 +394,7 @@ TEST(e200_wait_stops_the_core_past_the_instruction) {
     a.wait();
     env.put(a);
     const Stop stop = run_for(s, env, 5);
-    CHECK(stop.kind == StopKind::Wait);
+    CHECK(stop.kind == StopKind::Sleep);
     CHECK_EQ(s.pc, 0x1004u);
 }
 

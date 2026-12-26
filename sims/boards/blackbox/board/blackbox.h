@@ -130,7 +130,4 @@ class Blackbox {
 // none, or one does not fit.
 void load_dump(Blackbox& box, const std::string& directory);
 
-// Of the whole flash as it is now: which firmware this is, to whatever is kept about it.
-std::string firmware_hash(const c166::Core& core);
-
 }  // namespace sim::blackbox

@@ -1,7 +1,5 @@
 // armv7_engine_diff: random two-core programs on the interpreter and on another engine, compared at random times.
 //
-//   armv7_engine_diff --engine block|jit|broken [--cases N] [--seed S]
-//
 // Each case fills two code pages with random words (ARM or Thumb, per core) that decode to something other than WFI
 // or a CP15/CPSR write -- integer, VFP, Advanced SIMD, loads and stores, exclusives, branches, SVC, WFE/SEV -- and
 // starts both cores from random registers, half of them pointing into the RAM the code is in, so stores land in code
@@ -13,8 +11,7 @@
 // Both machines run to the same sequence of random times (with a random slice length, so the cores interleave at
 // different points), and every register of both cores, their cycle counts, all of RAM and the host's
 // floating-point mode are compared after each.
-// `broken` flips one register bit part-way through on the second machine: the checker must catch it (the test
-// expects a failure), or a checker that cannot fail would prove nothing.
+// `broken` flips one register bit part-way through on the second machine. The options: common/engine_diff.h.
 #if defined(__x86_64__)
 #include <xmmintrin.h>
 #endif
@@ -25,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -32,6 +30,7 @@
 #include "armv7/cpu.h"
 #include "armv7/isa.h"
 #include "armv7/machine.h"
+#include "common/engine_diff.h"
 
 using namespace sim::armv7;
 
@@ -318,68 +317,45 @@ bool compare(Machine& a, Machine& b, std::string* why) {
     return true;
 }
 
+std::optional<std::string> run_case(const sim::common::EngineDiffCase& which, sim::common::EngineDiffTotals& totals) {
+    std::mt19937_64 rng(which.seed);
+    const Case c = make_case(rng);
+    auto a = make_machine(Engine::Interpreter, c);
+    auto b = make_machine(which.engine == "jit" ? Engine::Jit : Engine::Block, c);
+    uint64_t t = 0;
+    const std::optional<uint64_t> flip_at = which.engine == "broken" ? std::optional(rng() % which.slices) : std::nullopt;
+    for (uint64_t k = 0; k < which.slices; ++k) {
+        t += 1 + rng() % 400;
+        a->run_until(t);
+        b->run_until(t);
+        if (k == flip_at) {
+            b->core(unsigned(rng() & 1)).state.r[rng() % 13] ^= 1u << (rng() % 32);
+        }
+        std::string why;
+        if (!compare(*a, *b, &why)) {
+            return "quantum " + std::to_string(c.quantum) + ", " + (c.thumb[0] ? "T32" : "A32") + "/" +
+                   (c.thumb[1] ? "T32" : "A32") + ", at t=" + std::to_string(t) + ": " + why;
+        }
+    }
+    totals.add("instructions", a->core(0).state.instructions + a->core(1).state.instructions);
+    totals.add("code pages dropped", b->stats().invalidated);
+    if (const auto* js = b->jit_stats()) {
+        totals.add("blocks run", js->blocks_run);
+        totals.add("instructions translated natively", js->native);
+        totals.add("through the helper", js->helpers);
+    }
+    return std::nullopt;
+}
+
+constexpr std::string_view kEngines[] = {"block", "jit", "broken"};
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string engine_name = "block";
-    unsigned cases = 400;
-    uint64_t seed = 1;
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--engine" && i + 1 < argc) engine_name = argv[++i];
-        else if (arg == "--cases" && i + 1 < argc) cases = unsigned(std::strtoul(argv[++i], nullptr, 0));
-        else if (arg == "--seed" && i + 1 < argc) seed = std::strtoull(argv[++i], nullptr, 0);
-        else {
-            std::fprintf(stderr, "usage: armv7_engine_diff --engine block|jit|broken [--cases N] [--seed S]\n");
-            return 2;
-        }
-    }
-    const bool broken = engine_name == "broken";
-    if (!broken && engine_name != "block" && engine_name != "jit") {
-        std::fprintf(stderr, "unknown engine %s\n", engine_name.c_str());
-        return 2;
-    }
-    const Engine engine = engine_name == "jit" ? Engine::Jit : Engine::Block;
-    std::mt19937_64 rng(seed);
-    unsigned failures = 0;
-    uint64_t instructions = 0, invalidated = 0, blocks = 0, native = 0, helpers = 0;
-    for (unsigned n = 0; n < cases && failures == 0; ++n) {
-        const Case c = make_case(rng);
-        auto a = make_machine(Engine::Interpreter, c);
-        auto b = make_machine(engine, c);
-        uint64_t t = 0;
-        const int points = 40;
-        const int flip_at = broken ? int(rng() % points) : -1;
-        for (int p = 0; p < points; ++p) {
-            t += 1 + rng() % 400;
-            a->run_until(t);
-            b->run_until(t);
-            if (p == flip_at) {
-                b->core(unsigned(rng() & 1)).state.r[rng() % 13] ^= 1u << (rng() % 32);
-            }
-            std::string why;
-            if (!compare(*a, *b, &why)) {
-                std::printf("case %u (quantum %llu, %s/%s), at t=%llu: %s\n", n, static_cast<unsigned long long>(c.quantum),
-                            c.thumb[0] ? "T32" : "A32", c.thumb[1] ? "T32" : "A32", static_cast<unsigned long long>(t),
-                            why.c_str());
-                failures++;
-                break;
-            }
-        }
-        instructions += a->core(0).state.instructions + a->core(1).state.instructions;
-        if (const auto* js = b->jit_stats()) {
-            blocks += js->blocks_run;
-            native += js->native;
-            helpers += js->helpers;
-        }
-        invalidated += b->stats().invalidated;
-    }
-    std::printf("%u cases, %llu instructions, %llu code pages dropped, %u failures\n", cases,
-                static_cast<unsigned long long>(instructions), static_cast<unsigned long long>(invalidated), failures);
-    if (engine == Engine::Jit) {
-        std::printf("jit: %llu blocks run, %llu instructions translated natively, %llu through the helper\n",
-                    static_cast<unsigned long long>(blocks), static_cast<unsigned long long>(native),
-                    static_cast<unsigned long long>(helpers));
-    }
-    return failures == 0 ? 0 : 1;
+    return sim::common::run_engine_diff({.name = "armv7_engine_diff",
+                                         .engines = kEngines,
+                                         .host_has_jit = jit::host_supported(),
+                                         .slices = 40,
+                                         .run = run_case},
+                                        argc, argv);
 }

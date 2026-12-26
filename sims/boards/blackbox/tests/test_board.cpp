@@ -217,7 +217,7 @@ TEST(a_profile_says_what_ran_and_of_which_firmware) {
     const auto bytes = common::read_file(path);
     const common::Profile p = common::profile_from_text(std::string(bytes.begin(), bytes.end()));
     CHECK_EQ(p.board, "blackbox");
-    CHECK_EQ(p.firmware, blackbox::firmware_hash(s.box().m().core()));
+    CHECK_EQ(p.firmware, c166::firmware_hash(s.box().m().core()));
     CHECK(p.instructions.size() == 5 && p.instructions[0].at == 0xC0'0000 && p.instructions[0].count > 100);
     CHECK_EQ(s.reason("profile.save", {{"path", s.dump.path / "none" / "run"}}), "FAILED");
     s.call("profile.clear");

@@ -11,6 +11,10 @@ add_library(atmega32c1 STATIC
 target_include_directories(atmega32c1 PUBLIC include)
 target_link_libraries(atmega32c1 PUBLIC avr can)
 
+# The part as the shared debugger sees it, for a board's target to derive from.
+add_library(atmega32c1_debug STATIC src/target.cpp)
+target_link_libraries(atmega32c1_debug PUBLIC atmega32c1 avr_debug)
+
 add_executable(atmega32c1_test_modules
     tests/test_can.cpp
     tests/test_modules.cpp

@@ -15,7 +15,7 @@
 #include "hc08/engines.h"
 #include "dbc_parser/ast.h"
 #include "pdm32/top/stimulus.h"
-#include "host/debug/symbols.h"
+#include "common/debug/symbols.h"
 
 namespace sim::pdm32 {
 

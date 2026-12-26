@@ -34,7 +34,7 @@ class Signals {
 
     // Nothing if there is no such signal.
     std::optional<double> read(std::string_view name) const;
-    // The value as any number is given (host/control.h parse_number). "" when done, else what is
+    // The value as any number is given (common/debug/number.h). "" when done, else what is
     // wrong; nothing if there is no such signal.
     std::optional<std::string> write(std::string_view name, const nlohmann::json& value) const;
 

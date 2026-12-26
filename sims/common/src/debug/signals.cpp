@@ -1,10 +1,10 @@
-#include "host/signals.h"
+#include "common/debug/signals.h"
 
 #include <algorithm>
 
 #include <spdlog/fmt/fmt.h>
 
-#include "host/control.h"
+#include "common/debug/number.h"
 
 namespace sim::common {
 

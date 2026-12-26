@@ -2,7 +2,7 @@
 //
 //   t                    simulated time, seconds
 //   pc sp r3 lr ...      the CPU's registers, by their assembler names (DebugTarget::registers lists them)
-//   state.fan.target     what C calls it, by its type, when the firmware's C is loaded (host/debug/source.h)
+//   state.fan.target     what C calls it, by its type, when the firmware's C is loaded (common/debug/source.h)
 //   SYMBOL  SYMBOL[k]    otherwise, a byte of a firmware symbol, k bytes on
 //   SYMBOL.w .l .f       a 16-bit, 32-bit or single-precision value there, in the target's byte order
 //   $0100  0x0100        a byte at an address (and .w .l .f after it)
@@ -16,7 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "host/debug/target.h"
+#include "common/debug/target.h"
 
 namespace sim::common {
 

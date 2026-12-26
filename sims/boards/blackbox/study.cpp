@@ -7,6 +7,7 @@
 #include "blackbox/verbs.h"
 #include "c166/language.h"
 #include "c166/program.h"
+#include "c166/target.h"
 #include "study/run.h"
 
 namespace sim::blackbox::cli {
@@ -53,7 +54,7 @@ int runStudy(::cli::Context& context) {
         return true;
     });
     return study::run(context, {.app = kApp,
-                                .firmware = {kBoard, firmware_hash(core)},
+                                .firmware = {kBoard, c166::firmware_hash(core)},
                                 .program = program,
                                 .roots = c166::vector_targets(program, c166::kFlashBase)});
 }

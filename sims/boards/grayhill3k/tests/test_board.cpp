@@ -317,7 +317,15 @@ TEST(board_agent_methods) {
     CHECK(!target.decode(0x7001).valid);
     CHECK(!target.decode(0x8000).valid);
     CHECK(!target.peek(0x7FFF, bytes, 2));
-    CHECK(!target.peek(kDataBase + 0x8FF, bytes, 2));
-    CHECK(target.peek(kEepromBase + 0x3FF, bytes, 1) && bytes[0] == 0xFF);
+    CHECK(!target.peek(avr::kDataBase + 0x8FF, bytes, 2));
+    CHECK(target.peek(avr::kEepromBase + 0x3FF, bytes, 1) && bytes[0] == 0xFF);
+    CHECK(!target.peek(avr::kEepromBase + 0x400, bytes, 1) && !target.poke(avr::kEepromBase + 0x400, bytes, 1));
+    bytes[0] = 0x5A;
+    CHECK(target.poke(avr::kEepromBase + 0x3FF, bytes, 1) && target.peek(avr::kEepromBase + 0x3FF, bytes + 1, 1));
+    CHECK_EQ(bytes[1], 0x5A);
+    // a register of two bytes reads as one value
+    keypad.m().poke(atmega32c1::reg::EEARL, 0x34);
+    keypad.m().poke(atmega32c1::reg::EEARL + 1, 0x01);
+    CHECK_EQ(target.read_device_name("EEAR", error).value_or(-1), double(0x0134));
     CHECK(!target.poke(0, bytes, 1));
 }

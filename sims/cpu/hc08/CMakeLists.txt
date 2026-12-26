@@ -25,6 +25,10 @@ target_link_libraries(hc08
         asmjit::asmjit
 )
 
+# The core as the shared debugger sees it, for a board's target to derive from.
+add_library(hc08_debug STATIC src/target.cpp)
+target_link_libraries(hc08_debug PUBLIC hc08 sim_common_debug)
+
 # ---------------------------------------------------------------------- tests
 
 # The ISA, the three engines, the machine, images and the JIT, without any
@@ -45,8 +49,12 @@ add_project_test(TARGET hc08_test_core LABELS hc08 unit)
 add_executable(hc08_engine_diff tools/engine_diff.cpp)
 target_link_libraries(hc08_engine_diff PRIVATE hc08)
 add_project_test(TARGET hc08_engine_diff NAME hc08_test_engine_diff_block LABELS hc08 slow
-    ARGS --engine-diff --engine block --cases 20000)
+    ARGS --engine block --cases 20000)
 add_project_test(TARGET hc08_engine_diff NAME hc08_test_engine_diff_jit LABELS hc08 slow
-    ARGS --engine-diff --engine jit --cases 20000)
+    ARGS --engine jit --cases 20000)
 add_project_test(TARGET hc08_engine_diff NAME hc08_test_engine_diff_catches_broken LABELS hc08 slow
-    ARGS --engine-diff --engine broken --cases 2000 WILL_FAIL)
+    ARGS --engine broken --cases 2000)
+
+add_executable(hc08_test_target tests/test_target.cpp)
+target_link_libraries(hc08_test_target PRIVATE hc08_debug sim_common_debug_test mctest)
+add_project_test(TARGET hc08_test_target LABELS hc08 unit)

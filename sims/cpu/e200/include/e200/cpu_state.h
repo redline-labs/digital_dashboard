@@ -12,6 +12,8 @@
 #include <array>
 #include <cstdint>
 
+#include "common/run.h"
+
 
 namespace sim::e200 {
 
@@ -238,21 +240,7 @@ struct CpuState {
     }
 };
 
-// Why the core returned. A stop is a value, never an exception.
-enum class StopKind : uint8_t {
-    None,     // (internal: the instruction completed)
-    Limit,    // the cycle limit was reached (the quantum ended)
-    Wait,     // wait executed, or MSR[WE] set: the core sleeps until an interrupt (pc is past it)
-    Watch,    // a watched pc was reached (pc at it, not executed)
-    Break,    // a data watch fired or a break was requested: the run stopped after the instruction
-    Exit,     // request_exit(): the run was asked to end
-    Checkstop,  // an interrupt the core cannot take (a machine check with MSR[ME] clear): the part stops
-};
-
-struct Stop {
-    StopKind kind = StopKind::None;
-    uint32_t pc = 0;
-    uint32_t detail = 0;
-};
+using common::Stop;
+using common::StopKind;
 
 }  // namespace sim::e200

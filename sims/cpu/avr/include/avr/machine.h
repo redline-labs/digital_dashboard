@@ -144,6 +144,9 @@ class Machine {
     uint64_t now() const {
         return core_->s.cycles;
     }
+    uint64_t hz() const {
+        return cfg.clock_hz;
+    }
     double seconds() const {
         return common::to_seconds(now(), cfg.clock_hz);
     }
@@ -191,16 +194,14 @@ class Machine {
     }
 
     // ------------------------------------------------------------------ debugging
-    void watch_pc(uint16_t pc, bool on);  // in words
+    void watch_pc(uint32_t pc, bool on);  // in words
+    // The next run passes a watch at `pc` once.
+    void skip_pc_once(uint32_t pc) {
+        core_->s.skip_watch_pc = int32_t(pc);
+    }
     void clear_pc_watches();
 
-    struct DataWatch {
-        uint16_t begin = 0;
-        uint16_t end = 0;  // inclusive, so a watch can reach 0xFFFF
-        bool on_read = false;
-        bool on_write = true;
-        std::function<bool(uint16_t address, uint8_t value, bool write)> fn;  // true: stop after this instruction
-    };
+    using DataWatch = common::DataWatch;
     int add_data_watch(DataWatch watch);
     void remove_data_watch(int id);
 
@@ -296,8 +297,7 @@ class Machine {
 
     std::vector<bool> pc_watch_ = std::vector<bool>(kFlashWords, false);
     int pc_watch_count_ = 0;
-    std::vector<std::pair<int, DataWatch>> data_watches_;
-    int next_watch_id_ = 1;
+    common::DataWatches data_watches_;
 
     DecodeCache decode_cache_;
     std::unique_ptr<jit::JitEngine> jit_;

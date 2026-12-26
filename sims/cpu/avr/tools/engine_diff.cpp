@@ -5,22 +5,19 @@
 // CLI sections) with some plain random words among them, over a device that raises interrupts and moves its next event
 // closer, and slices of random length, so that the limit falls everywhere.
 //
-//   avr_engine_diff --engine block|jit|broken [--cases N] [--seed S] [--slices K] [--threads T]
-//
-// `broken` runs a program in which one ADD is an ADC; ctest expects it to be caught.
+// `broken` runs a program in which one ADD is an ADC. The options: common/engine_diff.h.
 #include <algorithm>
-#include <atomic>
-#include <cstdio>
+#include <format>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
-#include <thread>
-
-#include <spdlog/spdlog.h>
+#include <string_view>
 
 #include "avr/assembler.h"
 #include "avr/jit.h"
 #include "avr/machine.h"
+#include "common/engine_diff.h"
 
 using namespace sim::avr;
 
@@ -379,28 +376,19 @@ struct Side {
     }
 };
 
-void print_state(const char* name, const CpuState& s) {
-    std::fprintf(stderr, "  %-7s pc=%04X sreg=%02X sp=%04X inhibit=%d cycles=%llu\n   ", name, 2 * s.pc, s.data[kSreg],
-                 s.sp(), int(s.irq_inhibit), static_cast<unsigned long long>(s.cycles));
+std::string state_text(std::string_view name, const CpuState& s) {
+    std::string out = std::format("  {:<7} pc={:04X} sreg={:02X} sp={:04X} inhibit={:d} cycles={}\n   ", name, 2 * s.pc,
+                                  s.data[kSreg], s.sp(), s.irq_inhibit, s.cycles);
     for (size_t r = 0; r < 32; r++) {
-        std::fprintf(stderr, " %02X", s.data[r]);
+        out += std::format(" {:02X}", s.data[r]);
     }
-    std::fprintf(stderr, "\n");
+    return out + "\n";
 }
 
-struct Totals {
-    std::atomic<uint64_t> cycles{0};
-    std::atomic<uint64_t> traces{0};
-    std::atomic<uint64_t> entries{0};
-    std::atomic<uint64_t> bails{0};
-    std::atomic<uint64_t> interpreted{0};
-};
-
-// false: the engines differ
-bool run_case(uint64_t seed, const std::string& engine, int slices, Totals& totals) {
-    const Program program = Generator(seed).make();
+std::optional<std::string> run_case(const sim::common::EngineDiffCase& c, sim::common::EngineDiffTotals& totals) {
+    const Program program = Generator(c.seed).make();
     Program other = program;
-    if (engine == "broken") {
+    if (c.engine == "broken") {
         for (size_t k = 0; k + 1 < other.image.size(); k += 2) {
             if ((other.image[k + 1] & 0xFC) == 0x0C) {
                 other.image[k + 1] = uint8_t(other.image[k + 1] | 0x10);  // ADD -> ADC
@@ -408,9 +396,9 @@ bool run_case(uint64_t seed, const std::string& engine, int slices, Totals& tota
         }
     }
     const Side a(Engine::Interpreter, program);
-    const Side b(engine == "jit" ? Engine::Jit : Engine::Block, other);
-    std::mt19937_64 rng(seed ^ 0x9E3779B97F4A7C15ull);
-    for (int k = 0; k < slices; k++) {
+    const Side b(c.engine == "jit" ? Engine::Jit : Engine::Block, other);
+    std::mt19937_64 rng(c.seed ^ 0x9E3779B97F4A7C15ull);
+    for (uint64_t k = 0; k < c.slices; k++) {
         const uint64_t until = a.m->now() + 1 + rng() % (k % 4 == 3 ? 3000 : 120);
         const Stop ra = a.m->run_until(until);
         const Stop rb = b.m->run_until(until);
@@ -418,95 +406,35 @@ bool run_case(uint64_t seed, const std::string& engine, int slices, Totals& tota
         const CpuState& y = b.m->cpu();
         if (ra.kind != rb.kind || x.pc != y.pc || x.cycles != y.cycles || x.data != y.data || x.wdr_at != y.wdr_at ||
             x.irq_inhibit != y.irq_inhibit || a.probe->hash != b.probe->hash) {
-            static std::atomic<bool> told{false};
-            if (!told.exchange(true)) {
-                std::fprintf(stderr, "engine-diff: seed %llu slice %d differs (stop %d vs %d), devices %s\n",
-                             static_cast<unsigned long long>(seed), k, int(ra.kind), int(rb.kind),
-                             a.probe->hash == b.probe->hash ? "the same" : "differ");
-                print_state("interp", x);
-                print_state(engine.c_str(), y);
-                for (size_t at = 0x20; at < 0x900; at++) {
-                    if (x.data[at] != y.data[at]) {
-                        std::fprintf(stderr, "  data 0x%03zX: %02X vs %02X\n", at, x.data[at], y.data[at]);
-                    }
+            std::string out = std::format("slice {} (stop {} vs {}), devices {}\n", k, int(ra.kind), int(rb.kind),
+                                          a.probe->hash == b.probe->hash ? "the same" : "differ") +
+                              state_text("interp", x) + state_text(c.engine, y);
+            for (size_t at = 0x20; at < 0x900; at++) {
+                if (x.data[at] != y.data[at]) {
+                    out += std::format("  data 0x{:03X}: {:02X} vs {:02X}\n", at, x.data[at], y.data[at]);
                 }
             }
-            return false;
+            return out;
         }
         if (ra.kind != StopKind::Limit) {
             break;
         }
     }
-    totals.cycles += a.m->now();
+    totals.add("cycles", a.m->now());
     if (const jit::JitEngine* const j = b.m->jit()) {
-        totals.traces += j->stats.traces;
-        totals.entries += j->stats.entries;
-        totals.bails += j->stats.bails;
-        totals.interpreted += j->stats.interpreted;
+        totals.add("traces", j->stats.traces);
+        totals.add("entries", j->stats.entries);
+        totals.add("bails", j->stats.bails);
+        totals.add("instructions interpreted", j->stats.interpreted);
     }
-    return true;
+    return std::nullopt;
 }
+
+constexpr std::string_view kDiffEngines[] = {"block", "jit", "broken"};
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string engine;
-    int cases = 1000;
-    int slices = 60;
-    unsigned threads = std::min(8u, std::max(1u, std::thread::hardware_concurrency()));
-    uint64_t seed = 1;
-    for (int k = 1; k + 1 < argc; k += 2) {
-        const std::string option = argv[k];
-        const std::string value = argv[k + 1];
-        if (option == "--engine") {
-            engine = value;
-        } else if (option == "--cases") {
-            cases = std::stoi(value);
-        } else if (option == "--slices") {
-            slices = std::stoi(value);
-        } else if (option == "--seed") {
-            seed = std::stoull(value);
-        } else if (option == "--threads") {
-            threads = unsigned(std::stoul(value));
-        } else {
-            engine.clear();
-            break;
-        }
-    }
-    if (engine != "block" && engine != "jit" && engine != "broken") {
-        std::fprintf(stderr, "usage: avr_engine_diff --engine block|jit|broken [--cases N] [--seed S] [--slices K]\n");
-        return 2;
-    }
-    if (engine == "jit" && !kHostHasJit) {
-        std::printf("engine-diff jit: no backend for this host, skipped\n");
-        return PROJECT_TEST_SKIP_CODE;
-    }
-
-    Totals totals;
-    std::atomic<int> next{0};
-    std::atomic<int> different{0};
-    std::vector<std::jthread> workers;
-    for (unsigned t = 0; t < threads; t++) {
-        workers.emplace_back([&] {
-            for (int c = next++; c < cases; c = next++) {
-                if (!run_case(seed + uint64_t(c), engine, slices, totals)) {
-                    different++;
-                }
-            }
-        });
-    }
-    workers.clear();
-    if (different != 0) {
-        std::fprintf(stderr, "engine-diff %s: %d of %d cases differ\n", engine.c_str(), different.load(), cases);
-        return 1;
-    }
-    std::printf("engine-diff %s: %d cases, %llu cycles, no difference", engine.c_str(), cases,
-                static_cast<unsigned long long>(totals.cycles.load()));
-    if (engine == "jit") {
-        std::printf(" (%llu traces, %llu entries, %llu bails, %llu instructions interpreted)",
-                    static_cast<unsigned long long>(totals.traces.load()), static_cast<unsigned long long>(totals.entries.load()),
-                    static_cast<unsigned long long>(totals.bails.load()), static_cast<unsigned long long>(totals.interpreted.load()));
-    }
-    std::printf("\n");
-    return 0;
+    return sim::common::run_engine_diff(
+        {.name = "avr_engine_diff", .engines = kDiffEngines, .host_has_jit = kHostHasJit, .run = run_case}, argc, argv);
 }

@@ -21,6 +21,10 @@ target_link_libraries(e200
         asmjit::asmjit
 )
 
+# The core as the shared debugger sees it, for a board's target to derive from.
+add_library(e200_debug STATIC src/target.cpp)
+target_link_libraries(e200_debug PUBLIC e200 sim_common_debug)
+
 # ---------------------------------------------------------------------- tests
 
 # The ISA, interrupts, MMU and SPE against a flat memory, from programs
@@ -33,13 +37,17 @@ target_link_libraries(e200_test_core PRIVATE e200 mctest)
 add_project_test(TARGET e200_test_core LABELS e200 unit)
 
 # Random programs on the interpreter and another engine, compared at random
-# points. The third run is the JIT with a register corrupted on purpose, which
+# points. The third run is an engine with a register corrupted on purpose, which
 # must be caught: a checker that cannot fail proves nothing.
 add_executable(e200_engine_diff tools/engine_diff.cpp)
 target_link_libraries(e200_engine_diff PRIVATE e200)
 add_project_test(TARGET e200_engine_diff NAME e200_test_engine_diff_block LABELS e200 slow
-    ARGS --engine block --cases 1000)
+    ARGS --engine block --cases 20000)
 add_project_test(TARGET e200_engine_diff NAME e200_test_engine_diff_jit LABELS e200 slow
-    ARGS --engine jit --cases 1000)
+    ARGS --engine jit --cases 20000)
 add_project_test(TARGET e200_engine_diff NAME e200_test_engine_diff_catches_broken LABELS e200 slow
-    ARGS --engine broken --cases 50 WILL_FAIL)
+    ARGS --engine broken --cases 50)
+
+add_executable(e200_test_target tests/test_target.cpp)
+target_link_libraries(e200_test_target PRIVATE e200_debug sim_common_debug_test mctest)
+add_project_test(TARGET e200_test_target LABELS e200 unit)

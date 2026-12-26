@@ -7,6 +7,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include "common/time.h"
+
 namespace sim::armv7 {
 
 namespace {
@@ -982,10 +984,13 @@ Stop Machine::run_core_to(Core& c) {
         c.limit_ = slice_end_;
         const Stop stop = run_engine(c);
         switch (stop.kind) {
+            case StopKind::StopMode:
+            case StopKind::Illegal:
+            case StopKind::Checkstop:
             case StopKind::None:
             case StopKind::Limit:
                 break;
-            case StopKind::Wait:
+            case StopKind::Sleep:
                 c.waiting = true;
                 c.waiting_for_event = stop.detail == 1;
                 break;
@@ -1053,7 +1058,7 @@ Stop Machine::step_instruction(unsigned i, uint64_t max_ticks, bool* executed) {
     Core& c = core(i);
     CpuState& s = c.state;
     const uint64_t before = s.instructions;
-    const uint64_t give_up = s.cycles + max_ticks;
+    const uint64_t give_up = common::later(s.cycles, max_ticks);
     Stop stop{StopKind::Limit, s.pc, 0};
     c.select_soft_tlb();
     while (s.instructions == before && s.cycles < give_up) {
@@ -1074,7 +1079,7 @@ Stop Machine::step_instruction(unsigned i, uint64_t max_ticks, bool* executed) {
             s.skip_watch_pc = stop.pc;  // a step passes a watched pc
             continue;
         }
-        if (stop.kind == StopKind::Wait) {
+        if (stop.kind == StopKind::Sleep) {
             c.waiting = true;
             c.waiting_for_event = stop.detail == 1;
             break;
@@ -1108,32 +1113,21 @@ bool Machine::pc_watched(uint32_t pc) const {
 
 bool Machine::watched_page(uint32_t va) const {
     const uint64_t start = va & ~0xFFFu;
-    for (const auto& [id, w] : data_watches_) {
-        if (w.begin < start + 0x1000 && w.end > start) {
-            return true;
-        }
-    }
-    return false;
+    return data_watches_.overlap(start, start + 0x1000);
 }
 
 void Machine::check_data_watch(uint32_t va, unsigned size, uint32_t value, bool write) {
     for (unsigned k = 0; k < size; ++k) {
         const uint64_t a = uint64_t(va) + k;
         const auto byte = static_cast<uint8_t>(value >> (8 * k));  // little-endian
-        for (auto& [id, w] : data_watches_) {
-            if (a < w.begin || a >= w.end || (write ? !w.on_write : !w.on_read)) {
-                continue;
-            }
-            if (w.fn && w.fn(static_cast<uint32_t>(a), byte, write)) {
-                request_break();  // after this instruction
-            }
+        if (data_watches_.accessed(a, byte, write)) {
+            request_break();  // after this instruction
         }
     }
 }
 
 int Machine::add_data_watch(DataWatch watch) {
-    const int id = next_data_watch_++;
-    data_watches_.emplace_back(id, std::move(watch));
+    const int id = data_watches_.add(std::move(watch));
     flush_all_soft_tlbs();  // the watched pages leave the fast path
     if (jit_) {
         jit_->clear();  // (literal loads translated as constants)
@@ -1143,7 +1137,7 @@ int Machine::add_data_watch(DataWatch watch) {
 }
 
 void Machine::remove_data_watch(int id) {
-    std::erase_if(data_watches_, [id](const auto& w) { return w.first == id; });
+    data_watches_.remove(id);
     flush_all_soft_tlbs();
 }
 

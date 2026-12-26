@@ -22,8 +22,8 @@ target_include_directories(m150_topology PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 add_library(m150_board STATIC board/m150.cpp)
 target_link_libraries(m150_board PUBLIC m150_topology mpc55xx)
 
-add_library(m150_top STATIC top/spec.cpp top/target.cpp)
-target_link_libraries(m150_top PUBLIC m150_board sim_host)
+add_library(m150_top STATIC top/spec.cpp)
+target_link_libraries(m150_top PUBLIC m150_board e200_debug sim_host)
 
 # Its part of the `sim` executable (sims/app).
 add_library(m150_verbs INTERFACE)

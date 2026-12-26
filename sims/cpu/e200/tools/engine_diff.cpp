@@ -1,13 +1,11 @@
 // e200_engine_diff: random programs on the interpreter and on another engine, compared at random points.
 //
-//   e200_engine_diff --engine block|jit|broken [--cases N] [--seed S]
-//
 // Each case assembles a random program (integer, logical, rotate, compare, CR, branch, load/store including the update,
 // multiple, byte-reversed and reserved forms, SPE, LR/CTR/XER moves, sc with a handler) into RAM, starts both machines
 // from the same random registers, and runs them to the same sequence of random times (1..40 cycles apart, so blocks
 // are cut by the limit as often as they run whole), comparing every register, the cycle count and the scratch memory
-// after each. `broken` is the JIT with one register bit flipped part-way: the checker must catch it (the test expects
-// a failure), or a checker that cannot fail would prove nothing.
+// after each. `broken` is the block engine with one register bit flipped part-way. The options: common/engine_diff.h;
+// and --bench, below.
 #include <chrono>
 #include <ctime>
 #if defined(__APPLE__)
@@ -17,9 +15,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 
+#include "common/engine_diff.h"
 #include "e200/assembler.h"
 #include "e200/machine.h"
 
@@ -427,101 +427,73 @@ int bench(const std::string& only, const std::string& workload, uint64_t scale) 
     return 0;
 }
 
+std::optional<std::string> run_case(const sim::common::EngineDiffCase& c, sim::common::EngineDiffTotals& totals) {
+    const bool broken = c.engine == "broken";
+    Generator g(uint32_t(c.seed * 7919u));
+    const Asm program = g.program(20 + g.u(120));
+    auto ref = make_machine(Engine::Interpreter);
+    auto test = make_machine(c.engine == "jit" ? Engine::Jit : Engine::Block);
+    for (Machine* m : {ref.get(), test.get()}) {
+        load(*m, program);
+        install_handlers(*m);
+    }
+    // the same random registers and data on both
+    Generator init(uint32_t(c.seed * 104729u));
+    for (size_t r = 0; r < 31; ++r) {
+        const uint32_t v = init.u(4) == 0 ? init.u(64) : uint32_t(init.rng());
+        ref->state.gpr[r] = test->state.gpr[r] = v;
+    }
+    ref->state.gpr[31] = test->state.gpr[31] = kData;
+    ref->state.cr = test->state.cr = uint32_t(init.rng());
+    ref->state.xer = test->state.xer = uint32_t(init.rng()) & 0xE0000000;
+    ref->state.ctr = test->state.ctr = init.u(50);
+    for (uint32_t off = 0; off < 0x2000; off += 4) {
+        const uint32_t v = uint32_t(init.rng());
+        const uint8_t bytes[4] = {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)};
+        ref->load_image(kData + off, bytes, 4);
+        test->load_image(kData + off, bytes, 4);
+    }
+    ref->state.pc = test->state.pc = kCode;
+
+    uint64_t t = 0;
+    for (uint64_t k = 0; k < c.slices; ++k) {
+        t += 1 + g.u(40);
+        const Stop sa = ref->run_until(t);
+        const Stop sb = test->run_until(t);
+        if (broken && k == 20) {
+            test->state.gpr[g.u(31)] ^= 0x10;
+        }
+        std::string why;
+        if (sa.kind != sb.kind) {
+            why = "stop kinds differ";
+        }
+        if (!why.empty() || !compare(*ref, *test, &why)) {
+            return "at t=" + std::to_string(t) + ": " + why;
+        }
+        if (sa.kind == StopKind::Checkstop) {
+            break;
+        }
+    }
+    totals.add("cycles", ref->now());
+    if (const auto* js = test->jit_stats()) {
+        totals.add("blocks run", js->blocks_run);
+        totals.add("instructions interpreted", js->interpreted);
+    }
+    return std::nullopt;
+}
+
+constexpr std::string_view kDiffEngines[] = {"block", "jit", "broken"};
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "--bench") {
         return bench(argc >= 3 ? argv[2] : "", argc >= 4 ? argv[3] : "", argc >= 5 ? std::strtoull(argv[4], nullptr, 0) : 1);
     }
-    std::string engine_name = "jit";
-    int cases = 2000;
-    uint32_t seed = 1;
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--engine" && i + 1 < argc) {
-            engine_name = argv[++i];
-        } else if (arg == "--cases" && i + 1 < argc) {
-            cases = std::atoi(argv[++i]);
-        } else if (arg == "--seed" && i + 1 < argc) {
-            seed = uint32_t(std::strtoul(argv[++i], nullptr, 0));
-        } else if (arg == "--engine-diff") {
-            // accepted for symmetry with hc08_engine_diff
-        } else {
-            std::fprintf(stderr, "usage: e200_engine_diff --engine block|jit|broken [--cases N] [--seed S]\n");
-            return 2;
-        }
-    }
-    const bool broken = engine_name == "broken";
-    const Engine engine = engine_name == "block" ? Engine::Block : Engine::Jit;
-    if (engine_name != "block" && engine_name != "jit" && !broken) {
-        std::fprintf(stderr, "unknown engine %s\n", engine_name.c_str());
-        return 2;
-    }
-
-    uint64_t compared = 0;
-    uint64_t blocks = 0, interpreted = 0;
-    for (int c = 0; c < cases; ++c) {
-        Generator g(seed * 7919u + uint32_t(c));
-        const Asm program = g.program(20 + g.u(120));
-        auto ref = make_machine(Engine::Interpreter);
-        auto test = make_machine(engine);
-        for (Machine* m : {ref.get(), test.get()}) {
-            load(*m, program);
-            install_handlers(*m);
-        }
-        // the same random registers and data on both
-        Generator init(seed * 104729u + uint32_t(c));
-        for (size_t r = 0; r < 31; ++r) {
-            const uint32_t v = init.u(4) == 0 ? init.u(64) : uint32_t(init.rng());
-            ref->state.gpr[r] = test->state.gpr[r] = v;
-        }
-        ref->state.gpr[31] = test->state.gpr[31] = kData;
-        ref->state.cr = test->state.cr = uint32_t(init.rng());
-        ref->state.xer = test->state.xer = uint32_t(init.rng()) & 0xE0000000;
-        ref->state.ctr = test->state.ctr = init.u(50);
-        for (uint32_t off = 0; off < 0x2000; off += 4) {
-            const uint32_t v = uint32_t(init.rng());
-            const uint8_t bytes[4] = {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)};
-            ref->load_image(kData + off, bytes, 4);
-            test->load_image(kData + off, bytes, 4);
-        }
-        ref->state.pc = test->state.pc = kCode;
-
-        uint64_t t = 0;
-        const uint64_t end = 3000;
-        int step = 0;
-        while (t < end) {
-            t += 1 + g.u(40);
-            const Stop sa = ref->run_until(t);
-            const Stop sb = test->run_until(t);
-            if (broken && step == 20) {
-                test->state.gpr[g.u(31)] ^= 0x10;
-            }
-            ++step;
-            std::string why;
-            if (sa.kind != sb.kind) {
-                why = "stop kinds differ";
-            }
-            if (!why.empty() || !compare(*ref, *test, &why)) {
-                std::fprintf(stderr, "case %d (seed %u) differs at t=%llu: %s\n", c, seed,
-                             static_cast<unsigned long long>(t), why.c_str());
-                return 1;
-            }
-            ++compared;
-            if (sa.kind == StopKind::Checkstop) {
-                break;
-            }
-        }
-        if (const auto* js = test->jit_stats()) {
-            blocks += js->blocks_run;
-            interpreted += js->interpreted;
-        }
-    }
-    if (blocks + interpreted) {
-        std::printf("jit: %llu blocks run, %llu instructions interpreted\n", static_cast<unsigned long long>(blocks),
-                    static_cast<unsigned long long>(interpreted));
-    }
-    std::printf("%d cases, %llu comparisons: %s and the interpreter agree\n", cases, static_cast<unsigned long long>(compared),
-                engine_name.c_str());
-    return 0;
+    return sim::common::run_engine_diff({.name = "e200_engine_diff",
+                                         .engines = kDiffEngines,
+                                         .host_has_jit = jit::host_supported(),
+                                         .slices = 150,
+                                         .run = run_case},
+                                        argc, argv);
 }

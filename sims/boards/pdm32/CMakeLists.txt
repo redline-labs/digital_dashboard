@@ -49,6 +49,7 @@ target_link_libraries(pdm32_sim_core
         can
         gz60
         hc08
+        hc08_debug
         sim_common
         agent_control_core
         dbc_parser

@@ -353,6 +353,12 @@ class Machine final : public common::BusHost {
 
     // pc watches (virtual addresses, on every core)
     void watch_pc(uint32_t pc, bool on);
+    // The next run passes a watch at `pc` once.
+    void skip_pc_once(uint32_t pc) {
+        for (const auto& c : cores_) {
+            c->state.skip_watch_pc = pc;
+        }
+    }
     void clear_pc_watches();
     bool pc_watched(uint32_t pc) const;
     bool watching() const {
@@ -364,13 +370,7 @@ class Machine final : public common::BusHost {
     // Data watches on virtual addresses, on every core: `fn(va, value, is_write)` for each byte a load or store
     // touches in [begin, end); true stops the run after the instruction (a Break). The watched pages are kept out of
     // the software TLBs, so every engine's accesses there take the checked path. Instruction fetches are not seen.
-    struct DataWatch {
-        uint64_t begin = 0;
-        uint64_t end = 0;  // exclusive
-        bool on_read = false;
-        bool on_write = true;
-        std::function<bool(uint32_t va, uint8_t value, bool write)> fn;
-    };
+    using DataWatch = common::DataWatch;
     int add_data_watch(DataWatch watch);
     void remove_data_watch(int id);
 
@@ -518,8 +518,7 @@ class Machine final : public common::BusHost {
     bool exit_requested_ = false;
     bool break_requested_ = false;
     std::vector<uint32_t> pc_watches_;
-    std::vector<std::pair<int, DataWatch>> data_watches_;
-    int next_data_watch_ = 1;
+    common::DataWatches data_watches_;
     bool watched_page(uint32_t va) const;
     void check_data_watch(uint32_t va, unsigned size, uint32_t value, bool write);
     uint32_t caught_vectors_ = 0;

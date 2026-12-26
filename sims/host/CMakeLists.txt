@@ -10,14 +10,11 @@ add_library(sim_host STATIC
     ports.cpp
     serve_config.cpp
     server.cpp
-    signals.cpp
     sim_channel.cpp
     debug/debugger.cpp
     debug/methods.cpp
     debug/names.cpp
     debug/session.cpp
-    debug/source.cpp
-    debug/symbols.cpp
 )
 # Included as "host/server.h".
 target_include_directories(sim_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -25,7 +22,7 @@ target_link_libraries(sim_host
     PUBLIC
         can
         can_zenoh
-        sim_common
+        sim_common_debug
         agent_control_core
         helpers
         nlohmann_json::nlohmann_json

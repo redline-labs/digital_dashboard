@@ -1,4 +1,4 @@
-#include "host/debug/symbols.h"
+#include "common/debug/symbols.h"
 
 #include <algorithm>
 #include <cctype>

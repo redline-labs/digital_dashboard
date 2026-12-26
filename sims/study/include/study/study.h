@@ -44,7 +44,7 @@ class Study {
     json export_text(const json& params);
     json import_text(const json& params);
     // For the debugger, as `sim serve --symbols` reads it: the table of symbols, and the C with where its lines and
-    // variables are (host/debug/source.h).
+    // variables are (common/debug/source.h).
     json symbols(const json& params);
 
     // What was seen in the simulator: the recordings, or {only_in}: the functions that ran in that one alone

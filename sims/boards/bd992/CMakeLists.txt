@@ -13,7 +13,7 @@ target_include_directories(bd992_sim_board PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
 target_link_libraries(bd992_sim_board PUBLIC zynq7000 sim_spi_nor sim_ns16550 sim_i2c_regs sim_eth_phy sim_timg)
 
 add_library(bd992_sim_top STATIC top/spec.cpp top/target.cpp)
-target_link_libraries(bd992_sim_top PUBLIC bd992_sim_board sim_host sim_host_net)
+target_link_libraries(bd992_sim_top PUBLIC bd992_sim_board armv7_debug sim_host sim_host_net)
 
 # Its part of the `sim` executable (sims/app).
 add_library(bd992_verbs STATIC verbs.cpp)

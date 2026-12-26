@@ -261,7 +261,7 @@ TEST(watches_stop_the_run_where_they_should) {
         m->clear_pc_watches();
 
         int hits = 0;
-        const int id = m->add_data_watch({.begin = 0x201, .end = 0x201, .on_read = false, .on_write = true,
+        const int id = m->add_data_watch({.begin = 0x201, .end = 0x202, .on_read = false, .on_write = true,
                                           .fn = [&hits](uint16_t, uint8_t, bool) { return ++hits == 2; }});
         CHECK(m->run_until(100'000).kind == StopKind::Break);
         CHECK_EQ(m->cpu().data[0x201], 2);

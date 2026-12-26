@@ -131,7 +131,7 @@ class Machine final : public common::BusHost {
     // ---- running
     // Reset: the core (reset_core), every device, the decoded code; memories keep their contents.
     void reset();
-    // Runs until now() reaches `until` or a stop other than Limit or Wait.
+    // Runs until now() reaches `until` or a stop other than Limit or Sleep.
     Stop run_until(uint64_t until);
     bool waiting() const {
         return waiting_;
@@ -154,18 +154,16 @@ class Machine final : public common::BusHost {
 
     // pc watches (effective addresses)
     void watch_pc(uint32_t pc, bool on);
+    // The next run passes a watch at `pc` once.
+    void skip_pc_once(uint32_t pc) {
+        state.skip_watch_pc = pc;
+    }
     void clear_pc_watches();
 
     // Data watches on effective addresses: `fn(ea, value, is_write)` for each byte a load or store touches in
     // [begin, end); true stops the run after the instruction (a Break). The watched pages are kept out of the
     // software TLB, so every engine's accesses there take the checked path.
-    struct DataWatch {
-        uint32_t begin = 0;
-        uint32_t end = 0;  // exclusive
-        bool on_read = false;
-        bool on_write = true;
-        std::function<bool(uint32_t ea, uint8_t value, bool write)> fn;
-    };
+    using DataWatch = common::DataWatch;
     int add_data_watch(DataWatch watch);
     void remove_data_watch(int id);
     // Interrupt vectors that stop the run when taken (the debugger's catch): a Break after the entry.
@@ -323,8 +321,7 @@ class Machine final : public common::BusHost {
     bool exit_requested_ = false;
     bool break_requested_ = false;
     std::vector<uint32_t> pc_watches_;
-    std::vector<std::pair<int, DataWatch>> data_watches_;
-    int next_data_watch_ = 1;
+    common::DataWatches data_watches_;
     bool watched_page(uint32_t ea) const;
     void check_data_watch(uint32_t ea, unsigned size, uint32_t value, bool write);
     void drop_decoded_code();

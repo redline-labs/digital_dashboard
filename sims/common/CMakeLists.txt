@@ -20,6 +20,30 @@ add_executable(sim_common_test_files_time tests/test_files_time.cpp)
 target_link_libraries(sim_common_test_files_time PRIVATE sim_common mctest)
 add_project_test(TARGET sim_common_test_files_time LABELS sim_common unit)
 
+add_executable(sim_common_test_engine_diff tests/test_engine_diff.cpp)
+target_link_libraries(sim_common_test_engine_diff PRIVATE sim_common mctest)
+add_project_test(TARGET sim_common_test_engine_diff LABELS sim_common unit)
+
+# What a debugger asks of a simulated device, and the names it uses: a DebugTarget, the firmware's symbols and C, the
+# board's signals. The debugger itself is sims/host/debug; this is down here so that each core can have its own target
+# (cpu/*/target.h) without knowing of it.
+add_library(sim_common_debug STATIC
+    src/debug/number.cpp
+    src/debug/signals.cpp
+    src/debug/source.cpp
+    src/debug/symbols.cpp
+)
+target_link_libraries(sim_common_debug PUBLIC sim_common nlohmann_json::nlohmann_json)
+
+add_executable(sim_common_test_core_target tests/test_core_target.cpp)
+target_link_libraries(sim_common_test_core_target PRIVATE sim_common_debug mctest)
+add_project_test(TARGET sim_common_test_core_target LABELS sim_common unit)
+
+# tests/target_contract.h: what each core's target is held to.
+add_library(sim_common_debug_test INTERFACE)
+target_include_directories(sim_common_debug_test INTERFACE tests)
+target_link_libraries(sim_common_debug_test INTERFACE sim_common_debug mctest)
+
 # What a firmware did while it was watched, as text: from any core's recorder to `sim study`.
 add_library(sim_common_profile STATIC src/profile.cpp)
 target_link_libraries(sim_common_profile PUBLIC sim_common)

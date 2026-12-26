@@ -1,4 +1,4 @@
-#include "host/debug/source.h"
+#include "common/debug/source.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 #include <ranges>
 #include <stdexcept>
 
-#include "host/debug/target.h"
+#include "common/debug/target.h"
 
 namespace sim::common {
 

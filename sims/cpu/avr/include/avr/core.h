@@ -21,6 +21,7 @@
 #include <cstdint>
 
 #include "avr/isa.h"
+#include "common/run.h"
 
 namespace sim::avr {
 
@@ -100,20 +101,7 @@ struct Core {
 
 static_assert(offsetof(Core, s) == 0 && offsetof(CpuState, data) == 0);
 
-// Why the core returned. A stop is a value, never an exception.
-enum class StopKind : uint8_t {
-    None,     // (internal: the instruction completed)
-    Limit,    // the cycle limit was reached
-    Sleep,    // SLEEP executed (pc is past it)
-    Illegal,  // an encoding the part does not define (pc at it)
-    Watch,    // a watched pc was reached (pc at it, not executed)
-    Break,    // a data watch fired: stopped after the instruction
-    Exit,     // the run was asked to end
-};
-
-struct Stop {
-    StopKind kind = StopKind::None;
-    uint16_t pc = 0;  // words
-};
+using common::Stop;
+using common::StopKind;
 
 }  // namespace sim::avr

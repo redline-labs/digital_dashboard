@@ -148,7 +148,7 @@ TEST(machine_pc_watch_stops_before_the_instruction) {
 TEST(machine_data_watch_breaks_after_the_write) {
     auto m = make_machine(CpuEngine::Block, 32'000);
     int hits = 0;
-    m->add_data_watch(Machine::DataWatch{0x50, 0x51, false, true, [&hits](uint16_t, uint8_t value, bool) {
+    m->add_data_watch(Machine::DataWatch{0x50, 0x51, false, true, [&hits](uint64_t, uint8_t value, bool) {
                                              hits++;
                                              return value == 3;
                                          }});

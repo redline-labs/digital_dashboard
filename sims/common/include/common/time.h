@@ -6,6 +6,12 @@
 
 namespace sim::common {
 
+// `ticks` after `now`, or the last tick if that is past it.
+constexpr uint64_t later(uint64_t now, uint64_t ticks) {
+    const uint64_t left = std::numeric_limits<uint64_t>::max() - now;
+    return now + (ticks < left ? ticks : left);
+}
+
 constexpr double to_seconds(uint64_t ticks, uint64_t hz) {
     return double(ticks) / double(hz);
 }

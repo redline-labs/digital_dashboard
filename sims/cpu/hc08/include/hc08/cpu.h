@@ -912,7 +912,7 @@ inline Stop execute_insn(CpuState& s, Env& env, const Insn& in) {
             return Stop{StopKind::StopMode, s.pc, 0};
         case Op::Wait:
             s.set_flag(ccr::kI, false);
-            return Stop{StopKind::Wait, s.pc, 0};
+            return Stop{StopKind::Sleep, s.pc, 0};
         case Op::Txs:
             s.sp = uint16_t(s.hx - 1);
             break;

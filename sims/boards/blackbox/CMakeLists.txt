@@ -13,8 +13,8 @@ add_library(blackbox_board STATIC board/blackbox.cpp)
 target_include_directories(blackbox_board PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(blackbox_board PUBLIC xc2300d sim_spi_eeprom)
 
-add_library(blackbox_top STATIC top/spec.cpp top/target.cpp)
-target_link_libraries(blackbox_top PUBLIC blackbox_board sim_host)
+add_library(blackbox_top STATIC top/spec.cpp)
+target_link_libraries(blackbox_top PUBLIC blackbox_board c166_debug sim_host)
 
 # Its part of the `sim` executable (sims/app).
 add_library(blackbox_verbs STATIC study.cpp)

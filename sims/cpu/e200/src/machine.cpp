@@ -4,6 +4,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include "common/time.h"
+
 namespace sim::e200 {
 
 namespace {
@@ -634,9 +636,12 @@ Stop Machine::run_until(uint64_t until) {
         const Stop stop = run_engine();
         switch (stop.kind) {
             case StopKind::Limit:
+            case StopKind::StopMode:
+            case StopKind::Illegal:
+            case StopKind::Yield:
             case StopKind::None:
                 break;
-            case StopKind::Wait:
+            case StopKind::Sleep:
                 waiting_ = true;
                 break;
             case StopKind::Exit:
@@ -663,39 +668,28 @@ Stop Machine::run_until(uint64_t until) {
 // ------------------------------------------------------------------------------------------- debugging
 
 bool Machine::watched_page(uint32_t ea) const {
-    const uint32_t page_start = ea & ~0xFFFu;
-    for (const auto& [id, w] : data_watches_) {
-        if (w.begin < page_start + kPage && w.end > page_start) {
-            return true;
-        }
-    }
-    return false;
+    const uint64_t start = ea & ~0xFFFu;
+    return data_watches_.overlap(start, start + 0x1000);
 }
 
 void Machine::check_data_watch(uint32_t ea, unsigned size, uint32_t value, bool write) {
     for (unsigned k = 0; k < size; ++k) {
         const uint32_t a = ea + k;
         const uint8_t byte = uint8_t(value >> (8 * (size - 1 - k)));
-        for (auto& [id, w] : data_watches_) {
-            if (a < w.begin || a >= w.end || (write ? !w.on_write : !w.on_read)) {
-                continue;
-            }
-            if (w.fn && w.fn(a, byte, write)) {
-                request_break();  // after this instruction
-            }
+        if (data_watches_.accessed(a, byte, write)) {
+            request_break();  // after this instruction
         }
     }
 }
 
 int Machine::add_data_watch(DataWatch watch) {
-    const int id = next_data_watch_++;
-    data_watches_.push_back({id, std::move(watch)});
+    const int id = data_watches_.add(std::move(watch));
     flush_soft_tlbs();  // the watched pages leave the fast path
     return id;
 }
 
 void Machine::remove_data_watch(int id) {
-    std::erase_if(data_watches_, [id](const auto& w) { return w.first == id; });
+    data_watches_.remove(id);
     flush_soft_tlbs();
 }
 
@@ -703,7 +697,7 @@ Stop Machine::step_instruction(uint64_t max_ticks, bool* executed) {
     const Engine saved = cfg.engine;
     cfg.engine = Engine::Interpreter;
     const uint64_t before = state.instructions;
-    const uint64_t give_up = now() + max_ticks;
+    const uint64_t give_up = common::later(now(), max_ticks);
     Stop stop{StopKind::Limit, state.pc, 0};
     while (state.instructions == before && now() < give_up) {
         stop = run_until(now() + 1);
@@ -711,7 +705,7 @@ Stop Machine::step_instruction(uint64_t max_ticks, bool* executed) {
             state.skip_watch_pc = stop.pc;  // a step passes a watched pc
             continue;
         }
-        if (stop.kind != StopKind::Limit && stop.kind != StopKind::Wait && stop.kind != StopKind::None) {
+        if (stop.kind != StopKind::Limit && stop.kind != StopKind::Sleep && stop.kind != StopKind::None) {
             break;
         }
     }

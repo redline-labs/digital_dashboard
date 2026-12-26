@@ -6,7 +6,6 @@
 #include <stdexcept>
 
 #include "common/files.h"
-#include "common/sha256.h"
 #include "common/snapshot_io.h"
 
 namespace sim::blackbox {
@@ -152,12 +151,6 @@ void Blackbox::serial_send(std::span<const uint8_t> bytes) {
 }
 
 // ---------------------------------------------------------------------------------------------- images
-
-std::string firmware_hash(const c166::Core& core) {
-    common::Sha256 hash;
-    hash.add(core.flash);
-    return hash.hex();
-}
 
 void load_dump(Blackbox& box, const std::string& directory) {
     std::error_code error;

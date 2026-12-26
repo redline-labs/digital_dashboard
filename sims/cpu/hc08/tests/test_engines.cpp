@@ -1,5 +1,5 @@
 // The engines' contract on hand-picked programs: the block engine (decode cache) runs exactly as the interpreter,
-// including after code is rewritten under it. (Random programs: tools/sim_check.cpp --engine-diff.)
+// including after code is rewritten under it. (Random programs: tools/engine_diff.cpp.)
 #include "flat_env.h"
 #include "mctest/test.h"
 #include "hc08/block_engine.h"
@@ -43,8 +43,8 @@ TEST(engines_block_matches_interpreter_on_a_loop) {
     const Stop stop_a = interpret(sa, a);
     const Stop stop_b = run_blocks(sb, b, cache);
 
-    CHECK(stop_a.kind == StopKind::Wait);
-    CHECK(stop_b.kind == StopKind::Wait);
+    CHECK(stop_a.kind == StopKind::Sleep);
+    CHECK(stop_b.kind == StopKind::Sleep);
     CHECK_EQ(sa.a, 136);
     CHECK_EQ(sb.a, sa.a);
     CHECK_EQ(sb.cycles, sa.cycles);

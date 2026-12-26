@@ -278,7 +278,7 @@ TEST(cpu_run_core_takes_interrupt_after_cli_delay) {
     env.load(0x9000, {0x8F});  // WAIT
     const Stop stop =
         run_core(s, env, [&env](uint16_t pc) { return decode(pc, [&env](uint16_t a) { return env.fetch(a); }); });
-    CHECK(stop.kind == StopKind::Wait);
+    CHECK(stop.kind == StopKind::Sleep);
     CHECK_EQ(env.mem[0x00FF], 0x02);  // return address $8002
 }
 

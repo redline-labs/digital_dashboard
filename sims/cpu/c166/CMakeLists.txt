@@ -19,6 +19,10 @@ target_link_libraries(c166
         asmjit::asmjit
 )
 
+# The core as the shared debugger sees it, for a board's target to derive from.
+add_library(c166_debug STATIC src/target.cpp)
+target_link_libraries(c166_debug PUBLIC c166 sim_common_debug)
+
 # The core as the decompiler sees it: its instructions as P-code and its compiler's conventions. Apart from the core, so
 # that a simulator that only runs does not carry Ghidra.
 add_library(c166_decompile STATIC src/program.cpp)
@@ -50,4 +54,8 @@ add_project_test(TARGET c166_engine_diff NAME c166_test_engine_diff_jit LABELS c
 add_project_test(TARGET c166_engine_diff NAME c166_test_engine_diff_recorded LABELS c166 slow
     ARGS --engine recorded --cases 1000)
 add_project_test(TARGET c166_engine_diff NAME c166_test_engine_diff_catches_broken LABELS c166 slow
-    ARGS --engine broken --cases 500 WILL_FAIL)
+    ARGS --engine broken --cases 500)
+
+add_executable(c166_test_target tests/test_target.cpp)
+target_link_libraries(c166_test_target PRIVATE c166_debug sim_common_debug_test mctest)
+add_project_test(TARGET c166_test_target LABELS c166 unit)

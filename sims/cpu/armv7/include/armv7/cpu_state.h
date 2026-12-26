@@ -13,6 +13,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "common/run.h"
+
 namespace sim::armv7 {
 
 // ---------------------------------------------------------------------------------------------------- CPSR
@@ -267,21 +269,7 @@ enum class Vector : uint8_t {
     Fiq = 0x1C,
 };
 
-// Why the core returned. A stop is a value, never an exception.
-enum class StopKind : uint8_t {
-    None,   // (internal: the instruction completed)
-    Limit,  // the cycle limit was reached (the quantum ended)
-    Wait,   // WFI, or WFE with no event: the core sleeps until it is woken (pc is past it)
-    Watch,  // a watched pc was reached (pc at it, not executed)
-    Break,  // a data watch fired, a vector was caught or a break was requested: the run stopped after the instruction
-    Exit,   // request_exit(): the run was asked to end
-    Yield,  // the core asked to let the other run (a failed STREX, SEV): the machine's interleave, not a stop
-};
-
-struct Stop {
-    StopKind kind = StopKind::None;
-    uint32_t pc = 0;
-    uint32_t detail = 0;
-};
+using common::Stop;
+using common::StopKind;
 
 }  // namespace sim::armv7

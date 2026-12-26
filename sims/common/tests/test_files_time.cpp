@@ -21,6 +21,7 @@ static_assert(to_ticks(1.0, 80'000'000) == 80'000'000);
 static_assert(to_ticks(0.4, 1) == 0 && to_ticks(0.5, 1) == 1 && to_ticks(1.5, 1) == 2);  // the nearest
 static_assert(to_ticks(to_seconds(123'456'789, 666'666'666), 666'666'666) == 123'456'789);
 static_assert(to_ticks(-1.0, 1000) == 0);
+static_assert(later(5, 7) == 12 && later(5, kLast) == kLast && later(kLast, 1) == kLast && later(0, kLast) == kLast);
 static_assert(to_ticks(1e300, 1000) == kLast);
 static_assert(to_ticks(std::numeric_limits<double>::infinity(), 1000) == kLast);
 

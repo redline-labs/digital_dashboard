@@ -11,7 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "host/debug/debugger.h"
-#include "host/debug/target.h"
+#include "common/debug/target.h"
 
 namespace sim::common {
 

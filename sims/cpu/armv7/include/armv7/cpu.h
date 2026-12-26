@@ -1174,7 +1174,7 @@ struct Exec {
         if (to_coproc) {
             const uint32_t v = in.rd == 15 ? pc_read(pc, thumb) : s.r[in.rd];
             if (reg15 == cp15(0, 7, 0, 4)) {  // CP15 WFI
-                return Stop{StopKind::Wait, s.pc, 0};
+                return Stop{StopKind::Sleep, s.pc, 0};
             }
             return cp15_write(s, env, reg15, v) ? Stop{} : undefined();
         }
@@ -1748,13 +1748,13 @@ struct Exec {
                 return take_smc(s, env, s.pc, s.cpsr);
             case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Isb: return {};
             case Op::Yield: return Stop{StopKind::Yield, s.pc, 0};
-            case Op::Wfi: return Stop{StopKind::Wait, s.pc, 0};
+            case Op::Wfi: return Stop{StopKind::Sleep, s.pc, 0};
             case Op::Wfe:
                 if (s.event) {
                     s.event = false;
                     return {};
                 }
-                return Stop{StopKind::Wait, s.pc, 1};
+                return Stop{StopKind::Sleep, s.pc, 1};
             case Op::Sev: env.send_event(); return {};
 
             // coprocessors

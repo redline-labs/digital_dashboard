@@ -210,7 +210,7 @@ void Machine::poke(uint16_t address, uint8_t value) {
 
 // ---------------------------------------------------------------------------------------------- watches
 
-void Machine::watch_pc(uint16_t pc, bool on) {
+void Machine::watch_pc(uint32_t pc, bool on) {
     pc &= kPcMask;
     if (pc_watch_[pc] != on) {
         pc_watch_[pc] = on;
@@ -224,23 +224,16 @@ void Machine::clear_pc_watches() {
 }
 
 int Machine::add_data_watch(DataWatch watch) {
-    const int id = next_watch_id_++;
-    data_watches_.emplace_back(id, std::move(watch));
-    return id;
+    return data_watches_.add(std::move(watch));
 }
 
 void Machine::remove_data_watch(int id) {
-    std::erase_if(data_watches_, [id](const auto& entry) { return entry.first == id; });
+    data_watches_.remove(id);
 }
 
 void Machine::check_data_watch(uint16_t address, uint8_t value, bool write) {
-    for (auto& [id, watch] : data_watches_) {
-        if (address < watch.begin || address > watch.end || !(write ? watch.on_write : watch.on_read)) {
-            continue;
-        }
-        if (watch.fn && watch.fn(address, value, write)) {
-            request_break();
-        }
+    if (data_watches_.accessed(address, value, write)) {
+        request_break();
     }
 }
 
@@ -305,6 +298,9 @@ Stop Machine::run_until(uint64_t until) {
             case StopKind::Watch:
                 return stop;
             case StopKind::Limit:
+            case StopKind::StopMode:
+            case StopKind::Yield:
+            case StopKind::Checkstop:
             case StopKind::None:
             case StopKind::Break:
             case StopKind::Exit:

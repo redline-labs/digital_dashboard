@@ -22,6 +22,7 @@
 #include <cstdint>
 
 #include "c166/isa.h"
+#include "common/run.h"
 
 namespace sim::c166 {
 
@@ -139,20 +140,7 @@ constexpr bool in_sfr_area(uint32_t address) {
     return address < 0x1'0000 && (address >= 0xFE00 || (address >= 0xF000 && address < 0xF200));
 }
 
-// Why the core returned. A stop is a value, never an exception.
-enum class StopKind : uint8_t {
-    None,     // (internal: the instruction completed)
-    Limit,    // the cycle limit was reached
-    Sleep,    // IDLE executed (pc is past it)
-    Illegal,  // an instruction that is not modelled, or code where there is none (pc at it)
-    Watch,    // a watched pc was reached (pc at it, not executed)
-    Break,    // a data watch fired: stopped after the instruction
-    Exit,     // the run was asked to end
-};
-
-struct Stop {
-    StopKind kind = StopKind::None;
-    uint32_t pc = 0;
-};
+using common::Stop;
+using common::StopKind;
 
 }  // namespace sim::c166

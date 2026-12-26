@@ -75,9 +75,9 @@ constexpr std::array<IndexedName, N> indexed_names(std::string_view before, std:
 }
 
 // Tables one after the other.
-template <class Device, size_t... N>
-constexpr std::array<Signal<Device>, (N + ...)> joined(const std::array<Signal<Device>, N>&... tables) {
-    std::array<Signal<Device>, (N + ...)> all{};
+template <class Row, size_t... N>
+constexpr std::array<Row, (N + ...)> joined(const std::array<Row, N>&... tables) {
+    std::array<Row, (N + ...)> all{};
     auto at = all.begin();
     ((at = std::ranges::copy(tables, at).out), ...);
     return all;

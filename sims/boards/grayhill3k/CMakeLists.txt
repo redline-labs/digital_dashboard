@@ -12,8 +12,8 @@ add_library(grayhill3k_board STATIC board/keypad.cpp)
 target_include_directories(grayhill3k_board PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(grayhill3k_board PUBLIC atmega32c1)
 
-add_library(grayhill3k_top STATIC top/spec.cpp top/target.cpp)
-target_link_libraries(grayhill3k_top PUBLIC grayhill3k_board sim_host)
+add_library(grayhill3k_top STATIC top/spec.cpp)
+target_link_libraries(grayhill3k_top PUBLIC grayhill3k_board atmega32c1_debug sim_host)
 
 # Its part of the `sim` executable (sims/app).
 add_library(grayhill3k_verbs INTERFACE)

@@ -17,9 +17,9 @@
 
 #include <nlohmann/json.hpp>
 
-#include "host/debug/source.h"
-#include "host/debug/symbols.h"
-#include "host/signals.h"
+#include "common/debug/source.h"
+#include "common/debug/symbols.h"
+#include "common/debug/signals.h"
 
 namespace sim::common {
 

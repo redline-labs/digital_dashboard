@@ -1001,7 +1001,7 @@ inline Stop execute_insn(CpuState& s, Env& env, const Insn& in) {
             write_msr(s, env, s.gpr[in.d]);
             if (s.msr & kMsrWe) {
                 s.pc = next;
-                return Stop{StopKind::Wait, next, 0};
+                return Stop{StopKind::Sleep, next, 0};
             }
             break;
         case Op::Wrtee:
@@ -1034,7 +1034,7 @@ inline Stop execute_insn(CpuState& s, Env& env, const Insn& in) {
             break;
         case Op::Wait:
             s.pc = next;
-            return Stop{StopKind::Wait, next, 0};
+            return Stop{StopKind::Sleep, next, 0};
         case Op::Tlbwe:
             E200_PRIVILEGED();
             tlb_write(s, env);

@@ -23,8 +23,8 @@
 #include "common/signal.h"
 #include "common/timed.h"
 #include "host/control.h"
-#include "host/debug/symbols.h"
-#include "host/debug/target.h"
+#include "common/debug/symbols.h"
+#include "common/debug/target.h"
 #include "host/ports.h"
 
 namespace sim::common {

@@ -87,6 +87,10 @@ class Machine final : public common::IrqSink {
         return common::to_seconds(now(), cfg.tick_hz);
     }
 
+    uint64_t hz() const {
+        return cfg.tick_hz;
+    }
+
     uint64_t ticks_per_us() const {
         return cfg.tick_hz / 1'000'000;
     }
@@ -142,17 +146,14 @@ class Machine final : public common::IrqSink {
     }
 
     // ------------------------------------------------------------------ debugging
-    void watch_pc(uint16_t pc, bool on);
+    void watch_pc(uint32_t pc, bool on);
+    // The next run passes a watch at `pc` once.
+    void skip_pc_once(uint32_t pc) {
+        cpu.skip_watch_pc = int32_t(pc);
+    }
     void clear_pc_watches();
 
-    struct DataWatch {
-        uint16_t begin = 0;
-        uint16_t end = 0;  // exclusive
-        bool on_read = false;
-        bool on_write = true;
-        // returns true to stop the run after this instruction
-        std::function<bool(uint16_t addr, uint8_t value, bool write)> fn;
-    };
+    using DataWatch = common::DataWatch;
     int add_data_watch(DataWatch watch);
     void remove_data_watch(int id);
 
@@ -301,8 +302,7 @@ class Machine final : public common::IrqSink {
 
     std::vector<uint64_t> pc_watch_ = std::vector<uint64_t>(1024, 0);
     int pc_watch_count_ = 0;
-    std::vector<std::pair<int, DataWatch>> data_watches_;
-    int next_watch_id_ = 1;
+    common::DataWatches data_watches_;
 
     DecodeCache decode_cache_;
     std::unique_ptr<jit::JitCache> jit_;
