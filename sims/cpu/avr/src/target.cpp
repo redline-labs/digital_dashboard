@@ -1,8 +1,10 @@
 #include "avr/target.h"
 
+#include <array>
 #include <utility>
 
 #include "avr/isa.h"
+#include "common/sha256.h"
 
 namespace sim::avr {
 
@@ -41,7 +43,16 @@ constexpr uint32_t kFlashBytes = uint32_t{kFlashWords} * 2;
 
 }  // namespace
 
-Target::Target(Machine& machine, common::Symbols symbols) : CoreTarget(machine, kRegisters, std::move(symbols)) {
+std::string firmware_hash(const Core& core) {
+    common::Sha256 hash;
+    for (const uint16_t word : core.flash) {
+        hash.add(std::array{uint8_t(word), uint8_t(word >> 8)});
+    }
+    return hash.hex();
+}
+
+Target::Target(Machine& machine, common::Symbols symbols)
+    : CoreTarget(machine, kRegisters, std::move(symbols)), firmware_(firmware_hash(machine.core())) {
 }
 
 uint64_t Target::pc() const {

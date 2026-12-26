@@ -3,7 +3,8 @@
 #include <optional>
 #include <stdexcept>
 
-#include "avr/cpu.h"
+#include "avr/interp.h"
+#include "avr/semantics.h"
 #include "jit/ir.h"
 
 namespace sim::avr::jit {
@@ -187,10 +188,6 @@ class Builder {
     void set_flag(unsigned f, Flag v) {
         flags_[f] = v;
     }
-    void zn(Ref v) {
-        set_flag(kFlagZ, zero(v));
-        set_flag(kFlagN, sign(v));
-    }
     Flag zero(Ref v) const {
         if (const auto k = value_of(v)) {
             return constant(*k == 0);
@@ -216,49 +213,37 @@ class Builder {
         }
         return Flag{FlagKind::Bit, uint8_t(b), v};
     }
-    void logic_flags(Ref v) {
-        zn(v);
-        set_flag(kFlagV, constant(false));
-        set_flag(kFlagS, flags_[kFlagN]);
-    }
-    void arithmetic_flags(Ref v, bool carry_and_half) {
-        zn(v);
-        set_flag(kFlagV, Flag{FlagKind::Overflow, 0, v});
-        set_flag(kFlagS, Flag{FlagKind::Less, 0, v});
-        if (carry_and_half) {
-            set_flag(kFlagC, Flag{FlagKind::Carry, 0, v});
-            set_flag(kFlagH, Flag{FlagKind::Half, 0, v});
-        }
-    }
+    using Result = Sum<Ref, Flag>;
+    static constexpr Flag kNoCarry{FlagKind::None};
 
-    // a +- b +- carry with every flag. An operation on constants is not folded away: its flags are recipes that name
-    // it, and the emitter computes constants cheaply enough.
-    Ref arithmetic(IrOp op, Ref a, Ref b, Flag carry, bool compare, bool chained_zero) {
+    // a +- b +- carry. An operation on constants is not folded away: its flags are recipes that name it, and the emitter
+    // computes constants cheaply enough.
+    Result arithmetic(IrOp op, Ref a, Ref b, Flag carry, bool compare) {
         if (carry.kind == FlagKind::Const && carry.bit == 0) {
-            carry = Flag{FlagKind::None};
+            carry = kNoCarry;
         }
-        const bool wide = node(a).wide;
-        const Flag old_zero = flags_[kFlagZ];
-        const Ref v = add(Node{.op = op, .wide = wide, .compare = compare, .a = a, .b = b, .carry = carry});
-        arithmetic_flags(v, true);
-        if (chained_zero) {
-            chain_zero(old_zero, v);
-        }
-        return v;
+        const Ref v = add(Node{.op = op, .wide = node(a).wide, .compare = compare, .a = a, .b = b, .carry = carry});
+        return {v, Flag{FlagKind::Carry, 0, v}, Flag{FlagKind::Half, 0, v}, Flag{FlagKind::Overflow, 0, v},
+                Flag{FlagKind::Less, 0, v}};
     }
-    // Z after CPC, SBC and SBCI: still set only if it was
-    void chain_zero(Flag old_zero, Ref v) {
+    Ref logic(IrOp op, Ref a, Ref b) {
+        const auto ka = value_of(a);
+        const auto kb = value_of(b);
+        if (a == b) {
+            return op == IrOp::Xor ? c8(0) : a;
+        }
+        if (ka && kb) {
+            return c8(op == IrOp::And ? *ka & *kb : op == IrOp::Or ? *ka | *kb : *ka ^ *kb);
+        }
+        return add(Node{.op = op, .a = a, .b = b});
+    }
+    // Z after CPC, SBC and SBCI: set if v is zero and it was set
+    Flag chained_zero(Flag old_zero, Ref v) {
         switch (old_zero.kind) {
-            case FlagKind::Const:
-                if (old_zero.bit == 0) {
-                    set_flag(kFlagZ, constant(false));
-                }
-                return;
+            case FlagKind::Const: return old_zero.bit == 0 ? constant(false) : zero(v);
             case FlagKind::Zero:
                 if (node(old_zero.a).wide == node(v).wide) {
-                    const Ref both = add(Node{.op = IrOp::Or, .wide = node(v).wide, .a = old_zero.a, .b = v});
-                    set_flag(kFlagZ, Flag{FlagKind::Zero, 0, both});
-                    return;
+                    return Flag{FlagKind::Zero, 0, add(Node{.op = IrOp::Or, .wide = node(v).wide, .a = old_zero.a, .b = v})};
                 }
                 break;
             case FlagKind::None: case FlagKind::Memory: case FlagKind::Bit: case FlagKind::Sign: case FlagKind::Carry:
@@ -268,8 +253,7 @@ class Builder {
         // SREG in memory, or a mix of widths: make both halves of the question bytes that are 0 when Z holds
         const Ref was = add(Node{.op = IrOp::Xor, .a = flag_byte(old_zero), .b = c8(1)});
         const Ref now = node(v).wide ? add(Node{.op = IrOp::Or, .a = lo(v), .b = hi(v)}) : v;
-        const Ref both = add(Node{.op = IrOp::Or, .a = was, .b = now});
-        set_flag(kFlagZ, Flag{FlagKind::Zero, 0, both});
+        return Flag{FlagKind::Zero, 0, add(Node{.op = IrOp::Or, .a = was, .b = now})};
     }
     // A flag as a byte, 0 or 1: 0 + 0 + flag
     Ref flag_byte(Flag f) {
@@ -380,8 +364,9 @@ class Builder {
                 }
                 return address == kSpl ? lo(sp()) : hi(sp());
             case Fixed::Device: case Fixed::Gated: {
-                Node n{.op = IrOp::ReadDevice, .imm = address, .cycles = before_ + insn_cycles()};
-                return add(n);  // the caller gives it its exit, which needs the state after the instruction
+                // (its exit needs the state after the instruction: finish_device())
+                device_node_ = add(Node{.op = IrOp::ReadDevice, .imm = address, .cycles = before_ + insn_cycles()});
+                return device_node_;
             }
             case Fixed::Interpret: break;
         }
@@ -515,7 +500,13 @@ class Builder {
         if (!a || !b) {
             return false;
         }
-        const Ref v = arithmetic(add_pair ? IrOp::Add : IrOp::Sub, *a, *b, Flag{FlagKind::None}, !writes, false);
+        const auto [v, carry, half, overflow, less] = arithmetic(add_pair ? IrOp::Add : IrOp::Sub, *a, *b, kNoCarry, !writes);
+        set_flag(kFlagC, carry);
+        set_flag(kFlagH, half);
+        set_flag(kFlagV, overflow);
+        set_flag(kFlagS, less);
+        set_flag(kFlagN, sign(v));
+        set_flag(kFlagZ, zero(v));
         if (writes) {
             const Ref l = lo(v);
             const Ref h = hi(v);
@@ -533,309 +524,191 @@ class Builder {
         return true;
     }
 
-    void insn(const Step& s) {
-        const Insn& in = s.insn;
-        const auto next_pc = uint16_t((s.pc + in.words) & kPcMask);
-        const Flag no_carry{FlagKind::None};
-        device_node_ = kNoRef;
+    // semantics.h over this translator's values: arithmetic makes a node, and its flags are recipes that name it.
+    struct Domain {
+        Builder& b;
+        const Step& step_of;
 
-        const auto binary = [&](IrOp op, Ref b, Flag carry, bool store_it, bool chained) {
-            const Ref v = arithmetic(op, reg(in.rd), b, carry, !store_it, chained);
-            if (store_it) {
-                set_reg(in.rd, v);
-            }
-        };
-        const auto logic = [&](IrOp op, Ref a, Ref b) {
-            Ref v = kNoRef;
-            const auto ka = value_of(a);
-            const auto kb = value_of(b);
-            if (op == IrOp::Xor && a == b) {
-                v = c8(0);
-            } else if (op != IrOp::Xor && a == b) {
-                v = a;
-            } else if (ka && kb) {
-                v = c8(op == IrOp::And ? *ka & *kb : op == IrOp::Or ? *ka | *kb : *ka ^ *kb);
-            } else {
-                v = add(Node{.op = op, .a = a, .b = b});
-            }
-            logic_flags(v);
-            set_reg(in.rd, v);
-        };
-        const auto multiply = [&](int signs, bool fractional) {
-            const Ref p = add(Node{.op = IrOp::Mul, .wide = true, .a = reg(in.rd), .b = reg(in.rr), .imm = signs});
-            const Ref v = fractional ? add(Node{.op = IrOp::Shl1, .wide = true, .a = p}) : p;
-            set_reg_pair(0, v);
-            set_flag(kFlagC, bit(p, 15));
-            set_flag(kFlagZ, zero(v));
-        };
-        const auto load_to = [&](Ref v) {
-            set_reg(in.rd, v);
-            if (node(v).op == IrOp::ReadDevice && node(v).exit == 0xFFFF) {
-                device_node_ = v;
-            }
-        };
-
-        switch (in.op) {
-            case Op::Nop: case Op::Break: case Op::Rjmp: case Op::Jmp: break;
-
-            case Op::Movw: {
-                const Ref l = reg(in.rr);
-                const Ref h = reg(uint8_t(in.rr + 1));
-                set_reg(in.rd, l);
-                set_reg(uint8_t(in.rd + 1), h);
-                break;
-            }
-            case Op::Mov: set_reg(in.rd, reg(in.rr)); break;
-            case Op::Ldi: set_reg(in.rd, c8(in.k)); break;
-
-            case Op::Add:
-                if (!fuse(s)) {
-                    binary(IrOp::Add, reg(in.rr), no_carry, true, false);
-                }
-                break;
-            case Op::Adc: binary(IrOp::Add, reg(in.rr), flags_[kFlagC], true, false); break;
-            case Op::Sub:
-                if (!fuse(s)) {
-                    binary(IrOp::Sub, reg(in.rr), no_carry, true, false);
-                }
-                break;
-            case Op::Sbc: binary(IrOp::Sub, reg(in.rr), flags_[kFlagC], true, true); break;
-            case Op::Subi:
-                if (!fuse(s)) {
-                    binary(IrOp::Sub, c8(in.k), no_carry, true, false);
-                }
-                break;
-            case Op::Sbci: binary(IrOp::Sub, c8(in.k), flags_[kFlagC], true, true); break;
-            case Op::Cp:
-                if (!fuse(s)) {
-                    binary(IrOp::Sub, reg(in.rr), no_carry, false, false);
-                }
-                break;
-            case Op::Cpc: binary(IrOp::Sub, reg(in.rr), flags_[kFlagC], false, true); break;
-            case Op::Cpi:
-                if (!fuse(s)) {
-                    binary(IrOp::Sub, c8(in.k), no_carry, false, false);
-                }
-                break;
-
-            case Op::And: logic(IrOp::And, reg(in.rd), reg(in.rr)); break;
-            case Op::Or: logic(IrOp::Or, reg(in.rd), reg(in.rr)); break;
-            case Op::Eor: logic(IrOp::Xor, reg(in.rd), reg(in.rr)); break;
-            case Op::Andi: logic(IrOp::And, reg(in.rd), c8(in.k)); break;
-            case Op::Ori: logic(IrOp::Or, reg(in.rd), c8(in.k)); break;
-            case Op::Com:
-                logic(IrOp::Xor, reg(in.rd), c8(0xFF));
-                set_flag(kFlagC, constant(true));
-                break;
-            case Op::Neg: set_reg(in.rd, arithmetic(IrOp::Sub, c8(0), reg(in.rd), no_carry, false, false)); break;
-            case Op::Inc: case Op::Dec: {
-                const Ref v =
-                    add(Node{.op = in.op == Op::Inc ? IrOp::Add : IrOp::Sub, .a = reg(in.rd), .b = c8(1)});
-                arithmetic_flags(v, false);
-                set_reg(in.rd, v);
-                break;
-            }
-            case Op::Adiw: case Op::Sbiw: {
-                const Ref w = reg_pair(in.rd);
-                const Ref k = c16(in.k);
-                const Ref v = add(Node{.op = in.op == Op::Adiw ? IrOp::Add : IrOp::Sub, .wide = true, .a = w, .b = k});
-                arithmetic_flags(v, false);
-                set_flag(kFlagC, Flag{FlagKind::Carry, 0, v});
-                set_reg_pair(in.rd, v);
-                break;
-            }
-            case Op::Swap: set_reg(in.rd, add(Node{.op = IrOp::Swap, .a = reg(in.rd)})); break;
-            case Op::Lsr: case Op::Asr: case Op::Ror: {
-                const Ref a = reg(in.rd);
-                Node n{.op = in.op == Op::Lsr ? IrOp::Shr1 : in.op == Op::Asr ? IrOp::Sar1 : IrOp::Ror, .a = a};
-                if (in.op == Op::Ror) {
-                    n.carry = flags_[kFlagC];
-                }
-                const Ref v = add(n);
-                zn(v);
-                const Flag out = bit(a, 0);
-                // V = N ^ C, and S = N ^ V = C
-                if (in.op == Op::Lsr) {
-                    set_flag(kFlagN, constant(false));
-                    set_flag(kFlagV, out);
-                } else {
-                    set_flag(kFlagV, Flag{FlagKind::SignXorBit0, 0, v, a});
-                }
-                set_flag(kFlagC, out);
-                set_flag(kFlagS, out);
-                set_reg(in.rd, v);
-                break;
-            }
-
-            case Op::Mul: multiply(0, false); break;
-            case Op::Muls: multiply(3, false); break;
-            case Op::Mulsu: multiply(1, false); break;
-            case Op::Fmul: multiply(0, true); break;
-            case Op::Fmuls: multiply(3, true); break;
-            case Op::Fmulsu: multiply(1, true); break;
-
-            case Op::Bst: add(Node{.op = IrOp::SetT, .a = reg(in.rd), .imm = in.bit}); break;
-            case Op::Bld: set_reg(in.rd, add(Node{.op = IrOp::Bld, .a = reg(in.rd), .imm = in.bit})); break;
-
-            case Op::Ldd: load_to(load(reg_pair(in.rr), in.k)); break;
-            case Op::LdX: load_to(load(reg_pair(in.rr), 0)); break;
-            case Op::LdInc: {
-                const Ref p = reg_pair(in.rr);
-                const Ref v = load(p, 0);
-                set_reg_pair(in.rr, plus(p, 1));
-                load_to(v);
-                break;
-            }
-            case Op::LdDec: {
-                const Ref p = plus(reg_pair(in.rr), 0xFFFF);
-                const Ref v = load(p, 0);
-                set_reg_pair(in.rr, p);
-                load_to(v);
-                break;
-            }
-            case Op::Std: store(reg_pair(in.rr), in.k, reg(in.rd)); break;
-            case Op::StX: store(reg_pair(in.rr), 0, reg(in.rd)); break;
-            case Op::StInc: {
-                const Ref p = reg_pair(in.rr);
-                store(p, 0, reg(in.rd));
-                set_reg_pair(in.rr, plus(p, 1));
-                break;
-            }
-            case Op::StDec: {
-                const Ref p = plus(reg_pair(in.rr), 0xFFFF);
-                store(p, 0, reg(in.rd));
-                set_reg_pair(in.rr, p);
-                break;
-            }
-            case Op::In: case Op::Lds: load_to(load_fixed(in.k)); break;
-            case Op::Out: case Op::Sts: store_fixed(in.k, reg(in.rd)); break;
-            case Op::Push: {
-                const Ref p = sp();
-                store(p, 0, reg(in.rd));
-                set_sp(plus(p, 0xFFFF));
-                break;
-            }
-            case Op::Pop: {
-                const Ref p = plus(sp(), 1);
-                const Ref v = load(p, 0);
-                set_sp(p);
-                load_to(v);
-                break;
-            }
-            case Op::Lpm: case Op::LpmInc: {
-                const Ref z = reg_pair(kZ);
-                const auto k = value_of(z);
-                const Ref v = k ? c8(detail::flash_byte(core_, uint16_t(*k))) : add(Node{.op = IrOp::Lpm, .a = z});
-                if (in.op == Op::LpmInc) {
-                    set_reg_pair(kZ, plus(z, 1));
-                }
-                set_reg(in.rd, v);
-                break;
-            }
-
-            case Op::Sbi: case Op::Cbi: {
-                const bool on = in.op == Op::Sbi;
-                if (core_.write_access[in.k] == Access::Plain) {
-                    add(Node{.op = on ? IrOp::SetBits : IrOp::ClearBits, .imm = in.k, .aux = 1u << in.bit});
-                } else if (core_.write_access[in.k] == Access::Device) {
-                    device_node_ = add(Node{.op = IrOp::WriteBit, .expect = on, .imm = in.k, .aux = in.bit,
-                                            .cycles = before_ + in.cycles});
-                } else {
-                    always_bail();
-                }
-                break;
-            }
-            case Op::Sbic: case Op::Sbis: {
-                const Ref v = load_fixed(in.k);
-                if (node(v).op == IrOp::ReadDevice) {
-                    // the event, if there is one, falls between the read and the skip: let the engine end the trace
-                    // only after the instruction, whose outcome is then known
-                    device_skip(s, v);
-                    break;
-                }
-                skip(s, bit(v, in.bit), in.op == Op::Sbis);
-                break;
-            }
-            case Op::Sbrc: skip(s, bit(reg(in.rd), in.bit), false); break;
-            case Op::Sbrs: skip(s, bit(reg(in.rd), in.bit), true); break;
-            case Op::Cpse: {
-                const Ref a = reg(in.rd);
-                const Ref b = reg(in.rr);
-                const Ref d = add(Node{.op = IrOp::Sub, .compare = true, .a = a, .b = b});
-                skip(s, a == b ? constant(true) : Flag{FlagKind::Zero, 0, d}, true);
-                break;
-            }
-            case Op::Brbs: branch(s, status_bit(in.bit), true); break;
-            case Op::Brbc: branch(s, status_bit(in.bit), false); break;
-
-            case Op::Rcall: case Op::Call: push_return(next_pc); break;
-            case Op::Icall: {
-                const Ref z = reg_pair(kZ);
-                push_return(next_pc);
-                end_dynamic(z);
-                break;
-            }
-            case Op::Ijmp: end_dynamic(reg_pair(kZ)); break;
-            case Op::Ret: {
-                const Ref p = sp();
-                const Address a = checked(p, 1, 2);
-                if (a.root == kNoRef && !(classify(a.offset, false) == Fixed::Memory && classify(a.offset + 1, false) == Fixed::Memory)) {
-                    always_bail();
-                }
-                if (s.flow == Flow::Return) {
-                    Node g{.op = IrOp::GuardWord, .a = a.root, .imm = a.offset};
-                    g.aux = uint16_t((s.return_to << 8) | (s.return_to >> 8));
-                    g.exit = bail();
-                    add(g);
-                    set_sp(plus(p, 2));
-                } else {
-                    // the high byte is the lower one
-                    const Ref h = add(Node{.op = IrOp::Load, .a = a.root, .imm = a.offset});
-                    const Ref l = add(Node{.op = IrOp::Load, .a = a.root, .imm = a.offset + 1});
-                    const Ref target = pair(l, h);
-                    set_sp(plus(p, 2));
-                    end_dynamic(target);
-                }
-                break;
-            }
-
-            case Op::Bset: case Op::Bclr: {
-                const bool on = in.op == Op::Bset;
-                if (in.bit < kFlags) {
-                    set_flag(in.bit, constant(on));
-                    break;
-                }
-                if (in.bit == 7 && on && irqs_possible_) {
-                    Node n{.op = IrOp::CheckIrq};
-                    n.exit = bail();
-                    add(n);
-                }
-                add(Node{.op = on ? IrOp::SetBits : IrOp::ClearBits, .imm = kSreg, .aux = 1u << in.bit});
-                break;
-            }
-            case Op::Wdr: add(Node{.op = IrOp::Wdr, .cycles = cycles_}); break;
-
-            case Op::Illegal: case Op::Spm: case Op::Sleep: case Op::Reti:
-                always_bail();  // (select_path leaves them out)
-                break;
+        Ref reg(uint8_t r) { return b.reg(r); }
+        void set_reg(uint8_t r, Ref v) { b.set_reg(r, v); }
+        Ref pair(uint8_t r) { return b.reg_pair(r); }
+        void set_pair(uint8_t r, Ref w) { b.set_reg_pair(r, w); }
+        void copy_pair(uint8_t to, uint8_t from) {
+            const Ref l = b.reg(from);
+            const Ref h = b.reg(uint8_t(from + 1));
+            b.set_reg(to, l);
+            b.set_reg(uint8_t(to + 1), h);
         }
 
+        template <unsigned S>
+        Ref constant(uint32_t v) { return S == 1 ? b.c8(v) : b.c16(v); }
+        template <unsigned S>
+        Result add(Ref x, Ref y, Flag carry = kNoCarry) { return b.arithmetic(IrOp::Add, x, y, carry, false); }
+        template <unsigned S>
+        Result subtract(Ref x, Ref y, Flag carry = kNoCarry) { return b.arithmetic(IrOp::Sub, x, y, carry, false); }
+        Result compare(Ref x, Ref y, Flag carry = kNoCarry) { return b.arithmetic(IrOp::Sub, x, y, carry, true); }
+        Ref both_bits(Ref x, Ref y) { return b.logic(IrOp::And, x, y); }
+        Ref either_bit(Ref x, Ref y) { return b.logic(IrOp::Or, x, y); }
+        Ref one_bit(Ref x, Ref y) { return b.logic(IrOp::Xor, x, y); }
+        Ref complement(Ref a) { return b.logic(IrOp::Xor, a, b.c8(0xFF)); }
+        Ref swapped(Ref a) { return b.add(Node{.op = IrOp::Swap, .a = a}); }
+        Ref step(Ref w, int by) { return b.plus(w, uint16_t(by)); }
+        template <Op kOp>
+        Ref shifted(Ref a) {
+            Node n{.op = kOp == Op::Lsr ? IrOp::Shr1 : kOp == Op::Asr ? IrOp::Sar1 : IrOp::Ror, .a = a};
+            if (kOp == Op::Ror) {
+                n.carry = c();
+            }
+            return b.add(n);
+        }
+        Ref multiply(bool a_signed, bool b_signed, Ref x, Ref y) {
+            return b.add(Node{.op = IrOp::Mul, .wide = true, .a = x, .b = y, .imm = (a_signed ? 1 : 0) | (b_signed ? 2 : 0)});
+        }
+        Ref doubled(Ref w) { return b.add(Node{.op = IrOp::Shl1, .wide = true, .a = w}); }
+        Ref with_t(Ref a, uint8_t n) { return b.add(Node{.op = IrOp::Bld, .a = a, .imm = n}); }
+        void set_t(Ref a, uint8_t n) { b.add(Node{.op = IrOp::SetT, .a = a, .imm = n}); }
+
+        static Flag known(bool f) { return ::sim::avr::jit::constant(f); }
+        template <unsigned S>
+        Flag zero(Ref v) { return b.zero(v); }
+        template <unsigned S>
+        Flag sign(Ref v) { return b.sign(v); }
+        template <unsigned S>
+        Flag bit(Ref v, unsigned n) { return b.bit(v, n); }
+        Flag equal(Ref x, Ref y) {
+            const Ref d = b.add(Node{.op = IrOp::Sub, .compare = true, .a = x, .b = y});
+            return x == y ? known(true) : Flag{FlagKind::Zero, 0, d};
+        }
+        Flag still_zero(Ref v) { return b.chained_zero(b.flags_[kFlagZ], v); }
+        static Flag shift_overflow(Ref v, Ref a) { return Flag{FlagKind::SignXorBit0, 0, v, a}; }
+        Flag c() const { return b.flags_[kFlagC]; }
+        Flag status(uint8_t n) const {
+            return n < kFlags ? b.flags_[n] : Flag{FlagKind::Bit, n, kNoRef};  // T and I live in memory
+        }
+        template <uint8_t kMask>
+        void set_flags(const Status<Flag>& f) {
+            const std::array<const Flag*, kFlags> by_bit{&f.c, &f.z, &f.n, &f.v, &f.s, &f.h};
+            for (unsigned n = 0; n < kFlags; n++) {
+                if ((kMask >> n) & 1) {
+                    b.set_flag(n, *by_bit[n]);
+                }
+            }
+        }
+        void set_status(uint8_t n, bool on) {
+            if (n < kFlags) {
+                b.set_flag(n, known(on));
+                return;
+            }
+            if (n == 7 && on && irqs_possible_) {
+                Node check{.op = IrOp::CheckIrq};
+                check.exit = b.bail();
+                b.add(check);
+            }
+            b.add(Node{.op = on ? IrOp::SetBits : IrOp::ClearBits, .imm = kSreg, .aux = 1u << n});
+        }
+
+        Ref load(Ref p, uint16_t k) { return b.load(p, k); }
+        void store(Ref p, uint16_t k, Ref v) { b.store(p, k, v); }
+        Ref load_at(uint16_t address) { return b.load_fixed(address); }
+        void store_at(uint16_t address, Ref v) { b.store_fixed(address, v); }
+        void write_bit(uint16_t address, uint8_t n, bool on) {
+            const Access access = b.core_.write_access[address];
+            if (access == Access::Plain) {
+                b.add(Node{.op = on ? IrOp::SetBits : IrOp::ClearBits, .imm = address, .aux = 1u << n});
+            } else if (access == Access::Device) {
+                b.device_node_ = b.add(Node{.op = IrOp::WriteBit, .expect = on, .imm = address, .aux = n,
+                                            .cycles = b.before_ + b.insn_cycles()});
+            } else {
+                b.always_bail();
+            }
+        }
+        Ref load_flash(Ref z) {
+            const auto k = b.value_of(z);
+            return k ? b.c8(flash_byte(b.core_.flash, uint16_t(*k))) : b.add(Node{.op = IrOp::Lpm, .a = z});
+        }
+        void push(Ref v) {
+            const Ref p = b.sp();
+            b.store(p, 0, v);
+            b.set_sp(b.plus(p, 0xFFFF));
+        }
+        // (the load first: a way out in front of this instruction needs the stack pointer as it was)
+        Ref pop() {
+            const Ref p = b.plus(b.sp(), 1);
+            const Ref v = b.load(p, 0);
+            b.set_sp(p);
+            return v;
+        }
+
+        void branch(const Insn&, Flag f, bool when) { b.branch(step_of, f, when); }
+        void skip(const Insn&, Flag f, bool when) {
+            if (b.device_node_ != kNoRef) {
+                b.device_skip();
+                return;
+            }
+            b.skip(step_of, f, when);
+        }
+        static void jump(const Insn&) {}  // (the path follows it)
+        void jump_indirect(Ref z) { b.end_dynamic(z); }
+        void call(const Insn&) { b.push_return(b.next_pc()); }
+        void call_indirect(Ref z) {
+            b.push_return(b.next_pc());
+            b.end_dynamic(z);
+        }
+        void return_() { b.return_from(step_of); }
+    };
+
+    void insn(const Step& s) {
+        device_node_ = kNoRef;
+        Domain domain{*this, s};
+        if (!fuse(s) && !perform(domain, s.insn)) {
+            if (s.insn.op == Op::Wdr) {
+                add(Node{.op = IrOp::Wdr, .cycles = cycles_});
+            } else if (s.insn.op != Op::Break) {
+                always_bail();  // (select_path leaves them out)
+            }
+        }
         if (device_node_ != kNoRef) {
-            finish_device(device_node_, next_pc);
+            finish_device(device_node_, next_pc());
         }
     }
 
-    // SBIC/SBIS on a device's register: the read is made by the interpreter, which also sees to the skip. Rare enough.
-    void device_skip(const Step&, Ref read) {
-        if (size_t(read) + 1 != out_.nodes.size()) {
+    // The current instruction's.
+    uint16_t next_pc() const {
+        const Step& s = path_.steps[step_];
+        return uint16_t((s.pc + s.insn.words) & kPcMask);
+    }
+
+    void return_from(const Step& s) {
+        const Ref p = sp();
+        const Address a = checked(p, 1, 2);
+        if (a.root == kNoRef && !(classify(a.offset, false) == Fixed::Memory && classify(a.offset + 1, false) == Fixed::Memory)) {
+            always_bail();
+        }
+        if (s.flow == Flow::Return) {
+            Node g{.op = IrOp::GuardWord, .a = a.root, .imm = a.offset};
+            g.aux = uint16_t((s.return_to << 8) | (s.return_to >> 8));
+            g.exit = bail();
+            add(g);
+            set_sp(plus(p, 2));
+            return;
+        }
+        // the high byte is the lower one
+        const Ref h = add(Node{.op = IrOp::Load, .a = a.root, .imm = a.offset});
+        const Ref l = add(Node{.op = IrOp::Load, .a = a.root, .imm = a.offset + 1});
+        const Ref target = pair(l, h);
+        set_sp(plus(p, 2));
+        end_dynamic(target);
+    }
+
+    // SBIC/SBIS on a device's register: the event, if there is one, falls between the read and the skip, so the
+    // interpreter makes the read and sees to the skip. Rare enough.
+    void device_skip() {
+        if (size_t(device_node_) + 1 != out_.nodes.size()) {
             throw std::logic_error("avr jit: a device read is not the last operation");
         }
         out_.nodes.pop_back();
+        device_node_ = kNoRef;
         always_bail();
-    }
-
-    Flag status_bit(uint8_t b) const {
-        return b < kFlags ? flags_[b] : Flag{FlagKind::Bit, b, kNoRef};  // T and I live in memory
     }
 
     void end_dynamic(Ref target) {

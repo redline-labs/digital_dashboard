@@ -1,20 +1,15 @@
-// An AVR as the shared debugger sees it (common/debug/target.h). It has several memories; they are one address space here,
-// as the GNU tools have it in an ELF file, so that a firmware's own symbols work as they are:
-//
-//   0x000000  flash, in bytes (so pc is in bytes)     0x800000  data space: r0-r31, I/O, SRAM
-//
-// and at 0x810000 the EEPROM, which is the part's (soc/*/target.h).
+// An AVR as the shared debugger sees it (common/debug/target.h). It has several memories; they are one address space here
+// (memory_map.h), and pc is in bytes. The EEPROM is the part's (soc/*/target.h).
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "avr/machine.h"
+#include "avr/memory_map.h"
 #include "common/debug/core_target.h"
 
 namespace sim::avr {
-
-inline constexpr uint32_t kDataBase = 0x80'0000;
-inline constexpr uint32_t kEepromBase = 0x81'0000;
 
 inline constexpr common::CoreInfo kCoreInfo{.cpu = "avr",
                                             .address_digits = 6,
@@ -24,11 +19,24 @@ inline constexpr common::CoreInfo kCoreInfo{.cpu = "avr",
                                             .data_base = kDataBase,
                                             .data_size = 0x1'0000};
 
+// SHA-256 of the whole flash, hex: which firmware this is.
+std::string firmware_hash(const Core& core);
+
 class Target : public common::CoreTarget<Machine, kCoreInfo> {
    public:
     uint64_t pc() const override;
     uint64_t stack_pointer() const override;
     std::vector<uint64_t> return_addresses() override;
+    std::string firmware() const override {
+        return firmware_;
+    }
+    // (one into the flash, for LPM, looks the same: C's pointers are taken to be into the data space)
+    uint64_t data_address(uint64_t near) const override {
+        return kDataBase + (near & 0xFFFF);
+    }
+    uint64_t pointed_to(uint64_t pointer, size_t) const override {
+        return data_address(pointer);
+    }
 
    protected:
     Target(Machine& machine, common::Symbols symbols);
@@ -42,6 +50,8 @@ class Target : public common::CoreTarget<Machine, kCoreInfo> {
     bool in_data(uint32_t address) const;
     Insn insn(uint32_t word) const;
     bool after_call(uint32_t ret) const;
+
+    const std::string firmware_;
 };
 
 }  // namespace sim::avr

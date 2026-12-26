@@ -60,6 +60,12 @@ TEST(a_call_and_the_way_back) {
     CHECK_EQ(b.t.stack_pointer(), kDataBase + 0x8EE);
 }
 
+TEST(a_pointer_is_into_the_data_space) {
+    Bench b;
+    CHECK_EQ(b.t.pointed_to(0x39B, 2), kDataBase + 0x39B);
+    CHECK_EQ(b.t.data_address(uint64_t(-2)), kDataBase + 0xFFFE);  // what is before 0 wraps, as the pointer does
+}
+
 TEST(asleep_time_passes_and_nothing_is_stepped) {
     Bench b;
     b.m.load_flash(std::array<uint8_t, 2>{0x88, 0x95});  // sleep, with nothing to wake it

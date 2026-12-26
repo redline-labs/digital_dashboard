@@ -54,17 +54,17 @@ struct CpuState {
     // a breakpoint at this pc is passed once (resuming from a stop at it)
     int32_t skip_watch_pc = -1;
 
-    uint16_t word(size_t low) const {
+    constexpr uint16_t word(size_t low) const {
         return uint16_t(data[low] | (data[low + 1] << 8));
     }
-    void set_word(size_t low, uint16_t value) {
+    constexpr void set_word(size_t low, uint16_t value) {
         data[low] = uint8_t(value);
         data[low + 1] = uint8_t(value >> 8);
     }
-    uint16_t sp() const {
+    constexpr uint16_t sp() const {
         return word(kSpl);
     }
-    bool flag(uint8_t mask) const {
+    constexpr bool flag(uint8_t mask) const {
         return (data[kSreg] & mask) != 0;
     }
 };
