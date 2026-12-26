@@ -15,7 +15,8 @@ known to be incomplete. It has no CPU and no device in particular;
 [hc08](hc08.html), [e200](e200.html) and [gz60](gz60.html) are built on it, and
 a simulator assembles a product from those.
 
-Header-only, CMake target `sim_common`. The JIT's host side is the separate target
+Header-only, CMake target `sim_common`. What a debugger needs of a device is
+`sim_common_debug`. The JIT's host side is the separate target
 `sim_common_jit` (it links asmjit): the W^X code memory, the error the JIT layer throws,
 and a probe that assembles and runs a tiny host function.
 
@@ -29,6 +30,11 @@ and a probe that assembles and runs a tiny host function.
 | `common/can_bus.h` | `CanBus`, `CanNode`, the bus `Tap` and `BusFault`. |
 | `common/snapshot_io.h` | `put_value`/`get_value` for trivially copyable state. |
 | `common/model_gap.h` | `model_gap::warn`: logged once per site, the first time a run touches something the model does not implement. |
+| `common/run.h` | Why a machine stopped (`Stop`, `StopKind`) and what it watches (`DataWatch`, whose end is exclusive), for every core. |
+| `common/debug/target.h` | (`sim_common_debug`) `DebugTarget`: what the debugger in `sims/host/debug` asks of a device. |
+| `common/debug/core_target.h`, `common/debug/registers.h` | (`sim_common_debug`) `CoreTarget`, the part of it that is the same on every core, the `DebuggedMachine` concept a core's `Machine` must meet, and a core's registers as a constexpr table. |
+| `common/debug/signals.h`, `common/debug/symbols.h`, `common/debug/source.h` | (`sim_common_debug`) The names a debugger uses: the board's signals, the firmware's symbols and its C. |
+| `common/engine_diff.h` | `run_engine_diff`: random programs on two engines, each case from its own seed, reporting the first seed that differs. Each core's `engine_diff` tool is its cases. |
 | `common/profile.h` | (`sim_common_profile`) `Profile`: what a firmware did while it was watched, and its text. |
 | `common/sha256.h` | A constexpr SHA-256: which firmware is which. |
 | `common/pcode.h` | P-code, Ghidra's description of an instruction, as constexpr values, and an `Evaluator` that runs it. |
@@ -50,6 +56,8 @@ errors) does so on its own side.
 ## Tests
 
 `sim_common_test_timed` checks the schedule's order and its repeated passes;
-`sim_common_test_jit_probe` runs generated code on the host. The rest is exercised
+`sim_common_test_jit_probe` runs generated code on the host;
+`sim_common_test_core_target` and `sim_common_test_engine_diff` check the shared debugger half
+and the engine comparison. The rest is exercised
 through [hc08](hc08.html#tests), [e200](e200.html#tests) and
 [gz60](gz60.html#tests).

@@ -100,8 +100,9 @@ its agent methods and the MCP `sim_*` tools:
 To add a board, describe it to the host with a constexpr `BoardSpec`
 (`sims/host/board.h`): its options, CAN and serial ports, named signals, and the
 function that builds it. `serve`, `run`, the configuration keys and the shared
-methods come from that. The board itself provides a `DebugTarget` (its CPU's
-registers, memory, decoder, stack and snapshots) and any methods only it has. Its
+methods come from that. The debugger's view of the CPU (registers, memory,
+decoder, stack and snapshots) comes with the core, as its `target.h`; the board
+adds the names only it has, and any methods of its own. Its
 row in `sims/app/boards.h` puts it in `sim` and in the MCP server.
 
 A device with Ethernet is cabled to a gateway (`sims/host/net`), a small router

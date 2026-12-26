@@ -64,4 +64,5 @@ SPM does not write the flash; the SoC logs it.
 | --- | --- |
 | `avr_test_core` | Decoding of every word, the disassembler, instructions and flags, interrupts and their latency, events, sleep, watches and snapshots, on every engine. |
 | `avr_test_engine_diff_block`, `avr_test_engine_diff_jit` | Random programs with interrupts, port writes and moving deadlines give identical state and device accesses on the interpreter and on the other engine (slow). |
-| `avr_test_engine_diff_catches_broken` | The same check against an engine broken on purpose must fail. |
+| `avr_test_target` | What the debugger needs of this core: registers by name, memory, breakpoints, watches, stepping and snapshots, on every engine. |
+| `avr_test_engine_diff_catches_broken` | The same check against an engine broken on purpose must find a difference: a checker that cannot fail proves nothing. |

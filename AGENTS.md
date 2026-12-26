@@ -529,12 +529,14 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
 sims/               emulators standing in for hardware, WORKSTATION ONLY:
   common/           what every simulator is wired from: time (Timed,
                     Schedule), IRQ lines, the CAN bus between controllers,
-                    snapshot I/O, model_gap, and the JIT's host side
+                    snapshot I/O, model_gap, the JIT's host side, and what a
+                    debugger asks of a device (debug/)
   cpu/              the cores, each an ISA with an interpreter, a block
                     engine and a JIT: hc08 (CPU08), e200 (Book E + SPE),
                     armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU), avr
                     (8-bit AVR; its JIT is x86-64 only), c166 (C166S V2;
-                    likewise)
+                    likewise). Each has its half of the debugger in target.h;
+                    a board adds only its own names
   soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
                     atmega32c1, xc2300d (XC2331D)
   decompile/        C from a core's code: Ghidra's decompiler (vendored
@@ -546,7 +548,7 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
   study/            both of those for an agent and the command line, with what
                     the simulator was recorded doing: sim study blackbox, the
                     re_* MCP tools -- docs/sims/study.md. What it writes for the
-                    debugger (host/debug/source.h) has the C with its lines and
+                    debugger (common/debug/source.h) has the C with its lines and
                     where each variable is; a variable nothing holds is said to
                     be unavailable, never guessed
   host/             what every `serve` is: the real-time/stepped loop, CAN
