@@ -1,10 +1,5 @@
 // The Black Box as the shared debugger sees it (host/debug/target.h): the C166's 24-bit addresses as they are, and the
-// board's own names:
-//
-//   supply.v  gate[1].position.v  gate[1].enable.v ...   the analog inputs (board/wiring.h); can be set
-//   gate[1].pwm.hz  gate[1].pwm.duty                     a gate's PWM input, duty the share it is high; can be set
-//   can.bit_rate  can.sent  can.received  can.missed
-//   P2_IN  P2_OUT  P5_IN  P6_IN ...                      the ports
+// board's signals (board/signals.h).
 #pragma once
 
 #include <memory>
@@ -18,8 +13,7 @@ namespace sim::blackbox {
 
 class BlackboxTarget final : public common::DebugTarget {
    public:
-    BlackboxTarget(Blackbox& box, common::Symbols symbols) : b_(box), symbols_(std::move(symbols)) {
-    }
+    BlackboxTarget(Blackbox& box, common::Symbols symbols);
     ~BlackboxTarget() override {
         b_.soc.m.record(nullptr);
     }
@@ -77,8 +71,6 @@ class BlackboxTarget final : public common::DebugTarget {
     }
     uint64_t data_address(uint64_t near) const override;
     uint64_t pointed_to(uint64_t pointer, size_t size) const override;
-    std::optional<double> read_device_name(const std::string& name, std::string& error) override;
-    std::optional<std::string> write_device_name(const std::string& name, const nlohmann::json& value) override;
 
     bool set_profiling(bool on) override;
     void clear_profile() override;

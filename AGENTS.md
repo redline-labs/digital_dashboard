@@ -129,8 +129,11 @@ discovery seeing only live traffic, and what `accepted: false` and
   bridge would: every `serve` is `sims/host`'s `BoardServer`, which publishes
   each CAN port through can_zenoh's `BridgedChannel`, the same code `can_bridge`
   uses, so nothing downstream can tell. Do not give a simulator a socket or
-  topic format of its own. A board plugs into the host as a `ServedBoard`;
-  its CPU (`sims/cpu/hc08`, `sims/cpu/e200`) schedules devices through
+  topic format of its own. A board gives the host a constexpr `BoardSpec`
+  (`sims/host/board.h`: options, ports, named signals, a factory) and gets
+  `serve`, `run`, its config keys and the shared agent methods from it.
+  blackbox does; the others still are a `ServedBoard` each. A board's CPU
+  (`sims/cpu/hc08`, `sims/cpu/e200`) schedules devices through
   `sims/common`'s `Timed` and `Schedule`, so the host and the board layers stay
   CPU-neutral.
 - **`sims/` is sorted by what a thing is, not by who needed it first.** `cpu/`
@@ -547,8 +550,9 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     be unavailable, never guessed
   host/             what every `serve` is: the real-time/stepped loop, CAN
                     ports bridged onto zenoh, the serve config, agent-method
-                    plumbing; a board plugs in as a ServedBoard. debug/ is
-                    the debugger every simulator shares, over a DebugTarget
+                    plumbing, and `serve` and `run` made from a BoardSpec
+                    (board.h). debug/ is the debugger every simulator
+                    shares, over a DebugTarget
   boards/           a whole product, its firmware run on its SoC:
     pdm32/          a MoTeC PDM32 (on soc/gz60), sim
                     serve|run|images|disasm pdm32 -- docs/sims/pdm32.md

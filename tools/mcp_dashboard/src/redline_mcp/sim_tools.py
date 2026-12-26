@@ -221,7 +221,7 @@ def sim_can_recv(
     id: Annotated[int | None, Field(description="Only this identifier.")] = None,
 ) -> str:
     """Frames logged on the device's buses, both directions (t, id, data; the PDM's from_pdm, the M150's port and
-    from_ecu), and the next index."""
+    from_ecu, the Black Box's port and from_device), and the next index."""
     return sim("can.recv", {"since": since, "limit": limit, "id": id})
 
 

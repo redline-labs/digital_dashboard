@@ -8,7 +8,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "blackbox/top/served.h"
+#include "blackbox/top/spec.h"
 #include "c166/jit.h"
 
 using namespace sim;

@@ -11,8 +11,9 @@
 #include <nlohmann/json.hpp>
 
 #include "agent_control/dispatcher.h"
-#include "blackbox/top/served.h"
+#include "blackbox/top/spec.h"
 #include "common/files.h"
+#include "host/hosted_board.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -50,12 +51,16 @@ const std::vector<uint8_t> kProgram = {0xBB, 0x02, 0x0D, 0xFE, 0xCC, 0x00, 0x08,
 
 struct Served {
     Dump dump;
-    std::unique_ptr<blackbox::BlackboxServed> board;
+    std::unique_ptr<common::HostedBoard> board;
     agent_control::Dispatcher dispatcher{"blackbox_sim"};
     Served() {
         dump.put("flash_C00000.bin", kProgram);
-        board = std::make_unique<blackbox::BlackboxServed>(blackbox::BlackboxOptions{.dump = dump.path});
+        board = std::make_unique<common::HostedBoard>(
+            blackbox::kSpec, common::BoardSettings{.values = {{"dump", dump.path.string()}}});
         board->register_methods(dispatcher, common::ServerHooks{});
+    }
+    blackbox::Blackbox& box() {
+        return dynamic_cast<blackbox::BlackboxBoard&>(board->board()).blackbox();
     }
     json call(const std::string& method, const json& params = json::object()) {
         const json request{{"jsonrpc", "2.0"}, {"id", 1}, {"method", method}, {"params", params}};
@@ -98,7 +103,7 @@ TEST(inputs_by_name) {
     const json set = s.call("input.set", {{"input", "gate[1].position.v"}, {"value", 2.5}})["result"];
     CHECK(near(set["gate[1].position.v"], 2.5, 0.01));
     CHECK(near(set["gate[2].position.v"], 0, 0));
-    CHECK_EQ(s.board->blackbox().soc.adc->input(0), 2048);
+    CHECK_EQ(s.box().soc.adc->input(0), 2048);
     CHECK_EQ(s.reason("input.set", {{"input", "gate[3].position.v"}, {"value", 1}}), "BAD_PARAMS");
     CHECK_EQ(s.reason("input.set", {{"input", "supply.v"}, {"value", 100}}), "BAD_PARAMS");
     CHECK_EQ(s.reason("input.set", {{"input", "supply.v"}, {"value", -1}}), "BAD_PARAMS");
@@ -113,8 +118,11 @@ TEST(a_pwm_input_toggles_its_pin) {
     s.call("input.set", {{"input", "gate[1].pwm.hz"}, {"value", 1000}});
     s.call("input.set", {{"input", "gate[1].pwm.duty"}, {"value", 0.25}});
     CHECK_EQ(s.reason("input.set", {{"input", "gate[1].pwm.duty"}, {"value", 1.5}}), "BAD_PARAMS");
+    // in the range, but no square wave
+    CHECK_EQ(s.reason("input.set", {{"input", "gate[1].pwm.duty"}, {"value", 0}}), "BAD_PARAMS");
+    CHECK_EQ(s.reason("input.set", {{"input", "gate[1].pwm.duty"}, {"value", 1}}), "BAD_PARAMS");
     CHECK_EQ(s.reason("input.set", {{"input", "gate[1].pwm.hz"}, {"value", 1e9}}), "BAD_PARAMS");
-    blackbox::Blackbox& box = s.board->blackbox();
+    blackbox::Blackbox& box = s.box();
     int high = 0;
     for (int k = 0; k < 1000; k++) {
         box.m().run_until(box.m().now() + 640);  // a hundredth of a period
@@ -128,7 +136,7 @@ TEST(a_snapshot_keeps_the_phase_of_a_pwm_input) {
     Served s;
     s.call("input.set", {{"input", "gate[1].pwm.hz"}, {"value", 1000}});
     s.call("input.set", {{"input", "gate[1].pwm.duty"}, {"value", 0.25}});
-    blackbox::Blackbox& box = s.board->blackbox();
+    blackbox::Blackbox& box = s.box();
     box.m().run_until(box.m().now() + 100'000);
     const auto snapshot = box.m().snapshot();
     const auto record = [&] {
@@ -149,7 +157,7 @@ TEST(a_snapshot_keeps_the_phase_of_a_pwm_input) {
 TEST(a_pin_of_the_chip_resets_it) {
     constexpr uint32_t kOut = 0xFFA6, kIocr = 0xE844, kOmr = 0xE9C8, kRam = 0xD000;  // of port 2, P2.2
     Served s;
-    c166::Machine& m = s.board->blackbox().m();
+    c166::Machine& m = s.box().m();
     const uint64_t before = m.reset_count();
     m.write16(kRam, 0x1234);
     m.write16(kOut, 0x0004);
@@ -165,7 +173,7 @@ TEST(a_pin_of_the_chip_resets_it) {
 
 TEST(the_debugger_sees_the_program) {
     Served s;
-    blackbox::BlackboxTarget t(s.board->blackbox(), common::Symbols{});
+    blackbox::BlackboxTarget t(s.box(), common::Symbols{});
     CHECK_EQ(t.decode(0xC0'0000).text, "CALLR 0006h");
     CHECK(t.decode(0xC0'0000).call);
     CHECK(t.decode(0xC0'000A).ret);
@@ -209,7 +217,7 @@ TEST(a_profile_says_what_ran_and_of_which_firmware) {
     const auto bytes = common::read_file(path);
     const common::Profile p = common::profile_from_text(std::string(bytes.begin(), bytes.end()));
     CHECK_EQ(p.board, "blackbox");
-    CHECK_EQ(p.firmware, blackbox::firmware_hash(s.board->blackbox().m().core()));
+    CHECK_EQ(p.firmware, blackbox::firmware_hash(s.box().m().core()));
     CHECK(p.instructions.size() == 5 && p.instructions[0].at == 0xC0'0000 && p.instructions[0].count > 100);
     CHECK_EQ(s.reason("profile.save", {{"path", s.dump.path / "none" / "run"}}), "FAILED");
     s.call("profile.clear");

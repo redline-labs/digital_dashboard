@@ -1,24 +1,19 @@
-// What `sim` can do with this board (sims/app).
+// What `sim` can do with this board (sims/app): serve and run as every board, and the study of its firmware.
 #pragma once
 
 #include <array>
 
-#include "cli/program.h"
+#include "blackbox/top/spec.h"
+#include "host/board_verbs.h"
 
 namespace sim::blackbox::cli {
-
-void addServeOptions(cxxopts::Options& options);
-int runServe(::cli::Context& context);
-
-void addRunOptions(cxxopts::Options& options);
-int runRun(::cli::Context& context);
 
 void addStudyOptions(cxxopts::Options& options);
 int runStudy(::cli::Context& context);
 
 inline constexpr std::array<::cli::Verb, 3> kVerbs{{
-    {"serve blackbox", "Run the box on the bus, its CAN on zenoh, for agents and nodes", addServeOptions, runServe},
-    {"run blackbox", "Run the box for a while and print its CAN frames", addRunOptions, runRun},
+    common::kBoardVerbs<kSpec>[0],
+    common::kBoardVerbs<kSpec>[1],
     {"study blackbox", "The firmware as C, and what is known about it: names, types, comments", addStudyOptions, runStudy},
 }};
 

@@ -6,19 +6,19 @@
 #
 # Layers, each including only those below it:
 #   board/   the board: its wiring as constexpr tables, and the parts on it
-#   top/     the whole system: the debug target, the agent methods, serve
+#   top/     the whole system: the debug target, and the board as the host takes it (spec.h)
 
 add_library(blackbox_board STATIC board/blackbox.cpp)
 # Included as "blackbox/board/blackbox.h".
 target_include_directories(blackbox_board PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(blackbox_board PUBLIC xc2300d sim_spi_eeprom)
 
-add_library(blackbox_top STATIC top/served.cpp top/target.cpp)
+add_library(blackbox_top STATIC top/spec.cpp top/target.cpp)
 target_link_libraries(blackbox_top PUBLIC blackbox_board sim_host)
 
 # Its part of the `sim` executable (sims/app).
-add_library(blackbox_verbs STATIC verbs.cpp study.cpp)
-target_link_libraries(blackbox_verbs PUBLIC blackbox_top c166_decompile sim_study core cli node_health zenoh_pub_sub)
+add_library(blackbox_verbs STATIC study.cpp)
+target_link_libraries(blackbox_verbs PUBLIC blackbox_top c166_decompile sim_study sim_host_verbs core cli)
 
 # The board with small programs written in the tests: no image needed.
 add_executable(blackbox_test_board tests/test_board.cpp)

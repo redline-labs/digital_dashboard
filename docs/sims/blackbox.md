@@ -99,9 +99,10 @@ app_launch(app="blackbox_sim", extra_args=["--dump", "/path/to/dump"])
 |---|---|---|
 | `sim_inputs` | `inputs` | What is on every input, by name. |
 | `app_call` | `input.set` | `{input, value}`: volts, amperes, hertz or a duty from 0 to 1. |
+| `app_call` | `io` | Everything on the box with a name (the inputs, the CAN counters, the ports): value, unit, and the range of what can be set. `sim_read` and `sim_write` take the same names. |
 | `app_call` | `serial`, `serial.send` | What the serial port sent since an index, and bytes into it, as hex. |
 | `sim_status` | `status` | Time, resets, EEPROM writes, the CAN controller's counters. |
-| `sim_can_send`, `sim_can_recv` | `can.send`, `can.recv` | Frames, without going through zenoh. |
+| `sim_can_send`, `sim_can_recv` | `can.send`, `can.recv` | Frames, without going through zenoh. A logged frame has its `port`, and `from_device`: true if the box sent it. |
 
 The inputs are `supply.v`, `sensor_supply.v`, `board.temperature.v`, and for
 each gate (1 and 2) `gate[1].position.v`, `.enable.v`, `.temperature.v`,
@@ -144,7 +145,7 @@ with `-DBLACKBOX_DUMP=...`.
 
 ## Troubleshooting
 
-**It exits with "no flash dump".** Pass `--dump`, or put `dump:` in the config.
+**It exits with "no dump".** Pass `--dump`, or put `dump:` in the config.
 
 **It ignores the target on CAN.** The target source setting is not CAN. An erased
 EEPROM means defaults, which take the target from the inputs.

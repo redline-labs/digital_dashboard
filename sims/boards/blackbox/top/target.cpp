@@ -7,6 +7,7 @@
 #include <span>
 #include <stdexcept>
 
+#include "blackbox/board/signals.h"
 #include "c166/cpu.h"
 #include "common/time.h"
 
@@ -41,15 +42,6 @@ constexpr auto kCoreRegisters = std::to_array<CoreRegister>({
     {"stkun", c166::sfr::kStkun}, {"vecseg", c166::sfr::kVecseg},   {"tfr", c166::sfr::kTfr},
 });
 
-struct PortRegister {
-    const char* name;
-    uint16_t address;
-};
-constexpr auto kPortRegisters = std::to_array<PortRegister>({
-    {"P2_IN", 0xFF84}, {"P5_IN", 0xFF8A}, {"P6_IN", 0xFF8C}, {"P10_IN", 0xFF94},
-    {"P2_OUT", 0xFFA6}, {"P6_OUT", 0xFFAE}, {"P10_OUT", 0xFFB6},
-});
-
 common::TargetStop from(const c166::Stop& stop) {
     switch (stop.kind) {
         case c166::StopKind::Watch: return {common::TargetStopKind::PcWatch, stop.pc};
@@ -64,22 +56,11 @@ common::TargetStop from(const c166::Stop& stop) {
     return {common::TargetStopKind::Time, stop.pc};
 }
 
-// "gate[1].pwm.hz": the frequency input it is, and whether its duty is meant
-struct PwmName {
-    size_t input;
-    bool duty;
-};
-std::optional<PwmName> pwm_name(const std::string& name) {
-    for (const size_t gate : {size_t{1}, size_t{2}}) {
-        const std::string prefix = "gate[" + std::to_string(gate) + "].pwm.";
-        if (name == prefix + "hz" || name == prefix + "duty") {
-            return PwmName{pwm_input(gate), name.ends_with("duty")};
-        }
-    }
-    return std::nullopt;
-}
-
 }  // namespace
+
+BlackboxTarget::BlackboxTarget(Blackbox& box, common::Symbols symbols) : b_(box), symbols_(std::move(symbols)) {
+    set_signals(common::Signals(b_, kSignals));
+}
 
 double BlackboxTarget::seconds() const {
     return b_.soc.m.seconds();
@@ -330,68 +311,6 @@ std::any BlackboxTarget::snapshot() {
 
 void BlackboxTarget::restore(const std::any& snapshot) {
     b_.soc.m.restore(std::any_cast<const c166::Machine::Snapshot&>(snapshot));
-}
-
-std::optional<double> BlackboxTarget::read_device_name(const std::string& name, std::string&) {
-    if (const AnalogInput* const input = find_analog(name)) {
-        return b_.analog(*input);
-    }
-    if (const auto pwm = pwm_name(name)) {
-        return pwm->duty ? b_.frequency->duty(pwm->input) : b_.frequency->hz(pwm->input);
-    }
-    const xc2300d::MultiCan& can = *b_.soc.can;
-    if (name == "can.bit_rate") {
-        return can.bit_rate(0);
-    }
-    if (name == "can.sent") {
-        return double(can.frames_sent(0));
-    }
-    if (name == "can.received") {
-        return double(can.frames_received(0));
-    }
-    if (name == "can.missed") {
-        return double(can.frames_missed(0));
-    }
-    for (const PortRegister& r : kPortRegisters) {
-        if (name == r.name) {
-            return b_.soc.m.peek16(r.address);
-        }
-    }
-    return std::nullopt;
-}
-
-std::optional<std::string> BlackboxTarget::write_device_name(const std::string& name, const nlohmann::json& value) {
-    const AnalogInput* const input = find_analog(name);
-    const auto pwm = pwm_name(name);
-    if (input == nullptr && !pwm) {
-        return std::nullopt;
-    }
-    if (!value.is_number()) {
-        return name + ": a number";
-    }
-    const double v = value.get<double>();
-    if (input != nullptr) {
-        const double top = input->per_count * 4095;
-        if (!(v >= 0 && v <= top)) {
-            return name + ": 0 to " + std::to_string(top);
-        }
-        b_.set_analog(*input, v);
-        return std::string{};
-    }
-    const double hz = pwm->duty ? b_.frequency->hz(pwm->input) : v;
-    const double duty = pwm->duty ? v : b_.frequency->duty(pwm->input);
-    if (!(hz >= 0 && hz <= kMaxFrequency)) {
-        return name + ": 0 (off) to " + std::to_string(uint32_t(kMaxFrequency));
-    }
-    if (!(duty > 0 && duty < 1)) {
-        return name + ": between 0 and 1";
-    }
-    if (hz == 0 && pwm->duty) {
-        return name + ": the input has no signal; set its frequency first";
-    }
-    b_.frequency->set(pwm->input, hz, duty, now());
-    b_.soc.m.reschedule(b_.frequency->next_event());
-    return std::string{};
 }
 
 }  // namespace sim::blackbox

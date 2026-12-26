@@ -15,8 +15,9 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
-#include "blackbox/top/served.h"
+#include "blackbox/top/spec.h"
 #include "can_frame.capnp.h"
+#include "host/hosted_board.h"
 #include "host/server.h"
 #include "images.h"
 #include "pub_sub/can_frame.h"
@@ -67,7 +68,7 @@ int main(int argc, char** argv) {
     const std::string prefix = "test/blackbox_sim/p" + std::to_string(::getpid());
     using namespace sim::common;
     ServeOptions options;
-    options.schema = sim::blackbox::serve_schema();
+    options.schema = serve_schema(sim::blackbox::kSpec);
     options.config = default_serve_config(options.schema);
     check(options.config.can.size() == 1 && options.config.can[0].enabled, "the CAN port is on by default");
     options.config.can[0].bridge.rxKey = prefix + "/rx";
@@ -85,9 +86,7 @@ int main(int argc, char** argv) {
         return it == count.end() ? uint64_t{0} : it->second;
     };
 
-    sim::blackbox::BlackboxOptions device;
-    device.dump = dump;
-    BoardServer server(options, std::make_unique<sim::blackbox::BlackboxServed>(device));
+    BoardServer server(options, std::make_unique<HostedBoard>(sim::blackbox::kSpec, BoardSettings{.values = {{"dump", dump}}}));
     std::atomic<bool> ready{false};
     std::thread loop([&] { server.run([&] { ready = true; }); });
     check(wait_for([&] { return ready.load(); }, 5), "the server comes up");

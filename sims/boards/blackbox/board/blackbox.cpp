@@ -130,6 +130,15 @@ double Blackbox::analog(const AnalogInput& input) const {
     return soc.adc->input(input.channel) * input.per_count;
 }
 
+std::string Blackbox::set_pwm(size_t input, double hz, double duty) {
+    if (!(duty > 0 && duty < 1)) {
+        return "between 0 and 1, neither included";
+    }
+    frequency->set(input, hz, duty, soc.m.now());
+    soc.m.reschedule(frequency->next_event());
+    return {};
+}
+
 std::vector<uint8_t> Blackbox::take_serial() {
     std::vector<uint8_t> out(serial_out_.begin(), serial_out_.end());
     serial_out_.clear();

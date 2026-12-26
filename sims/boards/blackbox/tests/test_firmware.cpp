@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "blackbox/top/served.h"
+#include "blackbox/top/spec.h"
 #include "images.h"
 #include "mctest/test.h"
 

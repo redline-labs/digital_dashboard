@@ -95,6 +95,9 @@ class Blackbox {
     void set_analog(const AnalogInput& input, double value);
     double analog(const AnalogInput& input) const;
 
+    // A frequency input, from now on. Returns "" or why it cannot be so.
+    std::string set_pwm(size_t input, double hz, double duty);
+
     // The serial port: what the unit sent since the last call, and bytes sent to it.
     std::vector<uint8_t> take_serial();
     void serial_send(std::span<const uint8_t> bytes);

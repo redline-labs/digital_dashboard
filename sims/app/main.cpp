@@ -34,7 +34,11 @@ int run_list(cli::Context& context) {
             }
         }
         if (context.json()) {
-            boards.push_back({{"board", board.name}, {"summary", board.summary}, {"verbs", verbs}});
+            nlohmann::json row = board.spec != nullptr
+                                     ? sim::common::to_json(*board.spec)
+                                     : nlohmann::json{{"board", board.name}, {"summary", board.summary}};
+            row["verbs"] = verbs;
+            boards.push_back(std::move(row));
         } else {
             cli::out("{:<11} {} ({})", board.name, board.summary, text);
         }

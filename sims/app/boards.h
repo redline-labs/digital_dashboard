@@ -21,14 +21,18 @@ namespace sim::app {
 struct Board {
     std::string_view name;
     std::string_view summary;
+    const common::BoardSpec* spec = nullptr;  // null: a board that is not yet described by one
 };
+constexpr Board described(const common::BoardSpec& spec) {
+    return {spec.name, spec.summary, &spec};
+}
 
 inline constexpr std::array kBoards{
     Board{"pdm32", "A MoTeC PDM32 running its own firmware"},
     Board{"m150", "A MoTeC M150 running an image built outside the tree"},
     Board{"grayhill3k", "A Grayhill 3K CANopen keypad running a real one's firmware"},
     Board{"bd992", "A Trimble BD992 GNSS receiver running a .timg kept outside the tree"},
-    Board{"blackbox", "A Turbosmart Black Box wastegate controller running a real one's firmware"},
+    described(blackbox::kSpec),
 };
 
 template <size_t... N>
