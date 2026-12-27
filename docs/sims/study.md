@@ -15,12 +15,12 @@ line too.
 
 The C comes from Ghidra's decompiler, built in unmodified. What the instructions
 mean comes from the simulator's own definitions ([c166](c166.html),
-[avr](avr.html)), so there is no Ghidra processor module, no SLEIGH and no
+[avr](avr.html), [hc08](hc08.html)), so there is no Ghidra processor module, no SLEIGH and no
 project. Nothing runs here, but what the firmware did in the board's simulator
 can be [recorded and shown beside it](#what-the-simulator-saw).
 
-Two boards have it: [blackbox](blackbox.html), whose examples are used here, and
-[grayhill3k](grayhill3k.html).
+Three boards have it: [blackbox](blackbox.html), whose examples are used here,
+[grayhill3k](grayhill3k.html) and [pdm32](pdm32.html).
 
 ## Running it
 
@@ -132,7 +132,8 @@ Record one thing at a time. `only_in` then leads straight to the code behind a
 message, an input or a fault. What never ran is not dead: nobody has done what it
 is for.
 
-Only the Black Box can be recorded so far; the keypad's core has no recorder.
+Only the Black Box can be recorded so far; the cores of the keypad and the PDM32
+have no recorder.
 
 Variables on the compiler's own stack are not recorded. Recordings are kept beside
 the annotations, in `BOARD-HASH.runs`; they can be made again, so there is no undo.
@@ -224,6 +225,10 @@ On an AVR, the data space starts at `800000`, as in its ELF files: the variable 
 275h is `800275`, and 275h alone is in the flash. The chip's registers have the
 names from its manual until they are given others. A pointer into the flash
 looks like any other pointer, so the debugger follows it into the data space.
+
+On an HC08, page zero has the chip's registers and the compiler's own scratch
+places. A small constant there is more likely a number, so no table is looked for
+below 100h.
 
 Functions are found from the vector table, from calls, and from the annotations. One
 that is only called through a pointer has to be annotated to be seen, or recorded

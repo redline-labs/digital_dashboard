@@ -126,10 +126,10 @@ without tracing the firmware.
 `sims/cpu/avr` is the smallest, and the one to follow.
 
 What an instruction does is written once, over a domain that decides what a value
-is (`avr/semantics.h`, `c166/semantics.h`): numbers for the interpreter, the
-JIT's intermediate form, P-code for the decompiler. The older cores (HC08, e200,
-ARMv7) say it once per engine, and have no [sim study](../sims/study.html) or
-debugging by the C. Start a new core with one description; adding it afterwards
+is (`avr/semantics.h`, `c166/semantics.h`, `hc08/semantics.h`): numbers for the
+interpreter, the JIT's intermediate form, P-code for the decompiler. The older
+cores (e200, ARMv7) say it once per engine, and have no
+[sim study](../sims/study.html) or debugging by the C. Start a new core with one description; adding it afterwards
 touches every engine.
 
 A core has three engines with one contract: the interpreter, a loop over decoded

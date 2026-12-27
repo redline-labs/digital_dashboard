@@ -34,6 +34,7 @@ configuration. `nodes/motec_pdm` decodes them as it would a real unit's.
 | `serve` | Runs the PDM in real time with its CAN on the bus, and answers agent calls with `--mcp`. |
 | `run SCENARIO.json` | Runs a scenario as fast as the emulator can, prints its trace and expectations, and exits 0 only if every expectation passed. |
 | `images SCENARIO.json --out DIR` | Writes the flash blocks a scenario builds (configuration, current calibration, factory data) for inspection. |
+| `study [METHOD [PARAMS]]` | The firmware as C, and what is known about it: names, types, comments. Needs `--firmware` only. See [sim study](study.html). |
 
 `serve`'s options:
 
@@ -42,7 +43,7 @@ configuration. `nodes/motec_pdm` decodes them as it would a real unit's.
 | `-c FILE` | The serve configuration, below. Optional. |
 | `--scenario FILE` | What is wired to the connector, the configuration it builds, and timed events. |
 | `--firmware FILE` | The application image. Required. |
-| `--symbols FILES` | More symbol files for the debugger (ELF or JSON), comma-separated. |
+| `--symbols FILES` | More symbol files for the debugger (ELF or JSON), comma-separated. One that `sim study pdm32 symbols` wrote has the C as well. |
 | `--engine interp\|block\|jit` | The CPU engine. Default `jit`. |
 | `--stepped` | Simulated time moves only when an agent calls `run` or `step`, not with the wall clock. |
 | `--allow-write` | Lets agents write memory and registers. |

@@ -150,7 +150,7 @@ discovery seeing only live traffic, and what `accepted: false` and
   outside-world model (a load, a sensor) in `plant/`, and a firmware container
   format in `firmware/` -- each when its first user arrives, generalised only as
   far as the boards that exist need.
-- **What a C166 or AVR instruction does is written once**, in the core's
+- **What a C166, AVR or HC08 instruction does is written once**, in the core's
   `semantics.h`, over a domain: numbers (interpreter), IR nodes (JIT), P-code
   (decompiler). So the engines agreeing proves nothing about it any more; an
   operation there needs vectors from the manual in `test_semantics.cpp`. The
@@ -550,7 +550,7 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     (FlexCAN2; a part is a constexpr Variant), ns16550
   decompile/        C from a core's code: Ghidra's decompiler (vendored
                     unmodified, no SLEIGH), fed P-code and constexpr tables
-                    by the core. C166 and AVR so far
+                    by the core. C166, AVR and HC08 so far
   annotations/      what has been worked out about a firmware (names, types,
                     comments, with who, why and undo), in SQLite outside the
                     tree; knows no core
@@ -567,7 +567,7 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     shares, over a DebugTarget
   boards/           a whole product, its firmware run on its SoC:
     pdm32/          a MoTeC PDM32 (on soc/gz60), sim
-                    serve|run|images|disasm pdm32 -- docs/sims/pdm32.md
+                    serve|run|images|disasm|study pdm32 -- docs/sims/pdm32.md
     m150/           a MoTeC M150 (an MPC5554 on cpu/e200 and soc/mpc55xx, an
                     image built outside the tree), sim serve|run m150 --
                     docs/sims/m150.md
