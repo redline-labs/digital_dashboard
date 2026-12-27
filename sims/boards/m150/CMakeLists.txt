@@ -26,8 +26,8 @@ add_library(m150_top STATIC top/spec.cpp)
 target_link_libraries(m150_top PUBLIC m150_board e200_debug sim_host)
 
 # Its part of the `sim` executable (sims/app).
-add_library(m150_verbs INTERFACE)
-target_link_libraries(m150_verbs INTERFACE m150_top sim_host_verbs)
+add_library(m150_verbs STATIC study.cpp)
+target_link_libraries(m150_verbs PUBLIC m150_top e200_decompile sim_study sim_host_verbs core cli)
 
 add_executable(m150_test_topology tests/test_topology.cpp)
 target_link_libraries(m150_test_topology PRIVATE m150_topology mctest)

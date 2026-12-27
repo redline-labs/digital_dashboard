@@ -14,6 +14,7 @@
 #include "agent_control/dispatcher.h"
 #include "host/hosted_board.h"
 #include "m150/top/spec.h"
+#include "m150/top/target.h"
 #include "mctest/test.h"
 
 using namespace sim;
@@ -86,6 +87,18 @@ TEST(m150_board_runs_and_resets) {
     CHECK(s.call("registers")["result"]["r3"].get<uint64_t>() > 100);
     s.call("reset");
     CHECK_EQ(s.call("registers")["result"]["r3"].get<uint64_t>(), uint64_t{0});
+}
+
+TEST(m150_board_firmware_by_its_hash) {
+    Served s;
+    m150::Board& b = dynamic_cast<m150::M150Board&>(s.board.board()).m150();
+    // of all of the flash, erased (FFh) where the image has nothing
+    const std::string hash = "7bfe161b84d0d042cd83a2ac9f702c39376f647f90975be584d69fc6cac7530e";
+    CHECK_EQ(b.firmware_hash(), hash);
+    m150::M150Target target(b, {});
+    CHECK_EQ(target.firmware(), hash);
+    b.soc.flash[0x1FFFFF] ^= 1;
+    CHECK(target.firmware() != hash);
 }
 
 TEST(m150_board_signals_and_ports) {

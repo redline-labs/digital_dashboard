@@ -25,4 +25,8 @@ class Program final : public decompile::Program {
     std::vector<uint8_t> bytes_;
 };
 
+// The interrupt handlers of a program that sets its vectors (IVPR and the IVORs) from constants: found by reading all
+// of it in order, as far as constants can be followed that way.
+std::vector<uint32_t> interrupt_handlers(Program& program, decompile::Range code);
+
 }  // namespace sim::e200

@@ -1,8 +1,9 @@
 // What instructions do, written once.
 //
-// perform() runs an instruction over a Domain, which decides what a value is: a number in the interpreter (interp.h),
-// a node of the JIT's intermediate form (src/jit/build_ir.cpp). The order of the statements is part of the meaning: an
-// access may reach a device, or fault and leave what follows undone.
+// perform() runs an instruction over a Domain, which decides what a value is: a number in the interpreter
+// (interp.h), a node of the JIT's intermediate form (src/jit/build_ir.cpp), P-code for the decompiler (lift.h). The
+// order of the statements is part of the meaning: an access may reach a device, or fault and leave what follows
+// undone.
 //
 // A Value has 32 bits, a Flag is one, a Field is one of CR's eight: LT GT EQ SO. A domain has
 //

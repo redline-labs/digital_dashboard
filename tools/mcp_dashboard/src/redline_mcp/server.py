@@ -69,7 +69,7 @@ together (one of each): the sim_* tools then need board="pdm32" to say which.
 
 WORKING OUT A FIRMWARE. app_launch(app="blackbox_study") serves the Black Box's
 code as C, with all that is known of it applied, to the re_* tools (it needs the
-same --dump). re_worklist says what is left; re_function shows a function,
+same --dump); the other boards' studies are BOARD_study. re_worklist says what is left; re_function shows a function,
 who uses it and what it uses; re_annotate names and types things, all of a batch
 or none; re_undo takes a change back. Say on what evidence. To make sure of a
 guess, run blackbox_sim beside it (extra_args ["--stepped"]) and call re_debug:

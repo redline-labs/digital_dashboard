@@ -359,6 +359,25 @@ TEST(a_jump_to_a_function_is_a_call) {
     CHECK(c.contains("for(") || c.contains("while("));
 }
 
+TEST(handlers_from_the_vectors_that_a_program_sets) {
+    std::vector<uint8_t> image = image_of({
+        0x3D200001, 0x61290008, 0x7D3F0BA6,  // lis 9,1; ori 9,9,8; mtspr IVPR,9: its high half
+        0x39000620, 0x7D1063A6,              // li 8,620h; mtspr IVOR0,8
+        0x3CE00002, 0x60E70640, 0x7CF463A6,  // lis 7,2; ori 7,7,640h; mtspr IVOR4,7: its low half counts
+        0x3CE00000, 0x38E70660, 0x7CF283A6,  // lis 7,0; addi 7,7,660h; mtspr IVOR34,7
+        0x38E00680, 0x80E30000, 0x7CF163A6,  // li 7,680h; lwz 7,0(3); mtspr IVOR1,7: from memory
+        0x38E00680, 0x4E800020, 0x7CF263A6,  // li 7,680h; blr; mtspr IVOR2,7: from who knows where
+        0x38E00700, 0x7CFF63A6,              // li 7,700h; mtspr IVOR15,7: no instruction there
+    }, {});
+    for (const size_t at : {0x620u, 0x640u, 0x660u, 0x680u}) {
+        std::ranges::copy(std::array<uint8_t, 4>{0x4E, 0x80, 0x00, 0x20}, image.begin() + ptrdiff_t(at));
+    }
+    e200::Program program(kLanguage, kAt, image);
+    CHECK(interrupt_handlers(program, {kAt, kAt + 0x100}) == std::vector<uint32_t>({0x10620, 0x10640, 0x10660}));
+    CHECK(interrupt_handlers(program, {kAt + 12, kAt + 0x100}).empty());  // no IVPR
+    CHECK(interrupt_handlers(program, {kAt, 0xFFFFFFFF}).size() == 3);   // more than there is
+}
+
 TEST(a_system_call_gives_a_result) {
     const std::string c = c_of({
         0x38000005, 0x44000002, 0x2C030000, 0x4C800020,  // li 0,5; sc; cmpwi 3,0; bgelr

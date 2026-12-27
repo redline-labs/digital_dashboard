@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 #include "common/files.h"
+#include "common/sha256.h"
 
 namespace sim::m150 {
 
@@ -20,6 +21,12 @@ Board::Board(e200::MachineConfig config)
     fpga = std::make_shared<mpc55xx::StubModule>(kFpga);
     m.add(fpga);
     m.map(kFpga.base, kFpga.size, *fpga);
+}
+
+std::string Board::firmware_hash() const {
+    common::Sha256 hash;
+    hash.add({soc.flash, mpc55xx::map::kFlashSize});
+    return hash.hex();
 }
 
 bool Board::power_on() {

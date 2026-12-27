@@ -39,6 +39,8 @@ class Board {
     // A raw image of the internal flash (as the part holds it, from address 0). Throws std::runtime_error when it
     // cannot be read or does not fit.
     void load_flash_file(const std::string& path);
+    // By which its study and the debugger know the firmware.
+    std::string firmware_hash() const;
     // Reset and boot (mpc55xx::Mpc5554::reset). False when flash holds no valid reset configuration.
     bool reset() {
         return soc.reset();

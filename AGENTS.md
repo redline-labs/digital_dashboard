@@ -150,11 +150,12 @@ discovery seeing only live traffic, and what `accepted: false` and
   outside-world model (a load, a sensor) in `plant/`, and a firmware container
   format in `firmware/` -- each when its first user arrives, generalised only as
   far as the boards that exist need.
-- **What a C166, AVR or HC08 instruction does is written once**, in the core's
+- **What a C166, AVR, HC08 or e200 instruction does is written once**, in the core's
   `semantics.h`, over a domain: numbers (interpreter), IR nodes (JIT), P-code
   (decompiler). So the engines agreeing proves nothing about it any more; an
   operation there needs vectors from the manual in `test_semantics.cpp`. The
-  C166's JIT keeps its own JBC, JNBS and SCXT.
+  C166's JIT keeps its own JBC, JNBS and SCXT, and the e200's for AArch64 is older
+  than all this and keeps its own of everything.
 - **No target code in the tree.** The firmware a simulator runs is the
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
@@ -551,7 +552,7 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     (FlexCAN2; a part is a constexpr Variant), ns16550
   decompile/        C from a core's code: Ghidra's decompiler (vendored
                     unmodified, no SLEIGH), fed P-code and constexpr tables
-                    by the core. C166, AVR and HC08 so far
+                    by the core. Every core but armv7 so far
   annotations/      what has been worked out about a firmware (names, types,
                     comments, with who, why and undo), in SQLite outside the
                     tree; knows no core
@@ -570,8 +571,8 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
     pdm32/          a MoTeC PDM32 (on soc/gz60), sim
                     serve|run|images|disasm|study pdm32 -- docs/sims/pdm32.md
     m150/           a MoTeC M150 (an MPC5554 on cpu/e200 and soc/mpc55xx, an
-                    image built outside the tree), sim serve|run m150 --
-                    docs/sims/m150.md
+                    image built outside the tree), sim
+                    serve|run|study m150 -- docs/sims/m150.md
     grayhill3k/     a Grayhill 3K CANopen keypad (on soc/atmega32c1),
                     sim serve|run|study grayhill3k --
                     docs/sims/grayhill3k.md

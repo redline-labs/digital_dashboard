@@ -2,6 +2,7 @@
 // signals (board/signals.h).
 #pragma once
 
+#include <string>
 #include <utility>
 
 #include "e200/target.h"
@@ -14,6 +15,10 @@ class M150Target final : public e200::Target {
    public:
     M150Target(Board& board, common::Symbols symbols) : Target(board.m, std::move(symbols)), b_(board) {
         set_signals(common::Signals(b_, kSignals));
+    }
+    // (asked for when a debugger attaches; the flash is loaded after the target is made)
+    std::string firmware() const override {
+        return b_.firmware_hash();
     }
     void reset() override {
         b_.power_on();
