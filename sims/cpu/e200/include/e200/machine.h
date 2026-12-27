@@ -9,7 +9,7 @@
 // The bus maps 4 KB physical pages to RAM, ROM (read directly; writes go to the ROM's controller device, if any) or a
 // device window. Translation is the core's MMU (e200/cpu.h mmu_translate) behind a software TLB: per access kind,
 // 256 direct-mapped entries holding the host address of a 4 KB page of RAM or ROM, one set per MSR mode (PR and the
-// address space), dropped when the TLB or the PID changes. Device pages never enter it, nor do the pages of code a
+// address space), dropped when the TLB or the PID changes. Device pages never enter those, nor do the pages of code a
 // engine has decoded (writes there go the slow way, which drops the decoded code first).
 #pragma once
 
@@ -31,14 +31,9 @@
 #include "e200/cpu_state.h"
 #include "e200/isa.h"
 #include "e200/jit.h"
+#include "e200/trace_jit.h"
 
 namespace sim::e200 {
-
-class Machine;
-namespace jit {
-class JitCache;
-struct Context;
-}
 
 // The software TLB's entries (see Machine), at fixed offsets the JIT's generated code reads.
 inline constexpr uint32_t kSoftInvalidTag = 1;
@@ -52,6 +47,9 @@ struct SoftTlb {
     std::array<SoftTlbEntry, kSoftEntries> read{};
     std::array<SoftTlbEntry, kSoftEntries> write{};
     std::array<SoftTlbEntry, kSoftEntries> exec{};
+    // where pages of devices are (`host` null), for the slow path every access to one takes
+    std::array<SoftTlbEntry, kSoftEntries> device_read{};
+    std::array<SoftTlbEntry, kSoftEntries> device_write{};
 };
 static_assert(sizeof(SoftTlbEntry) == 16);
 
@@ -82,6 +80,9 @@ class Machine final : public common::BusHost {
 
     MachineConfig cfg;
     CpuState state;
+    // How often an address is reached before the JIT translates it, for tests that cannot wait. (No effect on a host
+    // without traces, whose JIT translates at once.)
+    void set_jit_threshold(uint32_t arrivals, uint32_t review_after);
 
     // ---- the bus. Bases and sizes are multiples of 4 KB.
     // RAM, zeroed; returns its storage.
@@ -191,7 +192,7 @@ class Machine final : public common::BusHost {
     void restore(const Snapshot& snapshot);
     // the JIT's counters (null until the JIT has run)
     const jit::JitStatistics* jit_stats() const {
-        return jit_ ? &jit_->stats : nullptr;
+        return traces_ ? &traces_->stats : jit_ ? &jit_->stats : nullptr;
     }
 
     // ---- the core's environment (e200/cpu.h)
@@ -240,6 +241,8 @@ class Machine final : public common::BusHost {
     Stop on_interrupt(Vector v, uint32_t pc);
 
    private:
+    friend class jit::TraceEngine;  // reads and writes what run_core's environment does, and `native_`
+
     static constexpr uint32_t kSoftMask = kSoftEntries - 1;
     static constexpr uint32_t kInvalidTag = kSoftInvalidTag;
 
@@ -280,8 +283,10 @@ class Machine final : public common::BusHost {
     Fault fetch_slow(uint32_t ea, uint32_t* word);
     Fault load_slow(uint32_t ea, unsigned size, uint32_t* value);
     Fault store_slow(uint32_t ea, unsigned size, uint32_t value);
+    // the same for one byte's data access, through what is known of device pages
+    Fault translate_data(uint32_t ea, Access access, uint32_t* pa);
     // EA -> PA by the MMU, and the soft TLB entry filled when the page is memory (`fill` null: do not fill)
-    Fault translate(uint32_t ea, Access access, uint32_t* pa, SoftTlbEntry* fill);
+    Fault translate(uint32_t ea, Access access, uint32_t* pa, SoftTlbEntry* fill, int* tlb_entry = nullptr);
     uint32_t device_read(Page& p, uint32_t pa, unsigned size);
     void device_write(Page& p, uint32_t pa, unsigned size, uint32_t value);
     void after_device_access(common::MmioDevice& device);
@@ -290,6 +295,7 @@ class Machine final : public common::BusHost {
     void code_written(uint32_t pa);
     void drop_code_page(uint32_t page);
 
+    jit::TraceEngine& traces();
     Stop run_engine();
     Stop run_block();
     Stop run_jit();
@@ -329,6 +335,10 @@ class Machine final : public common::BusHost {
     bool caught_ = false;
     EngineStatistics stats_;
 
+    jit::Native native_;
+    std::unique_ptr<jit::TraceEngine> traces_;
+
+    // the block translator's, on AArch64
     std::unique_ptr<jit::JitCache> jit_;
     jit::Context jit_ctx_;
     bool jit_dropped_ = false;    // code was dropped while a block ran

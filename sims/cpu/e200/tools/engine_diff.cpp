@@ -3,8 +3,10 @@
 // Each case assembles a random program (integer, logical, rotate, compare, CR, branch, load/store including the update,
 // multiple, byte-reversed and reserved forms, SPE, LR/CTR/XER moves, sc with a handler) into RAM, starts both machines
 // from the same random registers, and runs them to the same sequence of random times (1..40 cycles apart, so blocks
-// are cut by the limit as often as they run whole), comparing every register, the cycle count and the scratch memory
-// after each. `broken` is the block engine with one register bit flipped part-way. The options: common/engine_diff.h;
+// are cut by the limit as often as they run whole; in some cases up to 600, so that long traces run too), comparing
+// every register, the cycle count and the memory after each. Half of the programs also touch a device that raises
+// interrupts later, run the decrementer, change the MSR and SPEFSCR, remap a page, write to their own code, call and
+// return. `broken` is the block engine with one register bit flipped part-way. The options: common/engine_diff.h;
 // and --bench, below.
 #include <chrono>
 #include <ctime>
@@ -30,6 +32,38 @@ namespace {
 constexpr uint32_t kCode = 0x40000000;
 constexpr uint32_t kData = 0x40010000;  // r31 points here; loads and stores stay within 4 KB of it (and across)
 constexpr uint32_t kHandlers = 0x40020000;
+constexpr uint32_t kDevice = 0xC3F00000;
+constexpr uint32_t kWindow = 0x50000000;  // a 4 KB page programs remap between the data's two
+
+// Reading it tells the time; what is written raises the external input that many cycles later; 4 acknowledges.
+class Alarm final : public sim::common::MmioDevice {
+   public:
+    explicit Alarm(Machine& m) : MmioDevice("alarm", sim::common::Timing::Timed), machine_(m) {
+    }
+    uint64_t next_event() const override {
+        return next_;
+    }
+    void sync(uint64_t now) override {
+        if (now >= next_) {
+            next_ = sim::kNever;
+            machine_.set_external_input(true);
+        }
+    }
+    uint32_t read(uint32_t offset, unsigned size) override {
+        return offset == 0 ? uint32_t(host->now()) : offset * 0x01010101u >> (32 - 8 * size);
+    }
+    void write(uint32_t offset, unsigned, uint32_t value) override {
+        if (offset == 4) {
+            machine_.set_external_input(false);
+        } else {
+            next_ = host->now() + value % 200;
+        }
+    }
+
+   private:
+    Machine& machine_;
+    uint64_t next_ = sim::kNever;
+};
 
 std::unique_ptr<Machine> make_machine(Engine engine) {
     MachineConfig cfg;
@@ -37,6 +71,12 @@ std::unique_ptr<Machine> make_machine(Engine engine) {
     auto m = std::make_unique<Machine>(cfg);
     m->map_ram(0x40000000, 0x40000);
     m->state.tlb1[1] = TlbEntry{0x80000500, 0x40000000, 0x4000003F};
+    m->state.tlb1[2] = TlbEntry{0x80001500, 0x40000000, 0x4000003F};  // the other address space's
+    m->state.tlb1[3] = TlbEntry{0x80000100, kDevice, kDevice | 0x3F};
+    m->state.tlb1[4] = TlbEntry{0x80000100, kWindow, kData | 0x3F};
+    auto alarm = std::make_shared<Alarm>(*m);
+    m->add(alarm);
+    m->map(kDevice, 0x1000, *alarm);
     m->state.ivpr = kHandlers;
     for (size_t v = 0; v < 16; ++v) {
         m->state.ivor[v] = uint32_t(v * 0x100);
@@ -47,7 +87,21 @@ std::unique_ptr<Machine> make_machine(Engine engine) {
 
 struct Generator {
     std::mt19937 rng;
+    bool system = false;     // with interrupts and changes of mode
+    bool rewriting = false;  // with stores to its own code
     explicit Generator(uint32_t seed) : rng(seed) {
+    }
+    // A register's value: small, anything, or a number of the SPE's, special ones included
+    uint32_t value() {
+        static constexpr uint32_t kSpecial[] = {0x00000000, 0x80000000, 0x00000001, 0x807FFFFF, 0x00800000, 0x7F7FFFFF,
+                                                0x7F800000, 0xFF800000, 0x7FC00000, 0x3F800000, 0xBF800000, 0x4F000000,
+                                                0xCF000000, 0x4F800000, 0xFFFFFFFF, 0x7FFFFFFF};
+        switch (u(8)) {
+            case 0: return u(64);
+            case 1: case 2: return kSpecial[u(uint32_t(std::size(kSpecial)))];
+            case 3: case 4: case 5: return (uint32_t(rng()) & 0x807FFFFF) | ((97 + u(64)) << 23);
+            default: return uint32_t(rng());
+        }
     }
     uint32_t u(uint32_t n) {
         return uint32_t(rng() % n);
@@ -64,7 +118,7 @@ struct Generator {
         const int16_t simm = int16_t(int32_t(u(65536)) - 32768);
         const uint16_t uimm = uint16_t(u(65536));
         const bool rc = coin();
-        switch (u(44)) {
+        switch (u(system ? 78 : 66)) {
             case 0: a.addi(d, x, simm); break;
             case 1: a.addis(d, x, simm); break;
             case 2: a.addic(d, x, simm); break;
@@ -97,7 +151,7 @@ struct Generator {
                     case 0: a.ori(d, x, uimm); break;
                     case 1: a.oris(d, x, uimm); break;
                     case 2: a.xori(d, x, uimm); break;
-                    case 3: a.andi_(d, x, uimm); break;
+                    case 3: a.andi_(d, x, coin() ? uimm : coin() ? uint16_t(0xFF) : uint16_t(0xFFFF)); break;
                     case 4: a.andis_(d, x, uimm); break;
                     default: a.extsb(d, x, rc); break;
                 }
@@ -180,8 +234,181 @@ struct Generator {
             case 40: a.sc(); break;
             case 41: a.mtcrf(0xFF, x); break;
             case 42: a.nop(); break;
-            default: a.dcbz(31, 30); break;
+            case 43: a.dcbz(31, 30); break;
+            case 44:
+                switch (u(6)) {
+                    case 0: a.addme(d, x, rc); break;
+                    case 1: a.addze(d, x, rc); break;
+                    case 2: a.subfze(d, x, rc); break;
+                    case 3: xform(a, 232, d, x, 0, rc); break;  // subfme
+                    default: a.subfc(d, x, y, rc, coin()); break;
+                }
+                break;
+            case 45: case 46: {
+                static constexpr uint32_t kCrOps[] = {33, 129, 193, 225, 257, 289, 417, 449};
+                a.word((19u << 26) | (u(32) << 21) | (u(32) << 16) | (u(32) << 11) | (kCrOps[u(8)] << 1));
+                break;
+            }
+            case 47:
+                if (coin()) {
+                    a.word((19u << 26) | (u(8) << 23) | (u(8) << 18));  // mcrf
+                } else {
+                    a.word((31u << 26) | (u(8) << 23) | (512u << 1));  // mcrxr
+                }
+                break;
+            case 48: case 49: {  // the indexed loads and stores, with and without update
+                static constexpr uint32_t kOps[] = {23, 55, 87, 119, 279, 311, 343, 375, 151, 183, 215, 247, 407, 439, 790, 918};
+                a.addi(30, 31, int16_t(u(4096)));
+                a.li(29, int16_t(u(64)));
+                xform(a, kOps[u(16)], int(u(29)), 30, 29, false);
+                break;
+            }
+            case 50: {  // the ones with a displacement and update
+                static constexpr uint32_t kOps[] = {33, 35, 37, 39, 41, 43, 45};
+                a.addi(30, 31, int16_t(u(4096)));
+                a.word((kOps[u(7)] << 26) | (u(29) << 21) | (30u << 16) | u(32));
+                break;
+            }
+            case 51: {  // a structure's fields, through one base
+                a.addi(30, 31, int16_t(u(4090)));
+                for (int k = 0; k < 4; ++k) {
+                    const auto off = int16_t(u(40));
+                    coin() ? a.lwz(int(u(29)), off, 30) : a.stw(int(u(29)), off, 30);
+                }
+                break;
+            }
+            case 52: a.li32(d, value()); break;
+            case 53: {  // max and min, as a compiler does
+                const int f = int(u(8));
+                a.cmpw(f, x, y);
+                a.isel(coin() ? d : x, x, y, 4 * f + int(u(4)));
+                break;
+            }
+            case 54: a.cmpwi(int(u(8)), x, int16_t(u(3))); break;
+            case 55: case 56: {
+                static constexpr uint32_t kOps[] = {0x2C0, 0x2C1, 0x2C8, 0x2C9};
+                a.efs(kOps[u(4)], d, coin() ? x : y, y);
+                break;
+            }
+            case 57: {
+                static constexpr uint32_t kOps[] = {0x2C4, 0x2C5, 0x2C6};
+                a.efs(kOps[u(3)], d, x, 0);
+                break;
+            }
+            case 58: {
+                static constexpr uint32_t kOps[] = {0x2CC, 0x2CD, 0x2CE, 0x2DC, 0x2DD, 0x2DE};
+                a.efs(kOps[u(6)], int(u(8)) << 2, x, coin() ? x : y);
+                break;
+            }
+            case 59: {
+                static constexpr uint32_t kOps[] = {0x2D0, 0x2D1, 0x2D2, 0x2D3, 0x2D4, 0x2D5, 0x2D6, 0x2D7, 0x2D8, 0x2DA};
+                a.efs(kOps[u(10)], d, 0, x);
+                break;
+            }
+            case 60: {  // a call over its function, which returns
+                const auto over = a.label();
+                const auto function = a.label();
+                a.bl(function);
+                a.b(over);
+                a.bind(function);
+                a.add(d, x, y);
+                if (coin()) {
+                    a.cmpwi(0, d, 0);
+                    a.word((19u << 26) | (12u << 21) | (u(4) << 16) | (16u << 1));  // bclr, if
+                    a.addi(d, d, 1);
+                }
+                a.blr();
+                a.bind(over);
+                break;
+            }
+            case 61:  // through CTR, or LR, to the next instruction
+                a.li32(30, a.here() + 16);
+                if (coin()) {
+                    a.mtctr(30);
+                    coin() ? a.bctr() : a.bctrl();
+                } else {
+                    a.mtlr(30);
+                    coin() ? a.blr() : a.blrl();
+                }
+                break;
+            case 62: {  // a counted loop
+                a.li(30, int16_t(1 + u(20)));
+                a.mtctr(30);
+                const auto loop = a.label();
+                a.bind(loop);
+                a.addi(d, d, 3);
+                a.xor_(x, y, d);
+                a.bc(coin() ? 16 : 18, 0, loop);
+                break;
+            }
+            case 63: a.lwz(d, int16_t(u(0x1000)), 31); break;
+            case 64: a.andi_(d, x, uint16_t(1u << u(16))); break;
+            case 65:
+                if (rewriting) {  // one instruction of the program over another
+                    a.li32(30, kCode + 4 * u(150));
+                    a.lwz(29, 0, 30);
+                    a.stw(29, int16_t(4 * u(20)), 30);
+                } else {
+                    a.nop();
+                }
+                break;
+
+            // ---- what changes how the program runs
+            case 66: a.wrteei(int(u(2))); break;
+            case 67: coin() ? a.wrtee(x) : a.mfmsr(d); break;
+            case 68: case 69:
+                a.li32(30, kDevice);
+                switch (u(4)) {
+                    case 0: a.lwz(d == 30 ? 29 : d, 0, 30); break;
+                    case 1: a.lhz(d == 30 ? 29 : d, int16_t(2 * u(8)), 30); break;
+                    case 2: a.stw(x, 0, 30); break;
+                    default: a.stw(x, 4, 30); break;
+                }
+                break;
+            case 70:
+                a.li32(30, 1 + u(300));
+                a.mtspr(spr::kDec, 30);
+                break;
+            case 71:
+                a.li32(30, coin() ? kTcrDie : 0);
+                a.mtspr(spr::kTcr, 30);
+                break;
+            case 72: {
+                static constexpr uint32_t kBits[] = {kMsrEe, kMsrCe, kMsrDs, kMsrIs, kMsrPr, kMsrSpe};
+                a.li32(30, kMsrMe | kBits[u(6)] | kBits[u(6)]);
+                a.mtmsr(30);
+                break;
+            }
+            case 73: {  // the rounding mode, and the sticky flags
+                a.li32(30, coin() ? 0 : u(4) | (u(8) << 20));
+                a.mtspr(spr::kSpefscr, 30);
+                break;
+            }
+            case 74: {
+                static constexpr int kSprs[] = {spr::kSpefscr, spr::kTbl, spr::kDec, spr::kSprg0, spr::kSprg3, spr::kSrr1, spr::kEsr};
+                a.mfspr(d, kSprs[u(7)]);
+                break;
+            }
+            case 75: a.mtspr(coin() ? spr::kSprg0 : spr::kSprg3, x); break;
+            case 76:  // the window's page is one of the data's two, or not there
+                a.li32(30, 0x10040000);
+                a.mtspr(spr::kMas0, 30);
+                a.li32(30, coin() ? 0x80000100 : 0xC0000100);
+                a.mtspr(spr::kMas1, 30);
+                a.li32(30, kWindow);
+                a.mtspr(spr::kMas2, 30);
+                a.li32(30, (coin() ? kData : kData + 0x1000) | 0x3F);
+                a.mtspr(spr::kMas3, 30);
+                a.tlbwe();
+                break;
+            default:
+                a.li32(30, kWindow);
+                coin() ? a.lwz(d == 30 ? 29 : d, int16_t(u(0x1000)), 30) : a.stw(x, int16_t(u(0x1000)), 30);
+                break;
         }
+    }
+    static void xform(Asm& a, uint32_t op, int d, int x, int y, bool rc) {
+        a.word((31u << 26) | (uint32_t(d) << 21) | (uint32_t(x) << 16) | (uint32_t(y) << 11) | (op << 1) | (rc ? 1u : 0u));
     }
 
     // A program: random instructions, forward branches bound a few instructions on, and a jump back to the start.
@@ -219,11 +446,21 @@ void load(Machine& m, const Asm& a) {
     m.load_image(a.origin(), bytes.data(), bytes.size());
 }
 
-// The handlers: sc and every other interrupt return past (sc) or over (the rest) the instruction.
+// The handlers: sc and what came between two instructions return to the next one, every other interrupt over the
+// instruction, in supervisor state.
 void install_handlers(Machine& m) {
     for (uint32_t v = 0; v < 16; ++v) {
         Asm h(kHandlers + v * 0x100);
-        if (v != 8) {
+        if (v == uint32_t(Vector::ExternalInput)) {
+            h.li32(29, kDevice);
+            h.stw(29, 4, 29);
+        } else if (v == uint32_t(Vector::Decrementer)) {
+            h.li32(29, kTsrDis);
+            h.mtspr(spr::kTsr, 29);
+        } else if (v != uint32_t(Vector::SystemCall)) {
+            h.mfspr(29, spr::kSrr1);
+            h.rlwinm(29, 29, 0, 18, 16);  // PR
+            h.mtspr(spr::kSrr1, 29);
             h.mfspr(29, spr::kSrr0);
             h.addi(29, 29, 4);
             h.mtspr(spr::kSrr0, 29);
@@ -251,7 +488,9 @@ bool compare(const Machine& a, const Machine& b, std::string* why) {
     } fields[] = {
         {"pc", x.pc, y.pc},       {"cr", x.cr, y.cr},         {"xer", x.xer, y.xer},
         {"lr", x.lr, y.lr},       {"ctr", x.ctr, y.ctr},      {"msr", x.msr, y.msr},
-        {"srr0", x.srr0, y.srr0}, {"cycles", x.cycles, y.cycles}, {"spefscr", x.spefscr, y.spefscr},
+        {"srr0", x.srr0, y.srr0}, {"srr1", x.srr1, y.srr1}, {"esr", x.esr, y.esr}, {"dear", x.dear, y.dear},
+        {"sprg0", x.sprg[0], y.sprg[0]}, {"sprg3", x.sprg[3], y.sprg[3]}, {"tsr", x.tsr, y.tsr}, {"mcsrr0", x.mcsrr0, y.mcsrr0},
+        {"cycles", x.cycles, y.cycles}, {"spefscr", x.spefscr, y.spefscr},
         {"reserved", x.reserved, y.reserved},
     };
     for (const auto& f : fields) {
@@ -263,8 +502,8 @@ bool compare(const Machine& a, const Machine& b, std::string* why) {
     }
     auto& ma = const_cast<Machine&>(a);
     auto& mb = const_cast<Machine&>(b);
-    if (std::memcmp(ma.host(kData), mb.host(kData), 0x2000) != 0) {
-        *why = "data memory differs";
+    if (std::memcmp(ma.host(kCode), mb.host(kCode), 0x40000) != 0) {
+        *why = "memory differs";
         return false;
     }
     return true;
@@ -430,9 +669,13 @@ int bench(const std::string& only, const std::string& workload, uint64_t scale) 
 std::optional<std::string> run_case(const sim::common::EngineDiffCase& c, sim::common::EngineDiffTotals& totals) {
     const bool broken = c.engine == "broken";
     Generator g(uint32_t(c.seed * 7919u));
+    g.system = g.coin();
+    g.rewriting = g.u(4) == 0;
     const Asm program = g.program(20 + g.u(120));
+    const uint32_t longest = g.u(4) == 0 ? 600 : 40;
     auto ref = make_machine(Engine::Interpreter);
     auto test = make_machine(c.engine == "jit" ? Engine::Jit : Engine::Block);
+    test->set_jit_threshold(3, 5);  // (short programs: they would hardly be translated, nor a trace reviewed)
     for (Machine* m : {ref.get(), test.get()}) {
         load(*m, program);
         install_handlers(*m);
@@ -440,7 +683,7 @@ std::optional<std::string> run_case(const sim::common::EngineDiffCase& c, sim::c
     // the same random registers and data on both
     Generator init(uint32_t(c.seed * 104729u));
     for (size_t r = 0; r < 31; ++r) {
-        const uint32_t v = init.u(4) == 0 ? init.u(64) : uint32_t(init.rng());
+        const uint32_t v = init.value();
         ref->state.gpr[r] = test->state.gpr[r] = v;
     }
     ref->state.gpr[31] = test->state.gpr[31] = kData;
@@ -453,11 +696,15 @@ std::optional<std::string> run_case(const sim::common::EngineDiffCase& c, sim::c
         ref->load_image(kData + off, bytes, 4);
         test->load_image(kData + off, bytes, 4);
     }
+    ref->state.spefscr = test->state.spefscr = init.coin() ? 0 : kSpefscrFxs;
+    if (g.system) {
+        ref->state.hid0 = test->state.hid0 = kHid0Tben;
+    }
     ref->state.pc = test->state.pc = kCode;
 
     uint64_t t = 0;
     for (uint64_t k = 0; k < c.slices; ++k) {
-        t += 1 + g.u(40);
+        t += 1 + g.u(longest);
         const Stop sa = ref->run_until(t);
         const Stop sb = test->run_until(t);
         if (broken && k == 20) {

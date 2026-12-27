@@ -10,32 +10,13 @@
 #include "common/jit/jit_error.h"
 #include "e200/jit.h"
 #include "e200/spe.h"
+#include "jit/spe_calls.h"
 
 namespace sim::e200::jit {
 
 namespace {
 
 constexpr int R0 = 0, R1 = 1, R2 = 2, R3 = 3;
-
-// The SPE operations in the one signature generated code calls: (a, b, &spefscr).
-namespace spe_jit {
-uint32_t cmp_gt(uint32_t a, uint32_t b, uint32_t* f) { return spe::cmp_gt(a, b, f) ? 1 : 0; }
-uint32_t cmp_lt(uint32_t a, uint32_t b, uint32_t* f) { return spe::cmp_lt(a, b, f) ? 1 : 0; }
-uint32_t cmp_eq(uint32_t a, uint32_t b, uint32_t* f) { return spe::cmp_eq(a, b, f) ? 1 : 0; }
-uint32_t tst_gt(uint32_t a, uint32_t b, uint32_t*) { return spe::tst_gt(a, b) ? 1 : 0; }
-uint32_t tst_lt(uint32_t a, uint32_t b, uint32_t*) { return spe::tst_lt(a, b) ? 1 : 0; }
-uint32_t tst_eq(uint32_t a, uint32_t b, uint32_t*) { return spe::tst_eq(a, b) ? 1 : 0; }
-uint32_t cfsi(uint32_t, uint32_t b, uint32_t* f) { return spe::from_signed(int32_t(b), f); }
-uint32_t cfui(uint32_t, uint32_t b, uint32_t* f) { return spe::from_unsigned(b, f); }
-uint32_t cfsf(uint32_t, uint32_t b, uint32_t* f) { return spe::from_signed_fraction(int32_t(b), f); }
-uint32_t cfuf(uint32_t, uint32_t b, uint32_t* f) { return spe::from_unsigned_fraction(b, f); }
-uint32_t ctsi(uint32_t, uint32_t b, uint32_t* f) { return spe::to_signed(b, false, f); }
-uint32_t ctui(uint32_t, uint32_t b, uint32_t* f) { return spe::to_unsigned(b, false, f); }
-uint32_t ctsiz(uint32_t, uint32_t b, uint32_t* f) { return spe::to_signed(b, true, f); }
-uint32_t ctuiz(uint32_t, uint32_t b, uint32_t* f) { return spe::to_unsigned(b, true, f); }
-uint32_t ctsf(uint32_t, uint32_t b, uint32_t* f) { return spe::to_signed_fraction(b, f); }
-uint32_t ctuf(uint32_t, uint32_t b, uint32_t* f) { return spe::to_unsigned_fraction(b, f); }
-}  // namespace spe_jit
 
 int32_t gpr(unsigned n) {
     return kStateGpr + int32_t(4 * n);
@@ -548,22 +529,22 @@ class Translator {
                 }
                 store_gpr(in.d, R0);
                 return true;
-            case Op::Efscmpgt: spe_compare(in, &spe_jit::cmp_gt); return true;
-            case Op::Efscmplt: spe_compare(in, &spe_jit::cmp_lt); return true;
-            case Op::Efscmpeq: spe_compare(in, &spe_jit::cmp_eq); return true;
-            case Op::Efststgt: spe_compare(in, &spe_jit::tst_gt); return true;
-            case Op::Efststlt: spe_compare(in, &spe_jit::tst_lt); return true;
-            case Op::Efststeq: spe_compare(in, &spe_jit::tst_eq); return true;
-            case Op::Efscfsi: spe_unary(in, &spe_jit::cfsi); return true;
-            case Op::Efscfui: spe_unary(in, &spe_jit::cfui); return true;
-            case Op::Efscfsf: spe_unary(in, &spe_jit::cfsf); return true;
-            case Op::Efscfuf: spe_unary(in, &spe_jit::cfuf); return true;
-            case Op::Efsctsi: spe_unary(in, &spe_jit::ctsi); return true;
-            case Op::Efsctui: spe_unary(in, &spe_jit::ctui); return true;
-            case Op::Efsctsiz: spe_unary(in, &spe_jit::ctsiz); return true;
-            case Op::Efsctuiz: spe_unary(in, &spe_jit::ctuiz); return true;
-            case Op::Efsctsf: spe_unary(in, &spe_jit::ctsf); return true;
-            case Op::Efsctuf: spe_unary(in, &spe_jit::ctuf); return true;
+            case Op::Efscmpgt: spe_compare(in, function_of(Spe::CmpGt)); return true;
+            case Op::Efscmplt: spe_compare(in, function_of(Spe::CmpLt)); return true;
+            case Op::Efscmpeq: spe_compare(in, function_of(Spe::CmpEq)); return true;
+            case Op::Efststgt: spe_compare(in, function_of(Spe::TstGt)); return true;
+            case Op::Efststlt: spe_compare(in, function_of(Spe::TstLt)); return true;
+            case Op::Efststeq: spe_compare(in, function_of(Spe::TstEq)); return true;
+            case Op::Efscfsi: spe_unary(in, function_of(Spe::Cfsi)); return true;
+            case Op::Efscfui: spe_unary(in, function_of(Spe::Cfui)); return true;
+            case Op::Efscfsf: spe_unary(in, function_of(Spe::Cfsf)); return true;
+            case Op::Efscfuf: spe_unary(in, function_of(Spe::Cfuf)); return true;
+            case Op::Efsctsi: spe_unary(in, function_of(Spe::Ctsi)); return true;
+            case Op::Efsctui: spe_unary(in, function_of(Spe::Ctui)); return true;
+            case Op::Efsctsiz: spe_unary(in, function_of(Spe::Ctsiz)); return true;
+            case Op::Efsctuiz: spe_unary(in, function_of(Spe::Ctuiz)); return true;
+            case Op::Efsctsf: spe_unary(in, function_of(Spe::Ctsf)); return true;
+            case Op::Efsctuf: spe_unary(in, function_of(Spe::Ctuf)); return true;
 
             // run by the step helper
             case Op::Illegal:

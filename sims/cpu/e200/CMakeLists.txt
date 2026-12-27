@@ -9,9 +9,13 @@ add_library(e200 STATIC
     src/machine.cpp
     src/spe.cpp
     src/jit/assembler_aarch64.cpp
+    src/jit/build_ir.cpp
+    src/jit/emit_x86_64.cpp
+    src/jit/engine.cpp
+    src/jit/trace.cpp
     src/jit/translator.cpp
 )
-target_include_directories(e200 PUBLIC include)
+target_include_directories(e200 PUBLIC include PRIVATE src)
 target_link_libraries(e200
     PUBLIC
         sim_common

@@ -160,13 +160,19 @@ void Machine::translation_changed() {
         tlb_seen_ = state.tlb1;
         pid_seen_ = state.pid0;
         flush_soft_tlbs();
+        if (traces_) {
+            traces_->mode_changed();
+        }
     }
     select_soft_tlb();
 }
 
-Fault Machine::translate(uint32_t ea, Access access, uint32_t* pa, SoftTlbEntry* fill) {
+Fault Machine::translate(uint32_t ea, Access access, uint32_t* pa, SoftTlbEntry* fill, int* tlb_entry) {
     int entry = -1;
     const Fault f = mmu_translate(state, ea, access, pa, &entry);
+    if (tlb_entry) {
+        *tlb_entry = entry;
+    }
     if (f != Fault::None) {
         return f;
     }
@@ -183,6 +189,26 @@ Fault Machine::translate(uint32_t ea, Access access, uint32_t* pa, SoftTlbEntry*
             fill->host = h;
             fill->phys = *pa & ~0xFFFu;
         }
+    }
+    return Fault::None;
+}
+
+Fault Machine::translate_data(uint32_t ea, Access access, uint32_t* pa) {
+    const bool write = access == Access::Write;
+    auto& devices = write ? soft_->device_write : soft_->device_read;
+    SoftTlbEntry& device = devices[(ea >> 12) & kSoftMask];
+    if (device.tag == (ea & ~0xFFFu)) {
+        *pa = device.phys | (ea & 0xFFF);
+        return Fault::None;
+    }
+    SoftTlbEntry& memory = (write ? soft_->write : soft_->read)[(ea >> 12) & kSoftMask];
+    int entry = -1;
+    if (const Fault f = translate(ea, access, pa, &memory, &entry); f != Fault::None) {
+        return f;
+    }
+    const Page* p = page(*pa);
+    if (p && p->device && !(write ? p->write : p->read) && state.tlb1[size_t(entry)].size() >= kPage) {
+        device = {.tag = ea & ~0xFFFu, .phys = *pa & ~0xFFFu, .host = nullptr};
     }
     return Fault::None;
 }
@@ -216,7 +242,7 @@ Fault Machine::load_slow(uint32_t ea, unsigned size, uint32_t* value) {
         return Fault::None;
     }
     uint32_t pa = 0;
-    const Fault f = translate(ea, Access::Read, &pa, &soft_->read[(ea >> 12) & kSoftMask]);
+    const Fault f = translate_data(ea, Access::Read, &pa);
     if (f != Fault::None) {
         return f;
     }
@@ -251,9 +277,13 @@ Fault Machine::store_slow(uint32_t ea, unsigned size, uint32_t value) {
         return Fault::None;
     }
     uint32_t pa = 0;
-    const Fault f = translate(ea, Access::Write, &pa, &soft_->write[(ea >> 12) & kSoftMask]);
+    const Fault f = translate_data(ea, Access::Write, &pa);
     if (f != Fault::None) {
         return f;
+    }
+    Page* p = page(pa);
+    if (!p || (!p->write && !p->device)) {
+        return Fault::Bus;  // before anything else: a store that faults has had no effect
     }
     if (state.reserved && (state.reservation & ~3u) == (ea & ~3u)) {
         state.reserved = false;
@@ -261,19 +291,15 @@ Fault Machine::store_slow(uint32_t ea, unsigned size, uint32_t value) {
     if (!data_watches_.empty()) {
         check_data_watch(ea, size, value, true);
     }
-    Page* p = page(pa);
-    if (p && p->write) {
+    if (p->write) {
         if (code_pages_.test(pa >> 12)) {
             code_written(pa);
         }
         store_be(p->write + (pa & 0xFFF), size, value);
-        return Fault::None;
-    }
-    if (p && p->device) {
+    } else {
         device_write(*p, pa, size, value);
-        return Fault::None;
     }
-    return Fault::Bus;
+    return Fault::None;
 }
 
 // ------------------------------------------------------------------------------------- decoded code
@@ -291,6 +317,9 @@ void Machine::drop_code_page(uint32_t pg) {
     if (jit_) {
         jit_->drop_page(pg);
         jit_dropped_ = true;
+    }
+    if (traces_) {
+        traces_->drop_page(pg);
     }
     if (last_code_page_ == pg) {
         last_code_page_ = ~0u;
@@ -450,6 +479,9 @@ void Machine::drop_decoded_code() {
         jit_->clear();
         jit_->collect();
     }
+    if (traces_) {
+        traces_->reset();
+    }
     last_code_page_ = ~0u;
     last_code_ = nullptr;
 }
@@ -468,6 +500,19 @@ void Machine::reset() {
     external_ = critical_ = false;
 }
 
+jit::TraceEngine& Machine::traces() {
+    if (!traces_) {
+        traces_ = std::make_unique<jit::TraceEngine>(*this);
+    }
+    return *traces_;
+}
+
+void Machine::set_jit_threshold(uint32_t arrivals, uint32_t review_after) {
+    if constexpr (jit::kHostHasTraces) {
+        traces().set_threshold(arrivals, review_after);
+    }
+}
+
 Stop Machine::run_engine() {
     switch (cfg.engine) {
         case Engine::Interpreter:
@@ -475,6 +520,9 @@ Stop Machine::run_engine() {
         case Engine::Block:
             return run_block();
         case Engine::Jit:
+            if constexpr (jit::kHostHasTraces) {
+                return traces().run();
+            }
             if (jit::host_supported()) {
                 return run_jit();
             }
@@ -614,7 +662,8 @@ Stop Machine::run_until(uint64_t until) {
             return Stop{StopKind::Break, state.pc, 0};
         }
         schedule_.sync_due(state.cycles);
-        uint64_t limit = std::min(until, state.cycles + cfg.max_quantum_cycles);
+        // (a quantum bounds what the devices do not see of a running core: asleep, it has nothing to show them)
+        uint64_t limit = waiting_ ? until : std::min(until, state.cycles + cfg.max_quantum_cycles);
         limit = std::min(limit, std::max(schedule_.earliest(), state.cycles + 1));
         limit_cycles_ = limit;
 

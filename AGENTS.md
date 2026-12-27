@@ -539,7 +539,8 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     snapshot I/O, model_gap, the JIT's host side, and what a
                     debugger asks of a device (debug/)
   cpu/              the cores, each an ISA with an interpreter, a block
-                    engine and a JIT: hc08 (CPU08), e200 (Book E + SPE),
+                    engine and a JIT: hc08 (CPU08), e200 (Book E + SPE;
+                    a JIT each for x86-64 and AArch64),
                     armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU), avr
                     (8-bit AVR; its JIT is x86-64 only), c166 (C166S V2;
                     likewise). Each has its half of the debugger in target.h;

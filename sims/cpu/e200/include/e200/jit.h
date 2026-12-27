@@ -1,4 +1,4 @@
-// The e200 JIT: blocks of decoded instructions as host code.
+// The e200 JIT on AArch64: blocks of decoded instructions as host code.
 //
 // A block is up to kMaxBlockInstructions instructions from one 4 KB page, ending at the first instruction ends_block()
 // names (e200/isa.h). It is translated for one effective address and one physical page (the branch targets and LR
@@ -26,8 +26,8 @@
 // page skips the translation check. A block whose last instruction went through the step helper (an MSR write, an
 // interrupt enabled) always returns to the loop.
 //
-// The host assembler is AArch64 (asmjit a64). On other hosts host_supported() is false and the machine runs the block
-// engine instead.
+// The host assembler is AArch64 (asmjit a64). x86-64 has another JIT, of traces (e200/trace_jit.h); on any other host
+// host_supported() is false and the machine runs the block engine instead.
 #pragma once
 
 #include <cstddef>

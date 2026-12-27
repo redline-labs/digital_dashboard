@@ -535,7 +535,7 @@ bool host_supported() {
 
 #else
 
-#include "e200/jit.h"
+#include "e200/trace_jit.h"
 
 namespace sim::e200::jit {
 
@@ -544,7 +544,7 @@ std::unique_ptr<BlockAssembler> make_host_assembler(void*) {
 }
 
 bool host_supported() {
-    return false;
+    return kHostHasTraces;  // (translate() is not used then)
 }
 
 }  // namespace sim::e200::jit
