@@ -142,6 +142,9 @@ void testCalibrationHistory()
     // and learns it as the car turns; the batch has the whole drive, and the
     // walk carries what was learned late back to the first segment. With the
     // segments not joined, the first would sit at its prior in both.
+    //
+    // Only x and y: on level ground a higher antenna looks like a higher car, so
+    // z is hardly measured and its error is a matter of the seed (3 cm rms).
     sim::SensorModel sensors;
     sensors.seed = 44;
     sim::Scenario sc(sim::figureEight(), sensors);
@@ -157,16 +160,19 @@ void testCalibrationHistory()
 
     const auto& h = result.calibration;
     const double drive = sc.duration();
-    SPDLOG_INFO("calibration history: {} segments over {:.0f} s; first lever arm error {:.4f} m, last {:.4f} m",
-                h.size(), drive, h.empty() ? 0.0 : (h.front().set.lever_arm - sensors.lever_arm).norm(),
-                h.empty() ? 0.0 : (h.back().set.lever_arm - sensors.lever_arm).norm());
+    SPDLOG_INFO("calibration history: {} segments over {:.0f} s; first horizontal lever arm error {:.4f} m, last {:.4f} m",
+                h.size(), drive, h.empty() ? 0.0 : (h.front().set.lever_arm - sensors.lever_arm).head<2>().norm(),
+                h.empty() ? 0.0 : (h.back().set.lever_arm - sensors.lever_arm).head<2>().norm());
     check(h.size() + 5 >= static_cast<std::size_t>(drive / config.calibration_segment) - 5,
           "about one segment per second of drive");
     bool increasing = true;
     for (std::size_t i = 1; i < h.size(); ++i) increasing = increasing && h[i].t > h[i - 1].t;
     check(increasing, "segments in time order");
-    check(!h.empty() && (h.back().set.lever_arm - sensors.lever_arm).norm() < 0.01, "the lever arm is learned");
-    check(!h.empty() && (h.front().set.lever_arm - sensors.lever_arm).norm() < 0.01,
+    const auto horizontal = [&](const auto& segment) {
+        return (segment.set.lever_arm - sensors.lever_arm).template head<2>().norm();
+    };
+    check(!h.empty() && horizontal(h.back()) < 0.01, "the lever arm is learned");
+    check(!h.empty() && horizontal(h.front()) < 0.01,
           "and the batch carries it back to the start of the drive");
     if (!h.empty())
     {
@@ -176,6 +182,7 @@ void testCalibrationHistory()
                     sigma.z(), err.x(), err.y(), err.z());
         check(sigma.x() < 0.01 && std::fabs(err.x()) < 3.0 * sigma.x(),
               "with a covariance that says so, along the axis that was wrong");
+        check(std::fabs(err.z()) < 3.0 * sigma.z(), "and z within what it claims");
     }
 }
 
