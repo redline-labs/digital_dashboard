@@ -144,6 +144,32 @@ TEST(arguments_on_the_stack) {
     says(c, "returnx;");
 }
 
+TEST(arguments_on_the_stack_for_another_function) {
+    const std::string c = c_of([](Assembler& a) {
+        a.rk(Op::Ldi, 24, 0x34);
+        a.rk(Op::Ldi, 25, 0x12);
+        a.r(Op::Push, 25);
+        a.r(Op::Push, 24);
+        a.rk(Op::Call, 0, 0x400);
+        a.r(Op::Pop, 0);
+        a.r(Op::Pop, 0);
+        a.op(Op::Ret);
+    }, [](decompile::Decompiler& d) {
+        d.declare_function(0x800, "g", "void g(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint16_t e, uint16_t x)");
+    });
+    says(c, ",0x1234);");
+    // PUSH r24; CALL g; POP r24; RET: what was put down before the call is there behind it
+    says(c_of([](Assembler& a) {
+        a.r(Op::Push, 24);
+        a.rk(Op::Call, 0, 0x400);
+        a.r(Op::Pop, 24);
+        a.op(Op::Ret);
+    }, [](decompile::Decompiler& d) {
+        d.declare_function(0x800, "g", "void g(void)");
+        d.declare_function(kAt, "f", "uint8_t f(uint8_t kept)");
+    }), "returnkept;");
+}
+
 TEST(an_interrupt_saves_what_it_uses) {
     const std::string c = c_of([](Assembler& a) {
         a.r(Op::Push, 1);

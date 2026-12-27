@@ -148,7 +148,7 @@ inline const char* Pair::difference(uint32_t pc, std::span<const Insn> in, const
     if ((memory.status ^ s.data[kSreg]) & sreg::kI) {
         return "the interrupt flag";
     }
-    if (p.get(reg::word(reg::kSp)) != (calls || last.op == Op::Ret ? sp : s.sp())) {
+    if (p.get(reg::word(reg::kSp)) != (last.op == Op::Ret ? sp : s.sp())) {
         return "the stack pointer";
     }
     // Either side may have written what the other did not: a return address, a register of the P-code's.

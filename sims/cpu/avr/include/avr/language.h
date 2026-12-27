@@ -84,7 +84,8 @@ inline constexpr std::array kClobbered{"r0"sv, "r19r18"sv, "r21r20"sv, "r23r22"s
 
 inline constexpr std::array<decompile::Convention, 1> kConventions{{
     // (SP is at the free byte below the return address)
-    {.name = "gcc", .arguments = kArguments, .long_arguments = kLongArguments, .stack_arguments = 3, .result = "r25r24",
+    {.name = "gcc", .arguments = kArguments, .long_arguments = kLongArguments, .stack_arguments = 3, .pushed_by_call = 2,
+     .result = "r25r24",
      .long_result = {"r25r24", "r23r22"}, .preserved = kPreserved, .clobbered = kClobbered},
 }};
 

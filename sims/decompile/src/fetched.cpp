@@ -5,7 +5,7 @@
 
 namespace sim::decompile {
 
-Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched::Bytes& stack) {
+Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched::Bytes& stack, int32_t pushed_by_call) {
     using pcode::OpCode;
     using pcode::Space;
     Fetched out;
@@ -87,6 +87,9 @@ Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched
                 out.moves_stack = value;
             }
         }
+    }
+    if (out.calls && out.moves_stack) {
+        *out.moves_stack += pushed_by_call;
     }
     if (skips) {
         out.goes_on = true;

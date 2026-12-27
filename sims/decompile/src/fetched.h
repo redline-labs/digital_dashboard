@@ -44,8 +44,8 @@ struct Fetched {
     std::optional<int32_t> moves_stack;  // what it adds to the stack pointer; none: something that is not known here
 };
 
-// `stack` is the stack pointer's place.
-Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched::Bytes& stack);
+// `stack` is the stack pointer's place; what a call pushed onto that stack is gone when it is back.
+Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched::Bytes& stack, int32_t pushed_by_call);
 
 using Code = std::map<uint32_t, Fetched>;  // by address
 

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -51,15 +52,19 @@ struct Convention {
     // How far from the stack pointer, as a function finds it, its first argument on the stack is. Not zero if the return
     // address is there too and the stack pointer is at the first free byte: a function's own.
     uint8_t stack_arguments = 0;
+    // What a call leaves on that stack for the function to take off: the return address, if it is there. The P-code of a
+    // call moves the stack pointer by as much, and that of a return does not.
+    uint8_t pushed_by_call = 0;
     std::string_view result;
-    RegisterPair long_result;
+    RegisterPair long_result{};  // empty: none in registers
     std::span<const std::string_view> preserved;
     std::span<const std::string_view> clobbered;
 };
 
-// Little-endian, integers and near pointers of 16 bits, longs and far pointers of 32.
+// Integers and near pointers of 16 bits, longs and far pointers of 32.
 struct Language {
     std::string_view name;
+    std::endian order = std::endian::little;
     uint8_t alignment;  // of instructions
     uint8_t pointer_size = 4;    // of a pointer that is declared: 4 for a far one, 2 for a near one
     uint8_t data_alignment = 2;  // the most that anything has in a struct
@@ -73,16 +78,20 @@ struct Language {
     // it is one only if something has been declared there.
     Range tables{1, 0};
 
-    // The user operation that makes an address of a page and an offset, both words, and what it is in P-code.
-    std::string_view segment;
-    pcode::Varnode (*expand_segment)(pcode::Block&, pcode::Varnode page, pcode::Varnode offset);
+    // The user operation that makes an address of a page and an offset, both words, and what it is in P-code. Without
+    // one, all of memory is the 64 KB that a near pointer reaches.
+    std::string_view segment{};
+    pcode::Varnode (*expand_segment)(pcode::Block&, pcode::Varnode page, pcode::Varnode offset) = nullptr;
     // The register with a near pointer's page. With one named, half a far pointer is still a pointer to its struct.
-    std::string_view near_page;
+    std::string_view near_page{};
     // What registers hold wherever a function starts
     std::span<const RegisterValue> at_entry;
 
     std::string_view program_counter;
     std::string_view stack_pointer;   // where the compiler keeps variables
+    // How far the P-code's stack pointer is above the register of that name. One where that is at the first free byte and
+    // words are pushed: the decompiler counts from it, and does well with no word that starts below zero and ends above.
+    uint8_t stack_pointer_above = 0;
     std::string_view system_stack;    // where it saves registers, if that is another; else empty
     std::string_view return_address;
 
@@ -113,8 +122,9 @@ constexpr bool names_registers_only(const Language& l) {
                 return false;
             }
         }
-        if (!all_known(c.arguments) || !all_known(c.preserved) || !all_known(c.clobbered) || !known(c.result) ||
-            !known(c.long_result.high) || !known(c.long_result.low)) {
+        const bool long_result = c.long_result.high.empty() ? c.long_result.low.empty()
+                                                            : known(c.long_result.high) && known(c.long_result.low);
+        if (!all_known(c.arguments) || !all_known(c.preserved) || !all_known(c.clobbered) || !known(c.result) || !long_result) {
             return false;
         }
     }
@@ -128,7 +138,8 @@ constexpr bool names_registers_only(const Language& l) {
             return false;
         }
     }
-    return !l.conventions.empty() && known(l.program_counter) && known(l.near_page) &&
+    return !l.conventions.empty() && known(l.program_counter) && l.segment.empty() == l.near_page.empty() &&
+           (l.near_page.empty() || known(l.near_page)) &&
            known(l.stack_pointer) && (l.system_stack.empty() || known(l.system_stack)) &&
            known(l.return_address);
 }

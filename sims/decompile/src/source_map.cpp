@@ -125,7 +125,7 @@ void add_to(std::vector<Range>& ranges, uint32_t at, uint32_t length) {
     }
 }
 
-// Which byte of a variable each byte of the registers holds.
+// Which byte of a variable, counted from the low one, each byte of the registers holds.
 using Held = std::map<uint32_t, uint32_t>;
 
 class Finder {
@@ -148,7 +148,7 @@ class Finder {
                 return {};  // it was there before the instruction, which may be what changes it
             }
             for (uint32_t k = 0; k < size; k++) {
-                out[uint32_t(offset) + k] = k;
+                out[uint32_t(offset) + k] = part_of(k, size);
             }
         } else if (v.getSpace()->getType() == ghidra::IPTR_JOIN) {
             const ghidra::JoinRecord* const pieces = joined(offset);
@@ -158,7 +158,7 @@ class Finder {
                 if (byte.isInvalid() || byte.getSpace() != registers_) {
                     return {};
                 }
-                out[uint32_t(byte.getOffset())] = k;
+                out[uint32_t(byte.getOffset())] = part_of(k, size);
             }
         } else if (v.getSpace()->getType() == ghidra::IPTR_INTERNAL && v.isWritten()) {
             const ghidra::PcodeOp& op = *v.getDef();
@@ -176,7 +176,7 @@ class Finder {
                 }
                 for (const auto& [byte, origin] : instruction->second.after) {
                     if (origin == from->second) {
-                        out[byte] = k;
+                        out[byte] = part_of(k, size);
                     }
                 }
             }
@@ -212,10 +212,10 @@ class Finder {
             std::vector<std::string> out;
             for (uint32_t part = 0; part < size; part += each) {
                 for (const auto& [byte, holds] : held) {
-                    bool all = holds == part;
+                    bool all = holds == part + part_of(0, each);
                     for (uint32_t k = 1; all && k < each; k++) {
                         const auto next = held.find(byte + k);
-                        all = next != held.end() && next->second == part + k;
+                        all = next != held.end() && next->second == part + part_of(k, each);
                     }
                     if (const std::string name = all ? name_of(byte, each) : ""; !name.empty()) {
                         out.push_back(name);
@@ -231,6 +231,8 @@ class Finder {
     }
 
    private:
+    // Which byte the k-th of so many is, by its address, counted from the low one
+    uint32_t part_of(uint32_t k, uint32_t size) const { return registers_->isBigEndian() ? size - 1 - k : k; }
     static Fetched::Bytes bytes_of(uint32_t offset, uint32_t size) { return {offset, offset + size - 1}; }
     bool changes(uint32_t at, const Fetched::Bytes& bytes) const {
         const auto it = code_.find(at);
@@ -275,7 +277,12 @@ class Finder {
     // A register that has these bytes as its low ones: some have no name for a half.
     std::string name_of(uint32_t offset, uint32_t size) const {
         std::string name = translate_.getRegisterName(registers_, offset, int(size));
-        return !name.empty() && translate_.getRegister(name).offset == offset ? name : "";
+        if (name.empty()) {
+            return "";
+        }
+        const ghidra::VarnodeData& r = translate_.getRegister(name);
+        const bool low = registers_->isBigEndian() ? r.offset + r.size == offset + size : r.offset == offset;
+        return low ? name : "";
     }
 
     const ghidra::AddrSpaceManager& spaces_;
@@ -340,6 +347,35 @@ std::vector<Statement> statements(ghidra::Funcdata& f, const Code& code, const s
     for (const auto& [at, all] : ways) {
         for (const uint32_t to : all) {
             from[to].push_back(at);
+        }
+    }
+    // Nothing in the text is the check before a jump by a table that the value is in it: it is the switch's.
+    const auto only_way_to = [&](uint32_t at) -> std::optional<uint32_t> {
+        const auto it = from.find(at);
+        const bool one = it != from.end() && it->second.size() == 1 && ways.at(it->second.front()).size() == 1;
+        return one ? std::optional(it->second.front()) : std::nullopt;
+    };
+    for (int k = 0; k < f.numJumpTables(); k++) {
+        const auto jump = uint32_t(f.getJumpTable(k)->getOpAddress().getOffset());
+        const auto line = line_at.find(jump);
+        if (line == line_at.end()) {
+            continue;
+        }
+        uint32_t begin = jump;
+        while (const auto before = only_way_to(begin)) {
+            begin = *before;
+        }
+        const auto sources = from.find(begin);
+        if (sources == from.end() || sources->second.size() != 1) {
+            continue;
+        }
+        const uint32_t check = sources->second.front();
+        bool said = line_at.contains(check);
+        for (auto at = only_way_to(check); at && !said; at = only_way_to(*at)) {
+            said = line_at.contains(*at);
+        }
+        if (!said) {
+            line_at.emplace(check, line->second);
         }
     }
     // An instruction belongs to the statement that is completed next, unless something else can come in between.
@@ -429,7 +465,7 @@ std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra:
             }
         }
         for (auto& [offset, ranges] : by_offset) {
-            out.push_back({std::move(ranges), {}, std::string(language.stack_pointer), offset});
+            out.push_back({std::move(ranges), {}, std::string(language.stack_pointer), offset + language.stack_pointer_above});
         }
         return out;
     }

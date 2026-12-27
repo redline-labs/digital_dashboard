@@ -115,12 +115,14 @@ std::unique_ptr<ghidra::Element> processor_spec(const Language& l) {
     for (const Range& r : l.volatile_ranges) {
         range(v, r);
     }
-    auto* const s = child(spec.get(), "segmentop", {{"space", kRam}, {"userop", str(l.segment)}, {"farpointer", "yes"}});
-    auto* const body = child(s, "pcode");  // (its body is Expansion's)
-    child(body, "input", {{"name", "page"}, {"size", "2"}});
-    child(body, "input", {{"name", "offset"}, {"size", "2"}});
-    child(body, "output", {{"name", "address"}, {"size", "4"}});
-    register_child(child(s, "constresolve"), l.near_page);
+    if (!l.segment.empty()) {
+        auto* const s = child(spec.get(), "segmentop", {{"space", kRam}, {"userop", str(l.segment)}, {"farpointer", "yes"}});
+        auto* const body = child(s, "pcode");  // (its body is Expansion's)
+        child(body, "input", {{"name", "page"}, {"size", "2"}});
+        child(body, "input", {{"name", "offset"}, {"size", "2"}});
+        child(body, "output", {{"name", "address"}, {"size", "4"}});
+        register_child(child(s, "constresolve"), l.near_page);
+    }
     if (!l.at_entry.empty()) {
         auto* const set = child(child(spec.get(), "context_data"), "tracked_set", {{"space", kRam}});
         for (const RegisterValue& r : l.at_entry) {
@@ -131,9 +133,11 @@ std::unique_ptr<ghidra::Element> processor_spec(const Language& l) {
 }
 
 void prototype_model(ghidra::Element* parent, const Language& l, const Convention& c) {
-    auto* const convention = child(parent, "prototype", {{"name", str(c.name)}, {"extrapop", "0"}, {"stackshift", "0"}});
-    const auto word = [](ghidra::Element* list, std::string_view name) {
-        register_child(child(list, "pentry", {{"minsize", "1"}, {"maxsize", "2"}}), name);
+    const std::string pushed = std::to_string(c.pushed_by_call);
+    auto* const convention = child(parent, "prototype", {{"name", str(c.name)}, {"extrapop", pushed}, {"stackshift", pushed}});
+    const auto word = [&l](ghidra::Element* list, std::string_view name) {
+        const int size = std::ranges::find(l.registers, name, &Register::name)->size;
+        register_child(child(list, "pentry", {{"minsize", "1"}, {"maxsize", std::to_string(std::min(size, 2))}}), name);
     };
     const auto join = [](ghidra::Element* list, const std::string& high, const std::string& low) {
         child(child(list, "pentry", {{"minsize", "3"}, {"maxsize", "4"}}), "addr",
@@ -159,7 +163,9 @@ void prototype_model(ghidra::Element* parent, const Language& l, const Conventio
           {{"offset", std::to_string(c.stack_arguments + 2 * c.stack_words)}, {"space", "stack"}});
     auto* const output = child(convention, "output");
     word(output, c.result);
-    pair(output, c.long_result);
+    if (!c.long_result.high.empty()) {
+        pair(output, c.long_result);
+    }
     auto* const unaffected = child(convention, "unaffected");
     for (const std::string_view name : c.preserved) {
         register_child(unaffected, name);
@@ -168,8 +174,9 @@ void prototype_model(ghidra::Element* parent, const Language& l, const Conventio
     for (const std::string_view name : c.clobbered) {
         register_child(killed, name);
     }
-    if (c.stack_arguments != 0) {
-        // (without this a function's own is what is below the stack pointer, and what is at it an argument)
+    if (c.stack_arguments > c.pushed_by_call) {
+        // (the stack pointer is at a free byte; without this a function's own is what is below the stack pointer, and what
+        // is at it an argument)
         auto* const own = child(convention, "localrange");
         child(own, "range", {{"space", "stack"}, {"first", "0"}, {"last", "0"}});
         child(own, "range", {{"space", "stack"}, {"first", "0x8000"}, {"last", "0xffff"}});
@@ -310,16 +317,18 @@ class Translator : public ghidra::Translate {
     void initialize(ghidra::DocumentStorage&) override {
         using ghidra::AddrSpace;
         const Language& l = program_.language();
-        setBigEndian(false);
+        const bool big = l.order == std::endian::big;
+        const ghidra::uint4 address_size = l.segment.empty() ? l.pointer_size : 4;
+        setBigEndian(big);
         alignment = l.alignment;
         insertSpace(new ghidra::ConstantSpace(this, this));
         insertSpace(new ghidra::OtherSpace(this, this, ghidra::OtherSpace::INDEX));
         insertSpace(new ghidra::UniqueSpace(this, this, numSpaces(), 0));
         // a delay of one: registers are resolved before memory
-        insertSpace(new AddrSpace(this, this, ghidra::IPTR_PROCESSOR, kRam, false, 4, 1, numSpaces(),
+        insertSpace(new AddrSpace(this, this, ghidra::IPTR_PROCESSOR, kRam, big, address_size, 1, numSpaces(),
                                   AddrSpace::hasphysical, 1, 1));
         setDefaultCodeSpace(getSpaceByName(kRam)->getIndex());
-        insertSpace(new AddrSpace(this, this, ghidra::IPTR_PROCESSOR, kRegister, false, 2, 1, numSpaces(),
+        insertSpace(new AddrSpace(this, this, ghidra::IPTR_PROCESSOR, kRegister, big, 2, 1, numSpaces(),
                                   AddrSpace::hasphysical, 0, 0));
         setUniqueBase(0x1000);  // past those of an instruction
         for (const Register& r : l.registers) {
@@ -375,7 +384,8 @@ class Translator : public ghidra::Translate {
         ghidra::AddrSpace* const registers = getSpaceByName(kRegister);
         const ghidra::VarnodeData& stack = getRegister(str(program_.language().stack_pointer));
         fetched[uint32_t(at.getOffset())] = fetched_from(
-            in.length, *in.meaning, {uint32_t(stack.offset), uint32_t(stack.offset) + stack.size - 1});
+            in.length, *in.meaning, {uint32_t(stack.offset), uint32_t(stack.offset) + stack.size - 1},
+            program_.language().conventions.front().pushed_by_call);
         emit(*in.meaning, to, at, getConstantSpace(), ram, [&](const pcode::Varnode& v) {
             switch (v.space) {
                 case pcode::Space::Const: return in_space(getConstantSpace(), v.offset, v.size);
@@ -533,7 +543,7 @@ class TableBases : public ghidra::Action {
         ghidra::Varnode* const base = f.newConstant(size, 0);
         base->updateType(g.types->getTypePointer(size, &globals, 1), true, true);
         set_flags(*base, ghidra::Varnode::spacebase);
-        ghidra::Varnode* const offset = f.newConstant(4, whole);
+        ghidra::Varnode* const offset = f.newConstant(ghidra::int4(g.getDefaultDataSpace()->getAddrSize()), whole);
         offset->setSymbolCheck(ghidra::Varnode::symcheck_complete);
         f.opSetOpcode(&op, ghidra::CPUI_PTRSUB);
         f.opSetInput(&op, base, 0);
@@ -658,6 +668,54 @@ class SavedHalves : public ghidra::Action {
     static constexpr const char* kGroup = "localrecovery";
 };
 
+// The middle of two pieces: of A and B put together, the end of A and the start of B. Ghidra leaves that be. It comes from
+// words that share a register, as a CPU08's H:X and X:A do.
+class AcrossPieces : public ghidra::Rule {
+   public:
+    AcrossPieces() : Rule(kGroup, 0, "acrosspieces") {}
+    Rule* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new AcrossPieces : nullptr;
+    }
+    void getOpList(std::vector<ghidra::uint4>& codes) const override { codes.push_back(ghidra::CPUI_SUBPIECE); }
+
+    ghidra::int4 applyOp(ghidra::PcodeOp* op, ghidra::Funcdata& f) override {
+        ghidra::PcodeOp* const join = op->getIn(0)->isWritten() ? op->getIn(0)->getDef() : nullptr;
+        if (join == nullptr || join->code() != ghidra::CPUI_PIECE) {
+            return 0;
+        }
+        ghidra::Varnode* const high = join->getIn(0);
+        ghidra::Varnode* const low = join->getIn(1);
+        const int skipped = int(op->getIn(1)->getOffset());
+        const int of_low = low->getSize() - skipped;
+        const int of_high = op->getOut()->getSize() - of_low;
+        const auto usable = [](const ghidra::Varnode* v) { return !v->isFree() || v->isConstant(); };
+        if (of_low <= 0 || of_high <= 0 || !usable(high) || !usable(low)) {
+            return 0;
+        }
+        const auto part = [&](ghidra::Varnode* v, int size, int from) {
+            if (size == v->getSize()) {
+                return v;
+            }
+            ghidra::PcodeOp* const take = f.newOp(2, op->getAddr());
+            f.opSetOpcode(take, ghidra::CPUI_SUBPIECE);
+            ghidra::Varnode* const out = f.newUniqueOut(size, take);
+            f.opSetInput(take, v, 0);
+            f.opSetInput(take, f.newConstant(4, uint32_t(from)), 1);
+            f.opInsertBefore(take, op);
+            return out;
+        };
+        ghidra::Varnode* const first = part(high, of_high, 0);
+        ghidra::Varnode* const second = part(low, of_low, skipped);
+        f.opSetOpcode(op, ghidra::CPUI_PIECE);
+        f.opSetInput(op, first, 0);
+        f.opSetInput(op, second, 1);
+        return 1;
+    }
+
+   private:
+    static constexpr const char* kGroup = "analysis";
+};
+
 // ---------------------------------------------------------------------------------- all of it
 class Machine : public ghidra::Architecture {
    public:
@@ -717,6 +775,7 @@ class Machine : public ghidra::Architecture {
     void modifySpaces(ghidra::Translate*) override {}
     void resolveArchitecture() override {}
     void buildAction(Store&) override {
+        extra_pool_rules.push_back(new AcrossPieces);
         allacts.universalAction(this);
         // (as all of Ghidra's actions, before it takes those that decompiling needs)
         ghidra::Action* const loop = allacts.setCurrent("universal")->getSubAction("mainloop");

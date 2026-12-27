@@ -112,9 +112,9 @@ class Block {
     uint32_t unique_ = 0;
 };
 
-// Runs a Block, little-endian. Environment has read8 and write8 at an address in Ram, and
+// Runs a Block, its bytes in the core's order. Environment has read8 and write8 at an address in Ram, and
 // user(which, a, b) for a CallOther.
-template <class Environment>
+template <class Environment, std::endian kOrder = std::endian::little>
 class Evaluator {
    public:
     enum class Flow : uint8_t { Next, Branch, Call, Return };
@@ -135,14 +135,15 @@ class Evaluator {
             const uint8_t byte = v.space == Space::Ram        ? env_.read8(at)
                                  : v.space == Space::Register ? registers.at(at)
                                                               : uniques_.at(at);
-            value |= uint32_t(byte) << (8 * k);
+            // (one expression: a call or a statement more, and a static_assert of the C166's is over clang's limit)
+            value |= uint32_t(byte) << (8 * (kOrder == std::endian::little ? k : v.size - 1 - k));
         }
         return value;
     }
     constexpr void set(const Varnode& v, uint32_t value) {
         for (unsigned k = 0; k < v.size; k++) {
             const uint32_t at = v.offset + k;
-            const auto byte = uint8_t(value >> (8 * k));
+            const auto byte = uint8_t(value >> (8 * (kOrder == std::endian::little ? k : v.size - 1 - k)));
             switch (v.space) {
                 case Space::Const: break;
                 case Space::Ram: env_.write8(at, byte); break;

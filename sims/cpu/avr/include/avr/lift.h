@@ -7,8 +7,9 @@
 // The flags are registers of their own. SREG as a byte is a user operation, read_status() and write_status(), which is
 // how a program saves the interrupt flag and puts it back; writing it sets the flags too.
 //
-// A call leaves the stack alone: the return address is the register `retaddr`. A call to the next instruction is how
-// compilers make two bytes of room on the stack in one word, and is that here.
+// The return address is the register `retaddr`. A call moves SP by its size, for that is where the arguments behind it
+// are counted from, and has the caller's SP back when it returns. A call to the next instruction is how compilers make
+// two bytes of room on the stack in one word, and is that here.
 #pragma once
 
 #include <cstdint>
@@ -240,13 +241,16 @@ struct PcodeDomain {
     constexpr void jump(const Insn& in) { out.add(OpCode::Branch, {}, {code(target_of(in, next))}); }
     constexpr void jump_indirect(Varnode to) { out.add(OpCode::BranchInd, {}, {code_at(to)}); }
     constexpr void call(const Insn& in) {
-        if (in.op == Op::Rcall && in.k == 0) {
-            set(sp(), step(sp(), -2));
-            return;
+        set(sp(), step(sp(), -2));
+        if (in.op != Op::Rcall || in.k != 0) {
+            out.add(OpCode::Call, {}, {code(target_of(in, next))});
         }
-        out.add(OpCode::Call, {}, {code(target_of(in, next))});
     }
-    constexpr void call_indirect(Varnode to) { out.add(OpCode::CallInd, {}, {code_at(to)}); }
+    constexpr void call_indirect(Varnode to) {
+        const Varnode at = code_at(to);
+        set(sp(), step(sp(), -2));
+        out.add(OpCode::CallInd, {}, {at});
+    }
     constexpr void return_() { out.add(OpCode::Return, {}, {pcode_register::word(pcode_register::kReturn)}); }
 };
 
