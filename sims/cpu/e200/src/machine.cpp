@@ -5,6 +5,7 @@
 #include <spdlog/spdlog.h>
 
 #include "common/time.h"
+#include "e200/decode.h"
 
 namespace sim::e200 {
 

@@ -1,24 +1,20 @@
-// From a path to the intermediate form: what each instruction does to the map of which value every register holds. Each
-// form computes exactly what execute_insn does (e200/cpu.h); e200_engine_diff holds them to it.
+// From a path to the intermediate form: the domain of e200/semantics.h in which a value is a node, and a register is
+// what a map says it holds. The operations here have to compute what the interpreter's do (e200/interp.h);
+// e200_engine_diff holds them to it.
 #include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <optional>
 
 #include "e200/cpu_state.h"
+#include "e200/semantics.h"
 #include "jit/ir.h"
 
 namespace sim::e200::jit {
 
 namespace {
 
-constexpr unsigned kEq = 2;  // the bit of a CR field
-
-constexpr uint32_t rotate_mask(unsigned mb, unsigned me) {
-    const uint32_t from_mb = 0xFFFFFFFFu >> mb;
-    const uint32_t to_me = 0xFFFFFFFFu << (31 - me);
-    return mb <= me ? (from_mb & to_me) : (from_mb | to_me);
-}
+constexpr int kLt = 0, kEq = 2;  // the bits of a CR field
 
 // The span of guest memory one Host stands for at most. Longer, and it is more often not all in one page.
 constexpr int64_t kHostSpan = 256;
@@ -38,19 +34,283 @@ class Builder {
             pc_ = step.pc;
             before_ = trace_.cycles;
             trace_.cycles += cost_of(step.insn);
-            instruction(step);
+            step_ = &step;
+            instruction(step.insn);
         }
         if (!path_.ends_dynamic) {
             Node n{.op = IrOp::End};
             n.exit = exit(ExitKind::Link, path_.next, trace_.cycles);
-            add(n);
+            add_node(n);
         }
         return std::move(trace_);
     }
 
+    // ------------------------------------------------------------------------------------------ the domain
+    // A condition: a bit of a CR field, or a value that is 0 or 1; set if that is `when`.
+    struct Flag {
+        Ref of = kNoRef;
+        int bit = kValue;
+        bool when = true;
+        static constexpr int kValue = -1;
+        bool operator==(const Flag&) const = default;
+    };
+    using LongSum = Sum<Ref, Flag>;
+
+    static constexpr bool stopped() { return false; }  // (a trace is left then, before the instruction)
+    static constexpr void spend(uint32_t) {}           // cost_of() has it
+
+    uint32_t pc() const { return pc_; }
+    Ref gpr(unsigned n) { return word(n); }
+    Ref lr() { return word(kWordLr); }
+    Ref ctr() { return word(kWordCtr); }
+    void set_gpr(unsigned n, Ref v) { set_word(n, v); }
+    void set_lr(Ref v) { set_word(kWordLr, v); }
+    void set_ctr(Ref v) { set_word(kWordCtr, v); }
+
+    Ref constant(uint32_t v) {
+        const Ref r = add_node({.op = IrOp::Const, .imm = int32_t(v)});
+        const uint32_t exponent = v & 0x7F800000;
+        clean_[r] = (exponent != 0 && exponent != 0x7F800000) || (v & 0x7FFFFFFF) == 0;
+        return r;
+    }
+    Ref add(Ref a, Ref b) { return make(plus(a, b)); }
+    Ref subtract(Ref a, Ref b) { return binary(IrOp::Sub, a, b); }
+    Ref step(Ref a, uint32_t by) {
+        Terms s = terms_of(a);
+        s.imm += by;
+        return make(s);
+    }
+    LongSum add(Ref a, Ref b, const Flag& carry) {
+        const Ref wide = add_node({.op = IrOp::Wide, .a = a, .b = b, .c = value_of(carry)});
+        const Ref r = add_node({.op = IrOp::Low, .a = wide});
+        return {r, {add_node({.op = IrOp::High, .a = wide})}};
+    }
+    LongSum subtract(Ref a, Ref b, const Flag& no_borrow) { return add(a, complement(b), no_borrow); }
+    Flag carried(Ref a, Ref, Ref r) { return {binary(IrOp::Less, r, a)}; }
+    Flag no_borrow(Ref a, Ref b) { return is({binary(IrOp::Less, a, b)}, false); }
+    // (never asked: is_interpreted() has the forms with OE)
+    static Flag sum_overflows(Ref, Ref, Ref) { return {}; }
+    static Flag difference_overflows(Ref, Ref, Ref) { return {}; }
+    static Flag product_overflows(Ref, Ref) { return {}; }
+    template <bool kSigned>
+    static Flag no_quotient(Ref, Ref) { return {}; }
+    static void set_overflow(const Flag&) {}
+    Ref multiply(Ref a, Ref b) { return binary(IrOp::Mul, a, b); }
+    template <bool kSigned>
+    Ref multiply_high(Ref a, Ref b) { return add_node({.op = IrOp::MulHigh, .a = a, .b = b, .imm = kSigned ? 1 : 0}); }
+    template <bool kSigned>
+    Ref divide(Ref a, Ref b) { return add_node({.op = IrOp::Divide, .a = a, .b = b, .imm = kSigned ? 1 : 0}); }
+    Ref both_bits(Ref a, Ref b) { return binary(IrOp::And, a, b); }
+    Ref either_bit(Ref a, Ref b) { return binary(IrOp::Or, a, b); }
+    Ref one_bit(Ref a, Ref b) { return binary(IrOp::Xor, a, b); }
+    Ref complement(Ref a) { return binary(IrOp::Xor, a, constant(~0u)); }
+    template <unsigned S>
+    Ref extended(Ref a) { return add_node({.op = IrOp::SignExtend, .a = a, .imm = 8 * S}); }
+    Ref leading_zeros(Ref a) { return add_node({.op = IrOp::LeadingZeros, .a = a}); }
+    Ref rotated_and_masked(Ref a, Ref amount, uint32_t mask) {
+        if (const auto k = constant_of(amount); k && *k > 31) {
+            amount = constant(*k & 31);
+        }
+        const auto n = constant_of(amount);
+        if (n && *n != 0 && mask == ~0u << *n) {
+            return binary(IrOp::Shl, a, amount);
+        }
+        if (n && *n != 0 && mask == ~0u >> (32 - *n)) {
+            return binary(IrOp::Shr, a, constant(32 - *n));
+        }
+        return binary(IrOp::And, binary(IrOp::Rotl, a, amount), constant(mask));
+    }
+    Ref shift_left(Ref a, Ref n) { return binary(IrOp::Shl, a, n); }
+    Ref shift_right(Ref a, Ref n) { return binary(IrOp::Shr, a, n); }
+    Ref shift_algebraic(Ref a, Ref n) { return binary(IrOp::Sar, a, n); }
+    Flag lost_ones(Ref a, Ref n) {
+        return constant_of(n) == 0u ? known(false) : Flag{add_node({.op = IrOp::SarCarry, .a = a, .b = n})};
+    }
+    Ref select(const Flag& f, Ref a, Ref b) {
+        const Ref yes = f.when ? a : b;
+        const Ref no = f.when ? b : a;
+        if (const auto v = constant_of(f.of)) {
+            return ((*v >> (3 - f.bit)) & 1) != 0 ? yes : no;
+        }
+        return yes == no ? yes : add_node({.op = IrOp::Select, .a = yes, .b = no, .c = f.of, .imm = f.bit});
+    }
+
+    Flag known(bool f) { return {constant(f ? 1 : 0)}; }
+    static Flag is(Flag f, bool what) {
+        f.when = f.when == what;
+        return f;
+    }
+    Flag both(const Flag& f, const Flag& g) { return logic(IrOp::And, f, g); }
+    Flag either(const Flag& f, const Flag& g) { return logic(IrOp::Or, f, g); }
+    Flag differ(const Flag& f, const Flag& g) { return f == g ? known(false) : logic(IrOp::Xor, f, g); }
+    Flag zero(Ref a) { return {compare<false>(a, constant(0)), kEq}; }
+    Flag equal(Ref a, Ref b) { return {compare<false>(a, b), kEq}; }
+    template <bool kSigned>
+    Flag less(Ref a, Ref b) { return {compare<kSigned>(a, b), kLt}; }
+    Flag carry() {
+        if (ca_ == kNoRef) {
+            const Ref xer = add_node({.op = IrOp::Word, .imm = int32_t(kWordXer)});
+            ca_ = binary(IrOp::And, binary(IrOp::Shr, xer, constant(29)), constant(1));
+        }
+        return {ca_};
+    }
+    void set_carry(const Flag& f) {
+        ca_ = value_of(f);
+        ca_dirty_ = true;
+    }
+
+    Ref field(unsigned k) {
+        if (fields_[k] == kNoRef) {
+            fields_[k] = add_node({.op = IrOp::EntryField, .imm = int32_t(k)});
+        }
+        return fields_[k];
+    }
+    void set_field(unsigned k, Ref r) {
+        fields_[k] = r;
+        fields_dirty_[k] = !(at(r).op == IrOp::EntryField && at(r).imm == int32_t(k));
+    }
+    template <bool kSigned>
+    Ref compare(Ref a, Ref b) { return add_node({.op = IrOp::Compare, .a = a, .b = b, .imm = kSigned ? 1 : 0}); }
+    Flag cr_bit(unsigned n) { return {field(n / 4), int(n % 4)}; }
+    void set_cr_bit(unsigned n, const Flag& f) {
+        const unsigned shift = 3 - n % 4;
+        const Ref bit = value_of(f);
+        const Ref others = binary(IrOp::And, field(n / 4), constant(0xFu & ~(1u << shift)));
+        set_field(n / 4, binary(IrOp::Or, others, binary(IrOp::Shl, bit, constant(shift))));
+    }
+    Ref condition() {
+        uint32_t kept = 0;
+        for (unsigned k = 0; k < 8; ++k) {
+            kept |= fields_dirty_[k] ? 0 : 0xF0000000u >> (4 * k);
+        }
+        Ref r = kept == 0 ? constant(0)
+                          : binary(IrOp::And, add_node({.op = IrOp::Word, .imm = int32_t(kWordCr)}), constant(kept));
+        for (unsigned k = 0; k < 8; ++k) {
+            if (fields_dirty_[k]) {
+                r = binary(IrOp::Or, r, binary(IrOp::Shl, fields_[k], constant(28 - 4 * k)));
+            }
+        }
+        return r;
+    }
+    void set_condition(uint32_t fields, Ref v) {
+        for (unsigned k = 0; k < 8; ++k) {
+            if ((fields & (0x80u >> k)) != 0) {
+                set_field(k, binary(IrOp::And, binary(IrOp::Shr, v, constant(28 - 4 * k)), constant(15)));
+            }
+        }
+    }
+
+    void whole(Ref ea, uint32_t bytes, bool write, uint32_t alignment) {
+        const Terms t = terms_of(ea);
+        whole_ = host(t, bytes, write);
+        Node n{.op = IrOp::CheckHost, .a = whole_, .b = t.a, .c = t.b, .imm = int32_t(t.imm), .aux = alignment};
+        n.exit = bail();
+        add_node(n);
+    }
+    template <unsigned S>
+    Ref load(Ref ea) { return access(IrOp::Load, ea, {.size = S}); }
+    Ref load_algebraic(Ref ea) { return access(IrOp::Load, ea, {.size = 2, .algebraic = true}); }
+    template <unsigned S>
+    Ref load_reversed(Ref ea) { return access(IrOp::Load, ea, {.size = S, .reversed = true}); }
+    template <unsigned S>
+    void store(Ref ea, Ref v) { access(IrOp::Store, ea, {.size = S, .value = v}); }
+    template <unsigned S>
+    void store_reversed(Ref ea, Ref v) { access(IrOp::Store, ea, {.size = S, .reversed = true, .value = v}); }
+    void clear_line(Ref ea) {
+        whole(ea, 32, true, 1);
+        add_node({.op = IrOp::Zero, .c = whole_, .imm = at(ea).op == IrOp::Const ? at(ea).imm : 0});
+    }
+
+    void branch(const Insn& in, Ref to, const Flag& f) {
+        const bool taken = step_->flow != Flow::NotTaken;
+        if (f.bit != Flag::kValue) {
+            guard(f.of, unsigned(f.bit), taken == f.when, [&] {
+                if (taken || in.op == Op::Bc) {
+                    const uint16_t other = exit(ExitKind::Link, taken ? pc_ + 4 : *constant_of(to), trace_.cycles);
+                    trace_.exits[other].branch = pc_;
+                    trace_.exits[other].taken = !taken;
+                    return other;
+                }
+                return exit(ExitKind::Dynamic, 0, trace_.cycles, to);
+            });
+        }
+        if (step_->flow == Flow::Return && !(constant_of(to) && (*constant_of(to) & ~3u) == step_->to)) {
+            Node g{.op = IrOp::GuardSame, .a = to, .aux = step_->to};
+            g.exit = exit(ExitKind::Dynamic, 0, trace_.cycles, to);
+            add_node(g);
+        }
+        if (step_->flow == Flow::Dynamic) {
+            Node n{.op = IrOp::EndDynamic, .a = to};
+            n.exit = exit(ExitKind::Dynamic, 0, trace_.cycles, to);
+            add_node(n);
+        }
+    }
+
+    Ref special(uint16_t n) {
+        if (n == spr::kLr || n == spr::kCtr) {
+            return word(n == spr::kLr ? kWordLr : kWordCtr);
+        }
+        if (n == spr::kXer) {
+            const Ref xer = add_node({.op = IrOp::Word, .imm = int32_t(kWordXer)});
+            return !ca_dirty_ ? xer
+                              : binary(IrOp::Or, binary(IrOp::And, xer, constant(~kXerCa)),
+                                       binary(IrOp::Shl, ca_, constant(29)));
+        }
+        return state(*plain_spr(n));
+    }
+    void set_special(uint16_t n, Ref v) {
+        if (n == spr::kLr || n == spr::kCtr) {
+            set_word(n == spr::kLr ? kWordLr : kWordCtr, v);
+        } else {
+            add_node({.op = IrOp::SetState, .a = v, .imm = int32_t(*plain_spr(n))});
+        }
+    }
+    Ref msr() { return state(offsetof(CpuState, msr)); }
+    void enable_interrupts(Ref v) { may_matter_ = add_node({.op = IrOp::SetEe, .a = v}); }
+
+    Ref sign_cleared(Ref a) { return binary(IrOp::And, a, constant(0x7FFFFFFF)); }
+    Ref sign_set(Ref a) { return binary(IrOp::Or, a, constant(0x80000000)); }
+    Ref sign_changed(Ref a) { return binary(IrOp::Xor, a, constant(0x80000000)); }
+    template <Spe kOp>
+    Ref floating(Ref a, Ref b) {
+        constexpr std::optional<IrOp> kInlined = inlined(kOp);
+        if (!mode_.inline_spe || !kInlined) {
+            return spe_call(kOp, a, b);
+        }
+        const Ref r = add_node({.op = *kInlined, .sure = clean_[b], .a = a, .b = b, .imm = int32_t(kOp)});
+        clean_[r] = *kInlined != IrOp::SpeToInt;
+        spe_flags(kOp, a, b);
+        return r;
+    }
+    template <Spe kOp>
+    Ref relation(Ref a, Ref b) {
+        if (!mode_.inline_spe) {
+            return spe_call(kOp, a, b);
+        }
+        constexpr Spe kQuiet = quiet(kOp);
+        if constexpr (kOp != kQuiet) {
+            const bool ask_a = !clean_[a] && !touched_[a];
+            const bool ask_b = !clean_[b] && !touched_[b];
+            if (ask_a || ask_b) {
+                touched_[a] = touched_[b] = true;
+                add_node({.op = IrOp::SpeTouch, .expect = ask_a, .sure = ask_b, .a = a, .b = b, .imm = int32_t(kOp)});
+            }
+            spe_flags(kOp, a, b);
+        }
+        return add_node({.op = IrOp::SpeRelation, .a = a, .b = b, .imm = int32_t(kQuiet)});
+    }
+
+    // (never asked: is_interpreted())
+    static Flag store_conditional(Ref, Ref) { return {}; }
+    static void reserve(Ref) {}
+    static Ref only_equal(const Flag&) { return kNoRef; }
+    static Ref status_field() { return kNoRef; }
+    static void clear_status() {}
+    static void trap_if(const Flag&) {}
+
    private:
     // ------------------------------------------------------------------------------------------ values
-    Ref add(const Node& n) {
+    Ref add_node(const Node& n) {
         trace_.nodes.push_back(n);
         clean_.push_back(false);
         touched_.push_back(false);
@@ -59,26 +319,17 @@ class Builder {
     const Node& at(Ref r) const {
         return trace_.nodes[r];
     }
-    Ref constant(uint32_t v) {
-        const Ref r = add({.op = IrOp::Const, .imm = int32_t(v)});
-        const uint32_t exponent = v & 0x7F800000;
-        clean_[r] = (exponent != 0 && exponent != 0x7F800000) || (v & 0x7FFFFFFF) == 0;
-        return r;
-    }
-    std::optional<uint32_t> known(Ref r) const {
+    std::optional<uint32_t> constant_of(Ref r) const {
         return at(r).op == IrOp::Const ? std::optional(uint32_t(at(r).imm)) : std::nullopt;
-    }
-    bool is(Ref r, uint32_t v) const {
-        return known(r) == v;
     }
 
     // a value as up to two others and a constant
-    struct Sum {
+    struct Terms {
         Ref a = kNoRef;
         Ref b = kNoRef;
         uint32_t imm = 0;
     };
-    Sum sum_of(Ref r) const {
+    Terms terms_of(Ref r) const {
         const Node& n = at(r);
         if (n.op == IrOp::Const) {
             return {.imm = uint32_t(n.imm)};
@@ -88,21 +339,21 @@ class Builder {
         }
         return {.a = r};
     }
-    Ref make(const Sum& s) {
+    Ref make(const Terms& s) {
         if (s.a == kNoRef) {
             return constant(s.imm);
         }
         if (s.b == kNoRef && s.imm == 0) {
             return s.a;
         }
-        return add({.op = IrOp::Add, .a = s.a, .b = s.b, .imm = int32_t(s.imm)});
+        return add_node({.op = IrOp::Add, .a = s.a, .b = s.b, .imm = int32_t(s.imm)});
     }
-    Sum plus(Ref x, Ref y) const {
-        const Sum p = sum_of(x);
-        const Sum q = sum_of(y);
+    Terms plus(Ref x, Ref y) const {
+        const Terms p = terms_of(x);
+        const Terms q = terms_of(y);
         const int parts = int(p.a != kNoRef) + int(p.b != kNoRef) + int(q.a != kNoRef) + int(q.b != kNoRef);
         if (parts <= 2) {
-            Sum out{.imm = p.imm + q.imm};
+            Terms out{.imm = p.imm + q.imm};
             for (const Ref r : {p.a, p.b, q.a, q.b}) {
                 if (r != kNoRef) {
                     (out.a == kNoRef ? out.a : out.b) = r;
@@ -119,12 +370,6 @@ class Builder {
         }
         return {x, y, 0};
     }
-    Ref plus_constant(Ref x, uint32_t k) {
-        Sum s = sum_of(x);
-        s.imm += k;
-        return make(s);
-    }
-
     static uint32_t compute(IrOp op, uint32_t a, uint32_t b) {
         switch (op) {
             case IrOp::Sub: return a - b;
@@ -149,13 +394,13 @@ class Builder {
         return 0;
     }
     Ref binary(IrOp op, Ref a, Ref b) {
-        const auto x = known(a);
-        const auto y = known(b);
+        const auto x = constant_of(a);
+        const auto y = constant_of(b);
         if (x && y) {
             return constant(compute(op, *x, *y));
         }
         if (op == IrOp::Sub && y) {
-            return plus_constant(a, 0u - *y);
+            return step(a, 0u - *y);
         }
         if (x && (op == IrOp::And || op == IrOp::Or || op == IrOp::Xor || op == IrOp::Mul)) {
             return binary(op, b, a);
@@ -181,20 +426,30 @@ class Builder {
                 return constant(0);
             }
         }
-        const Ref r = add({.op = op, .a = a, .b = b});
+        const Ref r = add_node({.op = op, .a = a, .b = b});
         // (a number's sign, changed, leaves it one)
         clean_[r] = clean_[a] && y && ((op == IrOp::And && *y == 0x7FFFFFFF) ||
                                        ((op == IrOp::Or || op == IrOp::Xor) && *y == 0x80000000));
         return r;
     }
-    Ref invert(Ref a) {
-        return binary(IrOp::Xor, a, constant(~0u));
+    // As 0 or 1
+    Ref value_of(const Flag& f) {
+        Ref r = f.of;
+        if (f.bit != Flag::kValue) {
+            const auto v = constant_of(f.of);
+            r = v ? constant((*v >> (3 - f.bit)) & 1) : add_node({.op = IrOp::FieldBit, .a = f.of, .imm = f.bit});
+        }
+        return f.when ? r : binary(IrOp::Xor, r, constant(1));
+    }
+    Flag logic(IrOp op, const Flag& f, const Flag& g) {
+        const Ref a = value_of(f);
+        return {binary(op, a, value_of(g))};
     }
 
     // ------------------------------------------------------------------------------------------ the guest's state
     Ref word(unsigned k) {
         if (words_[k] == kNoRef) {
-            words_[k] = add({.op = IrOp::Word, .imm = int32_t(k)});
+            words_[k] = add_node({.op = IrOp::Word, .imm = int32_t(k)});
         }
         return words_[k];
     }
@@ -202,53 +457,6 @@ class Builder {
         words_[k] = r;
         dirty_[k] = !(at(r).op == IrOp::Word && at(r).imm == int32_t(k));  // (one put back needs no store)
     }
-    Ref ra0(const Insn& in) {
-        return in.a == 0 ? constant(0) : word(in.a);
-    }
-    Ref field(unsigned k) {
-        if (fields_[k] == kNoRef) {
-            fields_[k] = add({.op = IrOp::EntryField, .imm = int32_t(k)});
-        }
-        return fields_[k];
-    }
-    void set_field(unsigned k, Ref r) {
-        fields_[k] = r;
-        fields_dirty_[k] = !(at(r).op == IrOp::EntryField && at(r).imm == int32_t(k));
-    }
-    Ref carry() {
-        if (ca_ == kNoRef) {
-            ca_ = binary(IrOp::And, binary(IrOp::Shr, add({.op = IrOp::Word, .imm = int32_t(kWordXer)}), constant(29)),
-                         constant(1));
-        }
-        return ca_;
-    }
-    void set_carry(Ref r) {
-        ca_ = r;
-        ca_dirty_ = true;
-    }
-    Ref compare(Ref a, Ref b, bool is_signed) {
-        return add({.op = IrOp::Compare, .a = a, .b = b, .imm = is_signed ? 1 : 0});
-    }
-    void record(const Insn& in, Ref r) {
-        if (in.has(flag::kRc)) {
-            set_field(0, compare(r, constant(0), true));
-        }
-    }
-    // rD = r, or rA = r for the logical ones; and CR0
-    void result(unsigned n, const Insn& in, Ref r) {
-        set_word(n, r);
-        record(in, r);
-    }
-    Ref field_bit(unsigned bit) {
-        return field_bit(field(bit / 4), bit % 4);
-    }
-    Ref field_bit(Ref f, unsigned bit) {
-        if (const auto v = known(f)) {
-            return constant((*v >> (3 - bit)) & 1);
-        }
-        return add({.op = IrOp::FieldBit, .a = f, .imm = int32_t(bit)});
-    }
-
     // ------------------------------------------------------------------------------------------ ways out
     uint16_t exit(ExitKind kind, uint32_t pc, uint32_t cycles, Ref target = kNoRef) {
         Exit e{.kind = kind, .pc = pc, .cycles = cycles, .ca = ca_dirty_ ? ca_ : kNoRef, .target = target};
@@ -280,68 +488,25 @@ class Builder {
     // Leave, for what `out` says, unless the bit of the CR field is `expect`.
     template <class Out>
     void guard(Ref f, unsigned bit, bool expect, Out&& out) {
-        if (const auto v = known(f); v && ((*v >> (3 - bit)) & 1) == (expect ? 1u : 0u)) {
+        if (const auto v = constant_of(f); v && ((*v >> (3 - bit)) & 1) == (expect ? 1u : 0u)) {
             return;
         }
         // x + k == c is as good a question of x: the sum need not be made
         const Node n = at(f);
-        if (n.op == IrOp::Compare && bit == kEq && known(n.b)) {
-            const Sum s = sum_of(n.a);
+        if (n.op == IrOp::Compare && bit == unsigned(kEq) && constant_of(n.b)) {
+            const Terms s = terms_of(n.a);
             if (s.a != kNoRef && s.b == kNoRef && s.imm != 0) {
-                f = compare(s.a, constant(*known(n.b) - s.imm), false);
+                f = compare<false>(s.a, constant(*constant_of(n.b) - s.imm));
             }
         }
         Node g{.op = IrOp::Guard, .expect = expect, .a = f, .imm = int32_t(bit)};
         g.exit = out();
-        add(g);
-    }
-
-    void branch(const Step& step) {
-        const Insn& in = step.insn;
-        const uint32_t next = pc_ + 4;
-        // (read before LR is written)
-        const Ref target = in.op == Op::Bclr ? word(kWordLr) : in.op == Op::Bcctr ? word(kWordCtr) : kNoRef;
-        const unsigned bo = in.op == Op::B ? 0x14 : in.d;
-        const bool counts = (bo & 0x04) == 0 && in.op != Op::Bcctr;
-        if (counts) {
-            set_word(kWordCtr, plus_constant(word(kWordCtr), ~0u));
-        }
-        const Ref tested = counts ? compare(word(kWordCtr), constant(0), false)
-                           : (bo & 0x10) == 0 ? field(in.a / 4u) : kNoRef;
-        if (in.has(flag::kLk)) {
-            set_word(kWordLr, constant(next));
-        }
-
-        if (tested != kNoRef) {
-            const bool taken = step.flow != Flow::NotTaken;
-            const unsigned bit = counts ? kEq : in.a % 4u;
-            const bool when = counts ? (bo & 0x02) != 0 : (bo & 0x08) != 0;  // the bit for which it is taken
-            guard(tested, bit, taken == when, [&] {
-                if (taken || in.op == Op::Bc) {
-                    const uint32_t to = in.has(flag::kAa) ? uint32_t(in.imm) : pc_ + uint32_t(in.imm);
-                    const uint16_t other = exit(ExitKind::Link, taken ? next : to, trace_.cycles);
-                    trace_.exits[other].branch = pc_;
-                    trace_.exits[other].taken = !taken;
-                    return other;
-                }
-                return exit(ExitKind::Dynamic, 0, trace_.cycles, target);
-            });
-        }
-        if (step.flow == Flow::Return && !(known(target) && (*known(target) & ~3u) == step.to)) {
-            Node g{.op = IrOp::GuardSame, .a = target, .aux = step.to};
-            g.exit = exit(ExitKind::Dynamic, 0, trace_.cycles, target);
-            add(g);
-        }
-        if (step.flow == Flow::Dynamic) {
-            Node n{.op = IrOp::EndDynamic, .a = target};
-            n.exit = exit(ExitKind::Dynamic, 0, trace_.cycles, target);
-            add(n);
-        }
+        add_node(g);
     }
 
     // ------------------------------------------------------------------------------------------ memory
     // The Host for `size` bytes at `address`: one there is already, stretched if need be, or a new one.
-    Ref host(const Sum& address, uint32_t size, bool write) {
+    Ref host(const Terms& address, uint32_t size, bool write) {
         const auto first = int64_t(int32_t(address.imm));
         for (const Ref r : hosts_) {
             Node& h = trace_.nodes[r];
@@ -357,154 +522,35 @@ class Builder {
             }
         }
         Node n{.op = IrOp::Host, .write = write, .a = address.a, .b = address.b, .imm = int32_t(address.imm), .aux = size};
-        const Ref r = add(n);
+        const Ref r = add_node(n);
         hosts_.push_back(r);
         return r;
     }
-    Sum address_of(const Insn& in, bool indexed, bool update) {
-        const Ref base = update ? word(in.a) : ra0(in);
-        if (indexed) {
-            return plus(base, word(in.b));
-        }
-        Sum s = sum_of(base);
-        s.imm += uint32_t(in.imm);
-        return s;
-    }
-    Node access(IrOp op, const Sum& address, uint8_t size, bool write) {
-        const Ref h = host(address, size, write);
+    struct Form {
+        uint8_t size;
+        bool algebraic = false;
+        bool reversed = false;
+        Ref value = kNoRef;
+    };
+    Ref access(IrOp op, Ref ea, const Form& form) {
+        const Terms address = terms_of(ea);
         Node n = here(op);
-        n.size = size;
+        n.size = form.size;
+        n.algebraic = form.algebraic;
+        n.reversed = form.reversed;
+        n.value = form.value;
         n.a = address.a;
         n.b = address.b;
         n.imm = int32_t(address.imm);
-        n.c = h;
-        return n;
-    }
-
-    struct Form {
-        uint8_t size;
-        bool indexed = false;
-        bool update = false;
-        bool algebraic = false;
-        bool reversed = false;
-    };
-    void load(const Insn& in, const Form& form) {
-        const Sum address = address_of(in, form.indexed, form.update);
-        Node n = access(IrOp::Load, address, form.size, false);
-        n.algebraic = form.algebraic;
-        n.reversed = form.reversed;
-        n.exit = bail();
-        const Ref updated = form.update ? make(address) : kNoRef;  // (before the access, whose own exit has it)
-        const Ref r = add(n);
-        if (form.update) {
-            set_word(in.a, updated);
-        }
-        set_word(in.d, r);
-        trace_.nodes[r].after = event();
-    }
-    void store(const Insn& in, const Form& form) {
-        const Sum address = address_of(in, form.indexed, form.update);
-        const Ref v = word(in.d);
-        Node n = access(IrOp::Store, address, form.size, true);
-        n.reversed = form.reversed;
-        n.value = v;
-        n.exit = bail();
-        const Ref updated = form.update ? make(address) : kNoRef;  // (before the access, whose own exit has it)
-        const Ref r = add(n);
-        if (form.update) {
-            set_word(in.a, updated);
-        }
-        trace_.nodes[r].after = event();
-    }
-
-    // The accesses of one instruction that all have to work, or none is made.
-    Ref whole_host(const Sum& address, uint32_t bytes, bool write, uint32_t alignment) {
-        const Ref h = host(address, bytes, write);
-        Node n{.op = IrOp::CheckHost, .a = h, .b = address.a, .c = address.b, .imm = int32_t(address.imm), .aux = alignment};
-        n.exit = bail();
-        add(n);
-        return h;
-    }
-    void multiple(const Insn& in, bool write) {
-        Sum address = address_of(in, false, false);
-        const Ref h = whole_host(address, 4 * (32u - in.d), write, 4);
-        for (unsigned r = in.d; r < 32; ++r, address.imm += 4) {
-            Node n = here(write ? IrOp::Store : IrOp::Load);
+        if (whole_ != kNoRef) {
             n.sure = true;
-            n.a = address.a;
-            n.b = address.b;
-            n.imm = int32_t(address.imm);
-            n.c = h;
-            if (write) {
-                n.value = word(r);
-                add(n);
-            } else {
-                set_word(r, add(n));
-            }
+            n.c = whole_;
+            return add_node(n);
         }
-    }
-
-    // ------------------------------------------------------------------------------------------ arithmetic
-    // rD = a + b + CA, or with ~a, and CA
-    void extended(const Insn& in, Ref a, Ref b, bool negated) {
-        const Ref wide = add({.op = IrOp::Wide, .a = negated ? invert(a) : a, .b = b, .c = carry()});
-        const Ref r = add({.op = IrOp::Low, .a = wide});
-        set_carry(add({.op = IrOp::High, .a = wide}));
-        result(in.d, in, r);
-    }
-    void add_carrying(const Insn& in, Ref a, Ref b) {
-        const Ref r = make(plus(a, b));
-        set_carry(binary(IrOp::Less, r, a));
-        set_word(in.d, r);
-    }
-    void subtract_carrying(const Insn& in, Ref from, Ref a) {  // from - a; CA: no borrow
-        const Ref r = binary(IrOp::Sub, from, a);
-        set_carry(binary(IrOp::Xor, binary(IrOp::Less, from, a), constant(1)));
-        set_word(in.d, r);
-    }
-    void rotate_and_mask(const Insn& in, Ref amount) {
-        const uint32_t mask = rotate_mask(in.c, in.e);
-        const Ref s = word(in.d);
-        if (const auto k = known(amount); k && *k > 31) {
-            amount = constant(*k & 31);
-        }
-        const auto n = known(amount);
-        if (n && *n != 0 && mask == ~0u << *n) {
-            result(in.a, in, binary(IrOp::Shl, s, amount));
-        } else if (n && *n != 0 && mask == ~0u >> (32 - *n)) {
-            result(in.a, in, binary(IrOp::Shr, s, constant(32 - *n)));
-        } else {
-            result(in.a, in, binary(IrOp::And, binary(IrOp::Rotl, s, amount), constant(mask)));
-        }
-    }
-    void shift_algebraic(const Insn& in, Ref amount) {
-        const Ref s = word(in.d);
-        set_carry(is(amount, 0) ? constant(0) : add({.op = IrOp::SarCarry, .a = s, .b = amount}));
-        result(in.a, in, binary(IrOp::Sar, s, amount));
-    }
-    void cr_logic(const Insn& in) {
-        const Ref a = field_bit(in.a);
-        const Ref b = field_bit(in.b);
-        const Ref one = constant(1);
-        Ref r = kNoRef;
-        if (in.op == Op::Crand || in.op == Op::Crnand) {
-            r = binary(IrOp::And, a, b);
-        } else if (in.op == Op::Cror || in.op == Op::Crnor) {
-            r = binary(IrOp::Or, a, b);
-        } else if (in.op == Op::Crandc) {
-            r = binary(IrOp::And, a, binary(IrOp::Xor, b, one));
-        } else if (in.op == Op::Crorc) {
-            r = binary(IrOp::Or, a, binary(IrOp::Xor, b, one));
-        } else {
-            r = in.a == in.b ? constant(0) : binary(IrOp::Xor, a, b);
-        }
-        if (in.op == Op::Crnand || in.op == Op::Crnor || in.op == Op::Creqv) {
-            r = binary(IrOp::Xor, r, one);
-        }
-        const unsigned k = in.d / 4u;
-        const unsigned shift = 3 - in.d % 4u;
-        const Ref others = binary(IrOp::And, field(k), constant(0xFu & ~(1u << shift)));
-        set_field(k, binary(IrOp::Or, others, binary(IrOp::Shl, r, constant(shift))));
+        n.c = host(address, form.size, op == IrOp::Store);
+        n.exit = bail();
+        may_matter_ = add_node(n);
+        return may_matter_;
     }
 
     // ------------------------------------------------------------------------------------------ the SPE
@@ -519,43 +565,23 @@ class Builder {
         n.b = b;
         n.imm = int32_t(op);
         spe_flags(Spe::None, kNoRef, kNoRef);
-        return add(n);
+        may_matter_ = add_node(n);
+        return may_matter_;
     }
-    // rD = op(a, b), inline as `inlined` where that can be
-    void spe(const Insn& in, Spe op, std::optional<IrOp> inlined) {
-        const Ref b = word(in.b);
-        const Ref a = inlined == IrOp::SpeArith ? word(in.a) : b;
-        if (mode_.inline_spe && inlined) {
-            const Ref r = add({.op = *inlined, .sure = clean_[b], .a = a, .b = b, .imm = int32_t(op)});
-            clean_[r] = *inlined != IrOp::SpeToInt;
-            spe_flags(op, a, b);
-            set_word(in.d, r);
-        } else {
-            const Ref r = spe_call(op, inlined == IrOp::SpeArith ? word(in.a) : b, b);
-            set_word(in.d, r);
-            trace_.nodes[r].after = event();
+    static constexpr std::optional<IrOp> inlined(Spe op) {
+        switch (op) {
+            case Spe::Add: case Spe::Sub: case Spe::Mul: case Spe::Div: return IrOp::SpeArith;
+            case Spe::Cfsi: case Spe::Cfui: return IrOp::SpeFromInt;
+            case Spe::Ctsi: case Spe::Ctui: case Spe::Ctsiz: case Spe::Ctuiz: return IrOp::SpeToInt;
+            case Spe::None: case Spe::CmpGt: case Spe::CmpLt: case Spe::CmpEq: case Spe::TstGt: case Spe::TstLt:
+            case Spe::TstEq: case Spe::Cfsf: case Spe::Cfuf: case Spe::Ctsf: case Spe::Ctuf: case Spe::Count_:
+                break;
         }
+        return std::nullopt;
     }
-    void spe_compare(const Insn& in, Spe op, Spe quiet) {
-        const Ref a = word(in.a);
-        const Ref b = word(in.b);
-        const unsigned k = in.d / 4u;
-        if (!mode_.inline_spe) {
-            const Ref r = spe_call(op, a, b);
-            set_field(k, r);
-            trace_.nodes[r].after = event();
-            return;
-        }
-        if (op != quiet) {
-            const bool ask_a = !clean_[a] && !touched_[a];
-            const bool ask_b = !clean_[b] && !touched_[b];
-            if (ask_a || ask_b) {
-                touched_[a] = touched_[b] = true;
-                add({.op = IrOp::SpeTouch, .expect = ask_a, .sure = ask_b, .a = a, .b = b, .imm = int32_t(op)});
-            }
-            spe_flags(op, a, b);
-        }
-        set_field(k, add({.op = IrOp::SpeRelation, .a = a, .b = b, .imm = int32_t(quiet)}));
+    // The same comparison without its flags
+    static constexpr Spe quiet(Spe op) {
+        return op == Spe::CmpGt ? Spe::TstGt : op == Spe::CmpLt ? Spe::TstLt : op == Spe::CmpEq ? Spe::TstEq : op;
     }
 
     // ------------------------------------------------------------------------------------------ the rest
@@ -564,10 +590,10 @@ class Builder {
         n.aux = uint32_t(trace_.interpreted.size());
         n.exit = bail();  // (its state is stored first)
         trace_.interpreted.push_back(in);
-        add(n);
+        add_node(n);
         // all of the state is in memory now. What was constant still is, but for what the instruction may have written
         for (size_t k = 0; k < words_.size(); ++k) {
-            if (words_[k] != kNoRef && (k == in.d || !known(words_[k]))) {
+            if (words_[k] != kNoRef && (k == in.d || !constant_of(words_[k]))) {
                 words_[k] = kNoRef;
             }
         }
@@ -597,276 +623,34 @@ class Builder {
         return std::nullopt;
     }
     Ref state(size_t offset) {
-        return add({.op = IrOp::State, .imm = int32_t(offset)});
+        return add_node({.op = IrOp::State, .imm = int32_t(offset)});
     }
-    void move_from_spr(const Insn& in) {
-        if (in.spr == spr::kLr || in.spr == spr::kCtr) {
-            set_word(in.d, word(in.spr == spr::kLr ? kWordLr : kWordCtr));
-        } else if (in.spr == spr::kXer) {
-            const Ref xer = add({.op = IrOp::Word, .imm = int32_t(kWordXer)});
-            set_word(in.d, !ca_dirty_ ? xer
-                                      : binary(IrOp::Or, binary(IrOp::And, xer, constant(~kXerCa)),
-                                               binary(IrOp::Shl, ca_, constant(29))));
-        } else if (const auto offset = plain_spr(in.spr)) {
-            set_word(in.d, state(*offset));
-        } else {
+    // What has no form here, or not in this mode: it is run by execute_insn.
+    bool is_interpreted(const Insn& in) const {
+        const bool user = (mode_.space & kMsrPr) != 0;
+        if (!has_shared_semantics(in.op) || in.has(flag::kOe) || two_conditions(in)) {
+            return true;
+        }
+        if (in.op == Op::Mfspr || in.op == Op::Mtspr) {
+            const bool plain = in.spr == spr::kLr || in.spr == spr::kCtr || (in.spr == spr::kXer && in.op == Op::Mfspr);
+            return !plain && !plain_spr(in.spr);
+        }
+        if (in.op == Op::Mfmsr || in.op == Op::Wrtee || in.op == Op::Wrteei) {
+            return user;
+        }
+        return in.op == Op::Mcrxr || in.op == Op::Lwarx || in.op == Op::StwcxRc || in.op == Op::Tw || in.op == Op::Twi;
+    }
+
+    void instruction(const Insn& in) {
+        if (is_interpreted(in)) {
             interpret(in);
+            return;
         }
-    }
-    void move_to_spr(const Insn& in) {
-        if (in.spr == spr::kLr || in.spr == spr::kCtr) {
-            set_word(in.spr == spr::kLr ? kWordLr : kWordCtr, word(in.d));
-        } else if (const auto offset = plain_spr(in.spr)) {
-            add({.op = IrOp::SetState, .a = word(in.d), .imm = int32_t(*offset)});
-        } else {
-            interpret(in);
-        }
-    }
-    void set_ee(Ref v) {
-        const Ref r = add({.op = IrOp::SetEe, .a = v});
-        trace_.nodes[r].after = event();
-    }
-    void move_from_cr(const Insn& in) {
-        uint32_t kept = 0;
-        for (unsigned k = 0; k < 8; ++k) {
-            kept |= fields_dirty_[k] ? 0 : 0xF0000000u >> (4 * k);
-        }
-        Ref r = kept == 0 ? constant(0) : binary(IrOp::And, add({.op = IrOp::Word, .imm = int32_t(kWordCr)}), constant(kept));
-        for (unsigned k = 0; k < 8; ++k) {
-            if (fields_dirty_[k]) {
-                r = binary(IrOp::Or, r, binary(IrOp::Shl, fields_[k], constant(28 - 4 * k)));
-            }
-        }
-        set_word(in.d, r);
-    }
-
-    void instruction(const Step& step) {
-        const Insn& in = step.insn;
-        const auto imm = uint32_t(in.imm);
-        switch (in.op) {
-            case Op::Addi: set_word(in.d, plus_constant(ra0(in), imm)); return;
-            case Op::Addis: set_word(in.d, plus_constant(ra0(in), imm << 16)); return;
-            case Op::Addic:
-            case Op::AddicRc:
-                add_carrying(in, word(in.a), constant(imm));
-                if (in.op == Op::AddicRc) {
-                    set_field(0, compare(word(in.d), constant(0), true));
-                }
-                return;
-            case Op::Subfic: subtract_carrying(in, constant(imm), word(in.a)); return;
-            case Op::Mulli: set_word(in.d, binary(IrOp::Mul, word(in.a), constant(imm))); return;
-            case Op::Add: case Op::Addc: case Op::Adde: case Op::Addme: case Op::Addze: case Op::Subf: case Op::Subfc:
-            case Op::Subfe: case Op::Subfme: case Op::Subfze: case Op::Neg: case Op::Mullw: case Op::Mulhw:
-            case Op::Mulhwu: case Op::Divw: case Op::Divwu:
-                if (in.has(flag::kOe)) {
-                    interpret(in);
-                } else {
-                    arithmetic(in);
-                }
-                return;
-
-            case Op::AndiRc:
-            case Op::AndisRc:
-                set_word(in.a, binary(IrOp::And, word(in.d), constant(in.op == Op::AndisRc ? imm << 16 : imm)));
-                set_field(0, compare(word(in.a), constant(0), true));
-                return;
-            case Op::Ori: set_word(in.a, binary(IrOp::Or, word(in.d), constant(imm))); return;
-            case Op::Oris: set_word(in.a, binary(IrOp::Or, word(in.d), constant(imm << 16))); return;
-            case Op::Xori: set_word(in.a, binary(IrOp::Xor, word(in.d), constant(imm))); return;
-            case Op::Xoris: set_word(in.a, binary(IrOp::Xor, word(in.d), constant(imm << 16))); return;
-            case Op::And: result(in.a, in, binary(IrOp::And, word(in.d), word(in.b))); return;
-            case Op::Andc: result(in.a, in, binary(IrOp::And, word(in.d), invert(word(in.b)))); return;
-            case Op::Or: result(in.a, in, binary(IrOp::Or, word(in.d), word(in.b))); return;
-            case Op::Orc: result(in.a, in, binary(IrOp::Or, word(in.d), invert(word(in.b)))); return;
-            case Op::Xor: result(in.a, in, binary(IrOp::Xor, word(in.d), word(in.b))); return;
-            case Op::Nand: result(in.a, in, invert(binary(IrOp::And, word(in.d), word(in.b)))); return;
-            case Op::Nor: result(in.a, in, invert(binary(IrOp::Or, word(in.d), word(in.b)))); return;
-            case Op::Eqv: result(in.a, in, invert(binary(IrOp::Xor, word(in.d), word(in.b)))); return;
-            case Op::Extsb:
-            case Op::Extsh:
-                result(in.a, in, add({.op = IrOp::SignExtend, .a = word(in.d), .imm = in.op == Op::Extsb ? 8 : 16}));
-                return;
-            case Op::Cntlzw: result(in.a, in, add({.op = IrOp::LeadingZeros, .a = word(in.d)})); return;
-
-            case Op::Rlwinm: rotate_and_mask(in, constant(in.b)); return;
-            case Op::Rlwnm: rotate_and_mask(in, word(in.b)); return;
-            case Op::Rlwimi: {
-                const uint32_t mask = rotate_mask(in.c, in.e);
-                const Ref inserted = binary(IrOp::And, binary(IrOp::Rotl, word(in.d), constant(in.b)), constant(mask));
-                result(in.a, in, binary(IrOp::Or, binary(IrOp::And, word(in.a), constant(~mask)), inserted));
-                return;
-            }
-            case Op::Slw:
-            case Op::Srw:
-                result(in.a, in, binary(in.op == Op::Slw ? IrOp::Shl : IrOp::Shr, word(in.d),
-                                        binary(IrOp::And, word(in.b), constant(63))));
-                return;
-            case Op::Sraw: shift_algebraic(in, binary(IrOp::And, word(in.b), constant(63))); return;
-            case Op::Srawi: shift_algebraic(in, constant(in.b)); return;
-
-            case Op::Cmp:
-            case Op::Cmpl: set_field(in.d / 4u, compare(word(in.a), word(in.b), in.op == Op::Cmp)); return;
-            case Op::Cmpi:
-            case Op::Cmpli: set_field(in.d / 4u, compare(word(in.a), constant(imm), in.op == Op::Cmpi)); return;
-
-            case Op::B: case Op::Bc: case Op::Bclr: case Op::Bcctr:
-                if (two_conditions(in)) {
-                    interpret(in);
-                } else {
-                    branch(step);
-                }
-                return;
-
-            case Op::Mcrf: set_field(in.d / 4u, field(in.a / 4u)); return;
-            case Op::Crand: case Op::Crandc: case Op::Creqv: case Op::Crnand: case Op::Crnor: case Op::Cror:
-            case Op::Crorc: case Op::Crxor:
-                cr_logic(in);
-                return;
-            case Op::Mfcr: move_from_cr(in); return;
-            case Op::Mtcrf: {
-                const Ref s = word(in.d);
-                for (unsigned k = 0; k < 8; ++k) {
-                    if ((imm & (0x80u >> k)) != 0) {
-                        set_field(k, binary(IrOp::And, binary(IrOp::Shr, s, constant(28 - 4 * k)), constant(15)));
-                    }
-                }
-                return;
-            }
-            case Op::Isel: {
-                const Ref a = ra0(in);
-                const Ref b = word(in.b);
-                const Ref f = field(in.c / 4u);
-                if (const auto v = known(f)) {
-                    set_word(in.d, ((*v >> (3 - in.c % 4u)) & 1) != 0 ? a : b);
-                } else {
-                    set_word(in.d, a == b ? a : add({.op = IrOp::Select, .a = a, .b = b, .c = f, .imm = in.c % 4}));
-                }
-                return;
-            }
-
-            case Op::Lbz: load(in, {.size = 1}); return;
-            case Op::Lbzu: load(in, {.size = 1, .update = true}); return;
-            case Op::Lbzx: load(in, {.size = 1, .indexed = true}); return;
-            case Op::Lbzux: load(in, {.size = 1, .indexed = true, .update = true}); return;
-            case Op::Lhz: load(in, {.size = 2}); return;
-            case Op::Lhzu: load(in, {.size = 2, .update = true}); return;
-            case Op::Lhzx: load(in, {.size = 2, .indexed = true}); return;
-            case Op::Lhzux: load(in, {.size = 2, .indexed = true, .update = true}); return;
-            case Op::Lha: load(in, {.size = 2, .algebraic = true}); return;
-            case Op::Lhau: load(in, {.size = 2, .update = true, .algebraic = true}); return;
-            case Op::Lhax: load(in, {.size = 2, .indexed = true, .algebraic = true}); return;
-            case Op::Lhaux: load(in, {.size = 2, .indexed = true, .update = true, .algebraic = true}); return;
-            case Op::Lwz: load(in, {.size = 4}); return;
-            case Op::Lwzu: load(in, {.size = 4, .update = true}); return;
-            case Op::Lwzx: load(in, {.size = 4, .indexed = true}); return;
-            case Op::Lwzux: load(in, {.size = 4, .indexed = true, .update = true}); return;
-            case Op::Lhbrx: load(in, {.size = 2, .indexed = true, .reversed = true}); return;
-            case Op::Lwbrx: load(in, {.size = 4, .indexed = true, .reversed = true}); return;
-            case Op::Stb: store(in, {.size = 1}); return;
-            case Op::Stbu: store(in, {.size = 1, .update = true}); return;
-            case Op::Stbx: store(in, {.size = 1, .indexed = true}); return;
-            case Op::Stbux: store(in, {.size = 1, .indexed = true, .update = true}); return;
-            case Op::Sth: store(in, {.size = 2}); return;
-            case Op::Sthu: store(in, {.size = 2, .update = true}); return;
-            case Op::Sthx: store(in, {.size = 2, .indexed = true}); return;
-            case Op::Sthux: store(in, {.size = 2, .indexed = true, .update = true}); return;
-            case Op::Stw: store(in, {.size = 4}); return;
-            case Op::Stwu: store(in, {.size = 4, .update = true}); return;
-            case Op::Stwx: store(in, {.size = 4, .indexed = true}); return;
-            case Op::Stwux: store(in, {.size = 4, .indexed = true, .update = true}); return;
-            case Op::Sthbrx: store(in, {.size = 2, .indexed = true, .reversed = true}); return;
-            case Op::Stwbrx: store(in, {.size = 4, .indexed = true, .reversed = true}); return;
-            case Op::Lmw: multiple(in, false); return;
-            case Op::Stmw: multiple(in, true); return;
-            case Op::Dcbz: {
-                const Ref line = binary(IrOp::And, make(plus(ra0(in), word(in.b))), constant(~31u));
-                add({.op = IrOp::Zero, .c = whole_host(sum_of(line), 32, true, 0), .imm = at(line).op == IrOp::Const ? at(line).imm : 0});
-                return;
-            }
-
-            case Op::Mfspr: move_from_spr(in); return;
-            case Op::Mtspr: move_to_spr(in); return;
-            case Op::Mfmsr:
-                if ((mode_.space & kMsrPr) != 0) {
-                    interpret(in);
-                } else {
-                    set_word(in.d, state(offsetof(CpuState, msr)));
-                }
-                return;
-            case Op::Wrtee:
-            case Op::Wrteei:
-                if ((mode_.space & kMsrPr) != 0) {
-                    interpret(in);
-                } else {
-                    set_ee(in.op == Op::Wrteei ? constant(in.imm != 0 ? kMsrEe : 0) : word(in.d));
-                }
-                return;
-            case Op::CacheNop: case Op::Msync: case Op::Mbar: case Op::Isync: return;
-
-            case Op::Efsadd: spe(in, Spe::Add, IrOp::SpeArith); return;
-            case Op::Efssub: spe(in, Spe::Sub, IrOp::SpeArith); return;
-            case Op::Efsmul: spe(in, Spe::Mul, IrOp::SpeArith); return;
-            case Op::Efsdiv: spe(in, Spe::Div, IrOp::SpeArith); return;
-            case Op::Efsabs: set_word(in.d, binary(IrOp::And, word(in.a), constant(0x7FFFFFFF))); return;
-            case Op::Efsnabs: set_word(in.d, binary(IrOp::Or, word(in.a), constant(0x80000000))); return;
-            case Op::Efsneg: set_word(in.d, binary(IrOp::Xor, word(in.a), constant(0x80000000))); return;
-            case Op::Efscmpgt: spe_compare(in, Spe::CmpGt, Spe::TstGt); return;
-            case Op::Efscmplt: spe_compare(in, Spe::CmpLt, Spe::TstLt); return;
-            case Op::Efscmpeq: spe_compare(in, Spe::CmpEq, Spe::TstEq); return;
-            case Op::Efststgt: spe_compare(in, Spe::TstGt, Spe::TstGt); return;
-            case Op::Efststlt: spe_compare(in, Spe::TstLt, Spe::TstLt); return;
-            case Op::Efststeq: spe_compare(in, Spe::TstEq, Spe::TstEq); return;
-            case Op::Efscfsi: spe(in, Spe::Cfsi, IrOp::SpeFromInt); return;
-            case Op::Efscfui: spe(in, Spe::Cfui, IrOp::SpeFromInt); return;
-            case Op::Efscfsf: spe(in, Spe::Cfsf, std::nullopt); return;
-            case Op::Efscfuf: spe(in, Spe::Cfuf, std::nullopt); return;
-            case Op::Efsctsi: spe(in, Spe::Ctsi, IrOp::SpeToInt); return;
-            case Op::Efsctui: spe(in, Spe::Ctui, IrOp::SpeToInt); return;
-            case Op::Efsctsiz: spe(in, Spe::Ctsiz, IrOp::SpeToInt); return;
-            case Op::Efsctuiz: spe(in, Spe::Ctuiz, IrOp::SpeToInt); return;
-            case Op::Efsctsf: spe(in, Spe::Ctsf, std::nullopt); return;
-            case Op::Efsctuf: spe(in, Spe::Ctuf, std::nullopt); return;
-
-            case Op::Mcrxr: case Op::Lwarx: case Op::StwcxRc: case Op::Tw: case Op::Twi: case Op::Mtmsr:
-            case Op::Tlbre: case Op::Tlbsx: case Op::Tlbsync:
-            // (the last of their paths)
-            case Op::Illegal: case Op::Count_: case Op::Sc: case Op::Rfi: case Op::Rfci: case Op::Rfdi: case Op::Rfmci:
-            case Op::Wait: case Op::Tlbwe: case Op::Tlbivax:
-                interpret(in);
-                return;
-        }
-    }
-
-    void arithmetic(const Insn& in) {
-        const Ref a = word(in.a);
-        const Ref b = word(in.b);
-        const auto high = [&](bool is_signed) {
-            return add({.op = IrOp::MulHigh, .a = a, .b = b, .imm = is_signed ? 1 : 0});
-        };
-        if (in.op == Op::Add) {
-            result(in.d, in, make(plus(a, b)));
-        } else if (in.op == Op::Subf) {
-            result(in.d, in, binary(IrOp::Sub, b, a));
-        } else if (in.op == Op::Neg) {
-            result(in.d, in, binary(IrOp::Sub, constant(0), a));
-        } else if (in.op == Op::Addc) {
-            add_carrying(in, a, b);
-            record(in, word(in.d));
-        } else if (in.op == Op::Subfc) {
-            subtract_carrying(in, b, a);
-            record(in, word(in.d));
-        } else if (in.op == Op::Adde || in.op == Op::Subfe) {
-            extended(in, a, b, in.op == Op::Subfe);
-        } else if (in.op == Op::Addme || in.op == Op::Subfme) {
-            extended(in, a, constant(~0u), in.op == Op::Subfme);
-        } else if (in.op == Op::Addze || in.op == Op::Subfze) {
-            extended(in, a, constant(0), in.op == Op::Subfze);
-        } else if (in.op == Op::Mullw) {
-            result(in.d, in, binary(IrOp::Mul, a, b));
-        } else if (in.op == Op::Mulhw || in.op == Op::Mulhwu) {
-            result(in.d, in, high(in.op == Op::Mulhw));
-        } else {
-            result(in.d, in, add({.op = IrOp::Divide, .a = a, .b = b, .imm = in.op == Op::Divw ? 1 : 0}));
+        may_matter_ = kNoRef;
+        whole_ = kNoRef;
+        perform(*this, in);
+        if (may_matter_ != kNoRef) {
+            trace_.nodes[may_matter_].after = event();
         }
     }
 
@@ -875,6 +659,9 @@ class Builder {
     Trace trace_;
     std::vector<bool> touched_;  // by node: what a compare of it adds to the sticky flags is there already
     std::vector<bool> clean_;  // by node: as an SPE number, a zero or neither special nor denormal
+    const Step* step_ = nullptr;
+    Ref whole_ = kNoRef;       // the Host that all of this instruction's accesses are in
+    Ref may_matter_ = kNoRef;  // what in this instruction can have made an event due
     uint32_t pc_ = 0;
     uint32_t before_ = 0;  // cycles, up to the instruction at hand
 

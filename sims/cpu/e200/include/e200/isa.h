@@ -1,4 +1,4 @@
-// The e200's instruction set: decode() turns an instruction word into an Insn (16 bytes) that every engine runs with
+// The e200's instruction set: decode() (e200/decode.h) turns a word into an Insn (16 bytes) that every engine runs with
 // the same execute_insn() (e200/cpu.h).
 //
 // Covered: the 32-bit Book E user instructions (integer, logical, rotate and shift, compare, branch, condition
@@ -73,12 +73,10 @@ struct Insn {
     int32_t imm = 0;   // SIMM / UIMM / branch displacement (bytes) / mtcrf's CRM / wrteei's E / twi's SIMM
     uint32_t word = 0;
 
-    bool has(uint8_t f) const {
+    constexpr bool has(uint8_t f) const {
         return (flags & f) != 0;
     }
 };
-
-Insn decode(uint32_t word);
 
 // True for the instructions after which a block must end: control flow, anything that changes the MSR, the
 // translation (the TLB, PID) or the timebase, and what may raise an exception by itself (sc, traps, illegal).

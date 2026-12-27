@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "e200/decode.h"
 #include "e200/isa.h"
 
 namespace sim::e200 {

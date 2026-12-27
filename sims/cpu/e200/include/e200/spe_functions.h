@@ -1,4 +1,4 @@
-// The SPE operations in the one signature generated code calls: (a, b, &spefscr), a unary one taking its operand as b.
+// The SPE operations by number, in one signature: (a, b, &spefscr), a unary one taking its operand as b.
 #pragma once
 
 #include <array>
@@ -7,7 +7,7 @@
 
 #include "e200/spe.h"
 
-namespace sim::e200::jit {
+namespace sim::e200 {
 
 using SpeFunction = uint32_t (*)(uint32_t a, uint32_t b, uint32_t* spefscr);
 
@@ -44,4 +44,4 @@ constexpr SpeFunction function_of(Spe op) {
     return kSpeFunctions[size_t(op)];
 }
 
-}  // namespace sim::e200::jit
+}  // namespace sim::e200

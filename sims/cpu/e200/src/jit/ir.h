@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "e200/isa.h"
-#include "jit/spe_calls.h"
+#include "e200/spe_functions.h"
 #include "jit/trace.h"
 
 namespace sim::e200::jit {

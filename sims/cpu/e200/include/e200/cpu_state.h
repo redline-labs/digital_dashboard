@@ -218,17 +218,17 @@ struct CpuState {
     }
 
     // CR field n (0..7): its 4 bits LT GT EQ SO in the low nibble
-    uint32_t cr_field(unsigned n) const {
+    constexpr uint32_t cr_field(unsigned n) const {
         return (cr >> (28 - 4 * n)) & 0xF;
     }
-    void set_cr_field(unsigned n, uint32_t value) {
+    constexpr void set_cr_field(unsigned n, uint32_t value) {
         const unsigned shift = 28 - 4 * n;
         cr = (cr & ~(0xFu << shift)) | ((value & 0xF) << shift);
     }
-    bool cr_bit(unsigned bit) const {
+    constexpr bool cr_bit(unsigned bit) const {
         return (cr >> (31 - bit)) & 1;
     }
-    void set_cr_bit(unsigned bit, bool on) {
+    constexpr void set_cr_bit(unsigned bit, bool on) {
         const uint32_t mask = 1u << (31 - bit);
         cr = on ? (cr | mask) : (cr & ~mask);
     }

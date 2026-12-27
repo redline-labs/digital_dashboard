@@ -10,7 +10,7 @@
 #include "common/jit/jit_error.h"
 #include "e200/jit.h"
 #include "e200/spe.h"
-#include "jit/spe_calls.h"
+#include "e200/spe_functions.h"
 
 namespace sim::e200::jit {
 

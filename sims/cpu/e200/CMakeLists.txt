@@ -40,6 +40,11 @@ add_executable(e200_test_core
 target_link_libraries(e200_test_core PRIVATE e200 mctest)
 add_project_test(TARGET e200_test_core LABELS e200 unit)
 
+# What each instruction computes, against the manuals.
+add_executable(e200_test_semantics tests/test_semantics.cpp)
+target_link_libraries(e200_test_semantics PRIVATE e200 mctest)
+add_project_test(TARGET e200_test_semantics LABELS e200 unit)
+
 # Random programs on the interpreter and another engine, compared at random
 # points. The third run is an engine with a register corrupted on purpose, which
 # must be caught: a checker that cannot fail proves nothing.
