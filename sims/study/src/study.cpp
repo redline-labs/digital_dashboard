@@ -506,16 +506,28 @@ decompile::Callee Study::told_of(uint32_t address, const Analysis& a) const {
         }
         out.kept = a.kept;
     }
+    out.returns = a.returns;
     return out;
 }
 
 // Those that a function calls, with what is known of `given`.
 std::vector<decompile::Callee> Study::known_of(const std::vector<uint32_t>& calls,
+                                                const std::vector<Reference>& calls_at,
                                                 const std::vector<uint32_t>& given) const {
+    std::map<uint32_t, std::vector<uint32_t>> from;
+    for (auto it = calls_at.begin(); it != calls_at.end();) {
+        const uint32_t at = it->from;
+        const auto next = std::ranges::find_if(it, calls_at.end(), [at](const Reference& r) { return r.from != at; });
+        if (next - it == 1) {  // it always calls the same one
+            from[it->to].push_back(at);
+        }
+        it = next;
+    }
     std::vector<decompile::Callee> out;
     for (const uint32_t to : calls) {
         const bool is_given = std::ranges::binary_search(given, to);
         out.push_back(is_given ? told_of(to, analyses_.at(to)) : decompile::Callee{.address = to});
+        out.back().called_from = std::move(from[to]);
     }
     return out;
 }
@@ -534,7 +546,8 @@ decompile::Function Study::decompile(decompile::Decompiler& decompiler, uint32_t
         const auto called = analyses_.find(to);
         return called != analyses_.end() && called->second.state == Analysis::State::Settled;
     });
-    return decompiler.decompile(pointer_of(address), known_of(calls, settled));
+    const auto calls_at = it != analyses_.end() ? it->second.calls_at : std::vector<Reference>();
+    return decompiler.decompile(pointer_of(address), known_of(calls, calls_at, settled));
 }
 
 Analysis Study::analysis_of(decompile::Decompiler& decompiler, const decompile::Program& program, uint32_t address,
@@ -553,6 +566,17 @@ Analysis Study::analysis_of(decompile::Decompiler& decompiler, const decompile::
         a.not_found = std::move(f.not_found);
         a.parameters = std::move(f.parameters);
         a.kept = std::move(f.kept);
+        // (with one that is not known yet, it may be that which never comes back)
+        if (!f.returns) {
+            a.returns = false;
+        } else if (std::ranges::all_of(a.calls, [&](uint32_t to) {
+                       const auto c = std::ranges::find(callees, to, &decompile::Callee::address);
+                       return c != callees.end() && c->returns;
+                   })) {
+            a.returns = true;
+        }
+        std::ranges::copy_if(a.references, std::back_inserter(a.calls_at),
+                             [](const Reference& r) { return r.kind == Reference::Kind::Call; });
         for (const uint32_t to : a.calls) {
             a.leads_to.push_back(program.pointer_to(to));
         }
@@ -613,6 +637,9 @@ void Study::analyse_all() {
         if (b.way == Runs::Way::Call) {
             given.insert(b.to);
         }
+    }
+    if (functions_->empty()) {
+        expect_functions(given);  // so that the first look already stops where another function is
     }
     std::set<uint32_t> pending = given;
     std::set<uint32_t> seen;
@@ -683,7 +710,13 @@ void Study::analyse_all() {
             expect_functions(seen);
             const auto is_changed = [&](uint32_t to) { return changed.contains(to); };
             for (auto& [address, a] : analyses_) {
-                if (std::ranges::any_of(a.jumps, [&](uint32_t to) { return to != address && is_changed(to); })) {
+                // (or ends where one is)
+                const bool runs_into = std::ranges::any_of(a.code, [&](const decompile::Range& r) {
+                    return std::any_of(changed.lower_bound(r.first), changed.upper_bound(r.last + 1),
+                                       [&](uint32_t to) { return to != address; });
+                });
+                if (runs_into ||
+                    std::ranges::any_of(a.jumps, [&](uint32_t to) { return to != address && is_changed(to); })) {
                     a.state = Analysis::State::Stale;
                     pending.insert(address);
                     seen.erase(address);
@@ -776,13 +809,14 @@ void Study::settle() {
             const uint32_t address = order[round[k]];
             Analysis& a = *analyses[round[k]];
             const decompile::Callee before = a.told ? *a.told : told_of(address, a);
-            const std::vector<decompile::Callee> known = known_of(a.calls, given[round[k]]);
+            const std::vector<decompile::Callee> known = known_of(a.calls, a.calls_at, given[round[k]]);
             if (!a.whole) {
                 worker.decompiler->expect_functions(functions_);
                 Analysis settled = analysis_of(*worker.decompiler, *worker.program, address, known, Extent::NoText);
                 settled.calls = std::move(a.calls);  // the order goes by these
                 settled.tails = std::move(a.tails);
                 settled.leads_to = std::move(a.leads_to);
+                settled.calls_at = std::move(a.calls_at);
                 settled.jumps = std::move(a.jumps);
                 settled.whole = settled.calls.empty();
                 a = std::move(settled);

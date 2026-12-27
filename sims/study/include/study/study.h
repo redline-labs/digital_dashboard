@@ -100,6 +100,7 @@ class Study {
     decompile::Function decompile(decompile::Decompiler& decompiler, uint32_t address) const;
     decompile::Callee told_of(uint32_t address, const Analysis& a) const;  // to its callers
     std::vector<decompile::Callee> known_of(const std::vector<uint32_t>& calls,
+                                             const std::vector<decompile::Reference>& calls_at,
                                              const std::vector<uint32_t>& given) const;
     // Where its code goes, and the rest if `whole`. (`program`: the decompiler's)
     Analysis analysis_of(decompile::Decompiler& decompiler, const decompile::Program& program, uint32_t address,

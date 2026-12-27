@@ -55,13 +55,16 @@ enum class OpCode : uint8_t {
     BoolOr = 40,
     FloatEqual = 41,
     FloatLess = 43,
+    FloatNaN = 46,  // whether it is none
     FloatAdd = 47,
     FloatDiv = 48,
     FloatMult = 49,
     FloatSub = 50,
     FloatNeg = 51,
     FloatAbs = 52,
+    FloatSqrt = 53,
     FloatInt2Float = 54,  // in: a signed integer
+    FloatFloat2Float = 55,
     FloatTrunc = 56,      // to one
     FloatRound = 59,
     Piece = 62,     // in: the high part, the low
@@ -91,7 +94,7 @@ struct Op {
     OpCode code = OpCode::Copy;
     uint8_t inputs = 0;
     Varnode out;  // size 0: none
-    std::array<Varnode, 3> in{};
+    std::array<Varnode, 5> in{};
 };
 
 // What one instruction becomes.
@@ -107,11 +110,16 @@ class Block {
             op.in.at(op.inputs++) = v;
         }
     }
+    // One more for the last one
+    constexpr void add_input(Varnode v) {
+        Op& op = ops_.at(count_ - 1);
+        op.in.at(op.inputs++) = v;
+    }
     // Of the last one, all but what it does stays.
     constexpr void change_last(OpCode code) { ops_.at(count_ - 1).code = code; }
     constexpr Varnode temporary(uint8_t size) {
         const uint32_t at = unique_;
-        unique_ += size > 4 ? 8 : 4;
+        unique_ += size > 8 ? 16 : size > 4 ? 8 : 4;
         return {Space::Unique, size, at};
     }
     constexpr Varnode make(OpCode code, uint8_t size, std::initializer_list<Varnode> in) {
@@ -129,7 +137,8 @@ class Block {
 };
 
 // Runs a Block, its bytes in the core's order. Environment has read8 and write8 at an address in Ram, and
-// user(which, a, b) for a CallOther. A Word is as wide as the widest varnode there is.
+// user(which, a, b) for a CallOther; or user(op, evaluator), for one with more or longer operands. A Word is as wide as
+// the widest varnode there is.
 template <class Environment, std::endian kOrder = std::endian::little, size_t kRegisterBytes = 0x80, class Word = uint32_t>
 class Evaluator {
    public:
@@ -188,14 +197,40 @@ class Evaluator {
     }
 
    private:
-    using Signed = std::make_signed_t<Word>;
+    using Signed = decltype([] {
+        if constexpr (sizeof(Word) == 16) {
+            return __int128{};
+        } else {
+            return std::make_signed_t<Word>{};
+        }
+    }());
     static constexpr unsigned kBits = 8 * sizeof(Word);
     static constexpr Signed extend(Word v, unsigned size) {
         const unsigned shift = kBits - 8 * size;
         return Signed(v << shift) >> shift;
     }
-    static constexpr float real(Word v) { return std::bit_cast<float>(uint32_t(v)); }
-    static constexpr Word bits(float v) { return std::bit_cast<uint32_t>(v); }
+    // By halves: GCC's std::countl_zero does not take a 128-bit integer in strict mode, nor its make_signed.
+    static constexpr unsigned leading_zeros(Word v) {
+        if constexpr (sizeof(Word) == 16) {
+            const auto high = uint64_t(v >> 64);
+            return unsigned(high != 0 ? std::countl_zero(high) : 64 + std::countl_zero(uint64_t(v)));
+        } else {
+            return unsigned(std::countl_zero(v));
+        }
+    }
+    // What has 8 bytes is a double.
+    constexpr void of_floats(const Op& op, const auto& f) {
+        const Word a = get(op.in[0]);
+        const Word b = op.inputs > 1 ? get(op.in[1]) : 0;
+        if (op.in[0].size == 8) {
+            f(std::bit_cast<double>(uint64_t(a)), std::bit_cast<double>(uint64_t(b)));
+        } else {
+            f(std::bit_cast<float>(uint32_t(a)), std::bit_cast<float>(uint32_t(b)));
+        }
+    }
+    constexpr void set_float(const Varnode& out, auto v) {
+        set(out, out.size == 8 ? Word(std::bit_cast<uint64_t>(double(v))) : std::bit_cast<uint32_t>(float(v)));
+    }
     constexpr void step(const Op& op) {
         const Word a = op.inputs > 0 ? get(op.in[0]) : 0;
         const Word b = op.inputs > 1 ? get(op.in[1]) : 0;
@@ -216,7 +251,13 @@ class Evaluator {
             case OpCode::Call: go(Flow::Call, op.in[0].offset); return;
             case OpCode::CallInd: go(Flow::Call, uint32_t(a)); return;
             case OpCode::Return: go(Flow::Return, 0); return;
-            case OpCode::CallOther: set(op.out, env_.user(uint32_t(a), uint32_t(b), uint32_t(get(op.in[2])))); return;
+            case OpCode::CallOther:
+                if constexpr (requires { env_.user(op, *this); }) {
+                    env_.user(op, *this);
+                } else {
+                    set(op.out, env_.user(uint32_t(a), uint32_t(b), uint32_t(get(op.in[2]))));
+                }
+                return;
             case OpCode::IntEqual: set(op.out, a == b); return;
             case OpCode::IntNotEqual: set(op.out, a != b); return;
             case OpCode::IntLess: set(op.out, a < b); return;
@@ -237,23 +278,33 @@ class Evaluator {
             case OpCode::IntMult: set(op.out, a * b); return;
             case OpCode::IntDiv: set(op.out, b == 0 ? 0 : a / b); return;
             case OpCode::IntRem: set(op.out, b == 0 ? 0 : a % b); return;
-            case OpCode::IntSDiv: set(op.out, b == 0 ? 0 : Word(int64_t{extend(a, size)} / extend(b, size))); return;
-            case OpCode::IntSRem: set(op.out, b == 0 ? 0 : Word(int64_t{extend(a, size)} % extend(b, size))); return;
+            case OpCode::IntSDiv: set(op.out, b == 0 ? 0 : Word(int64_t(extend(a, size)) / extend(b, size))); return;
+            case OpCode::IntSRem: set(op.out, b == 0 ? 0 : Word(int64_t(extend(a, size)) % extend(b, size))); return;
             case OpCode::BoolNegate: set(op.out, a ^ 1); return;
-            case OpCode::FloatEqual: set(op.out, real(a) == real(b)); return;
-            case OpCode::FloatLess: set(op.out, real(a) < real(b)); return;
-            case OpCode::FloatAdd: set(op.out, bits(real(a) + real(b))); return;
-            case OpCode::FloatSub: set(op.out, bits(real(a) - real(b))); return;
-            case OpCode::FloatMult: set(op.out, bits(real(a) * real(b))); return;
-            case OpCode::FloatDiv: set(op.out, bits(real(a) / real(b))); return;
-            case OpCode::FloatNeg: set(op.out, bits(-real(a))); return;
-            case OpCode::FloatAbs: set(op.out, a & 0x7FFFFFFF); return;
-            case OpCode::FloatInt2Float: set(op.out, bits(float(extend(a, size)))); return;
-            case OpCode::FloatTrunc: set(op.out, Word(int64_t(real(a)))); return;
-            case OpCode::FloatRound: set(op.out, bits(std::nearbyint(real(a)))); return;
             case OpCode::Piece: set(op.out, (a << (8 * op.in[1].size)) | b); return;
             case OpCode::SubPiece: set(op.out, a >> (8 * b)); return;
-            case OpCode::LzCount: set(op.out, Word(std::countl_zero(a)) - (kBits - 8 * size)); return;
+            case OpCode::LzCount: set(op.out, leading_zeros(a) - (kBits - 8 * size)); return;
+            // (last: a constant expression goes through all the cases before the one it takes, and has a limit)
+            case OpCode::FloatEqual: of_floats(op, [&](auto x, auto y) { set(op.out, x == y); }); return;
+            case OpCode::FloatLess: of_floats(op, [&](auto x, auto y) { set(op.out, x < y); }); return;
+            case OpCode::FloatNaN: of_floats(op, [&](auto x, auto) { set(op.out, x != x); }); return;
+            case OpCode::FloatAdd: of_floats(op, [&](auto x, auto y) { set_float(op.out, x + y); }); return;
+            case OpCode::FloatSub: of_floats(op, [&](auto x, auto y) { set_float(op.out, x - y); }); return;
+            case OpCode::FloatMult: of_floats(op, [&](auto x, auto y) { set_float(op.out, x * y); }); return;
+            case OpCode::FloatDiv: of_floats(op, [&](auto x, auto y) { set_float(op.out, x / y); }); return;
+            case OpCode::FloatNeg: set(op.out, a ^ top); return;
+            case OpCode::FloatAbs: set(op.out, a & ~top); return;
+            case OpCode::FloatSqrt: of_floats(op, [&](auto x, auto) { set_float(op.out, std::sqrt(x)); }); return;
+            case OpCode::FloatInt2Float:
+                if (op.out.size == 8) {
+                    set_float(op.out, double(extend(a, size)));
+                } else {
+                    set_float(op.out, float(extend(a, size)));
+                }
+                return;
+            case OpCode::FloatFloat2Float: of_floats(op, [&](auto x, auto) { set_float(op.out, x); }); return;
+            case OpCode::FloatTrunc: of_floats(op, [&](auto x, auto) { set(op.out, Word(int64_t(x))); }); return;
+            case OpCode::FloatRound: of_floats(op, [&](auto x, auto) { set_float(op.out, std::nearbyint(x)); }); return;
         }
     }
     constexpr void go(Flow how, uint32_t where) {

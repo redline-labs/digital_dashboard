@@ -32,16 +32,16 @@ void members(auto& f, F&& use) {
         auto& [first, last] = f;
         use(first, last);
     } else if constexpr (std::same_as<T, decompile::Callee>) {
-        auto& [address, parameters, kept] = f;
-        use(address, parameters, kept);
+        auto& [address, parameters, kept, returns, called_from] = f;
+        use(address, parameters, kept, returns, called_from);
     } else if constexpr (std::same_as<T, annotations::Annotation>) {
         auto& [kind, key, field, value, status, evidence, change] = f;
         use(kind, key, field, value, status, evidence, change);
     } else if constexpr (std::same_as<T, Analysis>) {
-        auto& [state, calls, tails, leads_to, jumps, references, constants, code, warnings, not_found, parameters, kept,
-               error, given, whole, told] = f;
-        use(state, calls, tails, leads_to, jumps, references, constants, code, warnings, not_found, parameters, kept,
-            error, given, whole, told);
+        auto& [state, calls, tails, leads_to, calls_at, jumps, references, constants, code, warnings, not_found,
+               parameters, kept, returns, error, given, whole, told] = f;
+        use(state, calls, tails, leads_to, calls_at, jumps, references, constants, code, warnings, not_found,
+            parameters, kept, returns, error, given, whole, told);
     } else {
         static_assert(std::same_as<T, Findings>);
         auto& [annotations, functions, called, analyses] = f;

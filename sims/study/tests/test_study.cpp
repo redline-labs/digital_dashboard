@@ -54,7 +54,19 @@ constexpr uint32_t kLanding = 0xC0'1190;  // by that, and the one before jumps t
 constexpr uint32_t kBoth = 0xC0'11B0;     // by nothing that is known
 constexpr uint32_t kTwice = 0xC0'11C0;    // by that, which jumps to it too
 constexpr uint32_t kGives = 0xC0'11D0;    // by nothing that is known; it calls the one that calls what is in a register
+constexpr uint32_t kStops = 0xC0'11E0;    // by the next, and never comes back
+constexpr uint32_t kFails = 0xC0'11F0;    // by that, and by the next
+constexpr uint32_t kChecks = 0xC0'1200;   // by nothing that is known; it ends with that call
+constexpr uint32_t kAfter = 0xC0'1204;    // likewise, and right behind it
+constexpr uint32_t kRunsOn = 0xC0'1210;   // likewise; it ends with a call that does come back
+constexpr uint32_t kInto = 0xC0'1214;     // likewise, and right behind that
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
+    {kStops, {0x022D, 0xC0DA, 0x11F0, 0xFF0D}},  // JMPR cc_Z, +2; CALLS fails; JMPR to itself
+    {kFails, {0xC0DA, 0x11E0, 0x00DB}},          // CALLS stops; RETS
+    {kChecks, {0xC0DA, 0x11F0}},                 // CALLS fails
+    {kAfter, {0x54E0, 0x00DB}},                  // MOV R4, #5; RETS
+    {kRunsOn, {0xC0DA, 0x11C0}},                 // CALLS twice
+    {kInto, {0x54E0, 0x00DB}},
     {kGives, {0xC0DA, 0x10E0, 0x00DB}},         // CALLS through; RETS
     {kBoth, {0xC0DA, 0x11C0, 0xC0FA, 0x11C0}},  // CALLS twice; JMPS twice
     {kTwice, {0xF8F6, 0x8866, 0x00DB}},         // MOV 8866h, R8; RETS
@@ -281,6 +293,16 @@ TEST(a_function_that_one_calls_and_jumps_to) {
     CHECK(first != std::string::npos && c.find("func_0x00c011c0(", first + 1) != std::string::npos);
     silent(c, "WARNING");
     CHECK_EQ(s("function", {{"at", "C011C0"}})["called_by"].size(), 1U);
+}
+
+// Where one ends with a call and another starts, it goes on in that only if what it calls is known to come back. What
+// is only not known not to, as one in a circle that was looked at before the rest of it, is not enough.
+TEST(a_call_right_before_another_function) {
+    const Scratch scratch;
+    Session s(scratch.directory / "a.db", {kChecks, kAfter, kRunsOn, kInto});
+    says(s.c("C01210"), "func_0x00c01214(");
+    says(s.c("C01200"), "func_0x00c011f0(");
+    silent(s.c("C01200"), "func_0x00c01204(");
 }
 
 TEST(what_a_register_holds_after_a_call) {

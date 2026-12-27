@@ -50,6 +50,11 @@ struct Callee {
     // Registers that it and all it calls leave alone, though the convention lets them change: a compiler that knew this
     // has its callers count on it.
     std::vector<std::string> kept{};
+    // Whether it does, if that is known: what is behind a call of one that does not is not the caller's.
+    std::optional<bool> returns{};
+    // The instructions that are known to call it, those that do through a constant above all: to find that out takes an
+    // analysis of its own.
+    std::vector<uint32_t> called_from{};
     bool operator==(const Callee&) const = default;
 };
 
@@ -99,6 +104,7 @@ struct Function {
     // Registers that a call may change by the convention, and that no instruction here does (the calls' own are not looked
     // at). Empty if it calls through a pointer.
     std::vector<std::string> kept;
+    bool returns = true;                 // false: no way through it ends (not looked at for Extent::Calls)
     std::vector<std::string> warnings;   // the decompiler's own
     std::vector<uint32_t> jumps;         // where its code jumps to, but for those to expect_functions
     std::vector<uint32_t> tails;         // what it is said to call for no more than a jump to one of expect_functions
@@ -164,7 +170,7 @@ class Decompiler {
     // constant.
     enum class Extent : uint8_t {
         All,
-        NoText,  // all but the C and its statements
+        NoText,  // all but the C, its statements and its variables
         // In a fraction of the time: the calls and jumps. Of a function without a call to a known address, as NoText.
         Calls,
     };

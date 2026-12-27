@@ -25,6 +25,7 @@ struct Analysis {
     std::vector<uint32_t> calls;
     std::vector<uint32_t> tails;     // of those, what it only jumps to: calls because it is known as a function
     std::vector<uint32_t> leads_to;  // pointers to what it calls
+    std::vector<decompile::Reference> calls_at;  // the instructions that do
     std::vector<uint32_t> jumps;     // to what is not known to be a function
 
     // ---- the rest
@@ -35,6 +36,7 @@ struct Analysis {
     std::vector<std::string> not_found;
     std::vector<std::string> parameters;  // found in its code
     std::vector<std::string> kept;        // registers that it leaves alone; once settled, those it calls as well
+    std::optional<bool> returns{};        // none: that is as little known of one that it calls
     std::string error;                    // it could not be decompiled
     std::vector<uint32_t> given;          // of its calls, those that something was known of
     bool whole = false;                   // it was all there when it was found: it calls nothing

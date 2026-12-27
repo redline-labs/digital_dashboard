@@ -77,13 +77,16 @@ SAME(BoolAnd, CPUI_BOOL_AND);
 SAME(BoolOr, CPUI_BOOL_OR);
 SAME(FloatEqual, CPUI_FLOAT_EQUAL);
 SAME(FloatLess, CPUI_FLOAT_LESS);
+SAME(FloatNaN, CPUI_FLOAT_NAN);
 SAME(FloatAdd, CPUI_FLOAT_ADD);
 SAME(FloatDiv, CPUI_FLOAT_DIV);
 SAME(FloatMult, CPUI_FLOAT_MULT);
 SAME(FloatSub, CPUI_FLOAT_SUB);
 SAME(FloatNeg, CPUI_FLOAT_NEG);
 SAME(FloatAbs, CPUI_FLOAT_ABS);
+SAME(FloatSqrt, CPUI_FLOAT_SQRT);
 SAME(FloatInt2Float, CPUI_FLOAT_INT2FLOAT);
+SAME(FloatFloat2Float, CPUI_FLOAT_FLOAT2FLOAT);
 SAME(FloatTrunc, CPUI_FLOAT_TRUNC);
 SAME(FloatRound, CPUI_FLOAT_ROUND);
 #undef SAME
@@ -157,7 +160,17 @@ void prototype_model(ghidra::Element* parent, const Language& l, const Conventio
               {{"space", "join"}, {"piece1", high}, {"piece2", low}});
     };
     const auto pair = [&join](ghidra::Element* list, const RegisterPair& p) { join(list, str(p.high), str(p.low)); };
+    // (before the others: Ghidra takes the first that will do)
+    const auto of_floats = [](ghidra::Element* list, std::string_view name, const char* least, const char* most) {
+        register_child(child(list, "pentry", {{"minsize", least}, {"maxsize", most}, {"metatype", "float"}}), name);
+    };
     auto* const input = child(convention, "input");
+    for (const std::string_view name : c.float_arguments) {
+        of_floats(input, name, "1", "4");
+    }
+    for (const std::string_view name : c.double_arguments) {
+        of_floats(input, name, "5", "8");
+    }
     for (const std::string_view name : c.arguments) {
         word(input, name);
     }
@@ -176,6 +189,10 @@ void prototype_model(ghidra::Element* parent, const Language& l, const Conventio
     child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "500"}, {"align", std::to_string(std::min(l.data_alignment, l.int_size))}}), "addr",
           {{"offset", std::to_string(c.stack_arguments + l.int_size * c.stack_words)}, {"space", "stack"}});
     auto* const output = child(convention, "output");
+    if (!c.float_result.empty()) {
+        of_floats(output, c.float_result, "1", "4");
+        of_floats(output, c.double_result, "5", "8");
+    }
     word(output, c.result);
     if (!c.long_result.high.empty()) {
         pair(output, c.long_result);
@@ -261,6 +278,14 @@ struct ReachActions {
 template struct ReachActions<&ghidra::ActionGroup::list>;
 std::vector<ghidra::Action*>& actions_of(ghidra::ActionGroup& group);
 
+// What it notes of a function for when it starts again outlasts the analysis, and only it can take that back.
+template <auto kClear>
+struct ReachOverrides {
+    friend void clear(ghidra::Override& overrides) { (overrides.*kClear)(); }
+};
+template struct ReachOverrides<&ghidra::Override::clear>;
+void clear(ghidra::Override& overrides);
+
 // Nor does it let anybody else have the last word on what is printed.
 template <auto kEmit, auto kLowest>
 struct ReachPrinting {
@@ -316,7 +341,7 @@ template <class Place>
 void emit(const pcode::Block& block, ghidra::PcodeEmit& to, const ghidra::Address& at, ghidra::AddrSpace* constant,
           ghidra::AddrSpace* ram, Place&& place) {
     for (const pcode::Op& op : block.ops()) {
-        std::array<ghidra::VarnodeData, 4> in;
+        std::array<ghidra::VarnodeData, std::tuple_size_v<decltype(pcode::Op::in)> + 1> in;
         int count = 0;
         if (op.code == pcode::OpCode::Load || op.code == pcode::OpCode::Store) {
             // the space, first, as a pointer in a constant: Ghidra's own encoding
@@ -408,7 +433,16 @@ class Translator : public ghidra::Translate {
                 functions->contains(static_cast<uint32_t>(to_there.offset))) {
                 in.meaning->change_last(pcode::OpCode::Call);
                 in.meaning->add(pcode::OpCode::Return, {}, {pcode::constant(0, 1)});
-                tails.insert(uint32_t(at.getOffset()));
+                tails.emplace(uint32_t(at.getOffset()), uint32_t(to_there.offset));
+            }
+        }
+        if (const uint32_t next = uint32_t(at.getOffset()) + in.length;
+            next != within && functions->contains(next) && goes_to(*in.meaning, next)) {
+            const bool ends = ends_with_a_call(*in.meaning) && !returning.contains(uint32_t(at.getOffset())) &&
+                              !returning.contains(uint32_t(in.meaning->ops().back().in[0].offset));
+            in.meaning = stopped_before(*in.meaning, next, ends);
+            if (!ends) {
+                tails.emplace(uint32_t(at.getOffset()), next);
             }
         }
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
@@ -437,12 +471,52 @@ class Translator : public ghidra::Translate {
 
     // The instructions that were asked for: flow is followed once, at the start of an analysis.
     mutable Code fetched;
-    mutable std::set<uint32_t> tails;  // those that jump to one of `functions`
+    mutable Jumps tails;  // to one of `functions`
     // where they are known to start
     mutable std::shared_ptr<const std::set<uint32_t>> functions = std::make_shared<std::set<uint32_t>>();
     mutable uint32_t within = 0;           // the one that is being looked at
+    // Functions that are known to return, and the instructions that call them through a pointer
+    mutable std::set<uint32_t> returning;
 
    private:
+    static bool goes_to(const pcode::Block& meaning, uint32_t next) {
+        const Fetched does = fetched_from(0, meaning, {}, 0);
+        return does.goes_on || std::ranges::contains(does.jumps, next);  // (a condition that is not met is a jump)
+    }
+    static bool ends_with_a_call(const pcode::Block& meaning) {
+        const std::span<const pcode::Op> ops = meaning.ops();
+        return !ops.empty() && (ops.back().code == pcode::OpCode::Call || ops.back().code == pcode::OpCode::CallInd);
+    }
+    // Of an instruction with another function at `next`, behind it, which it jumps to; or not, if it `ends` with a call
+    // (unless that is known to return, a compiler knew that it does not).
+    static pcode::Block stopped_before(const pcode::Block& meaning, uint32_t next, bool ends) {
+        const std::span<const pcode::Op> ops = meaning.ops();
+        const auto end = uint32_t(ops.size());
+        const uint32_t jump = end + (ends ? 1 : 0);
+        bool skips = false;
+        pcode::Block out;
+        for (uint32_t k = 0; k < end; k++) {
+            const pcode::Op& op = ops[k];
+            out.add(op.code, op.out, {});
+            for (size_t n = 0; n < op.inputs; n++) {
+                pcode::Varnode v = op.in.at(n);
+                if (n == 0 && op.code == pcode::OpCode::CBranch &&
+                    (v.space == pcode::Space::Ram ? v.offset == next : k + v.offset == end)) {
+                    v = pcode::constant(jump - k, 4);
+                    skips = true;
+                }
+                out.add_input(v);
+            }
+        }
+        if (ends) {
+            out.add(pcode::OpCode::Return, {}, {pcode::constant(0, 1)});
+        }
+        if (!ends || skips) {
+            out.add(pcode::OpCode::Call, {}, {{pcode::Space::Ram, 4, next}});
+            out.add(pcode::OpCode::Return, {}, {pcode::constant(0, 1)});
+        }
+        return out;
+    }
     Program::Instruction fetch(const ghidra::Address& at) const {
         Program::Instruction in = program_.instruction(uint32_t(at.getOffset()));
         if (in.length == 0) {
@@ -697,6 +771,70 @@ class UnreadPairs : public ghidra::Action {
     static constexpr const char* kGroup = "base";
 };
 
+// Ghidra may find that it took dead code away too early, and that it has to start again; but it goes on to the end
+// first. Not with this behind what finds it.
+class StartAgain : public ghidra::Action {
+   public:
+    struct Now {};  // is thrown
+
+    StartAgain() : Action(0, "startagain", kGroup) {}
+    Action* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new StartAgain : nullptr;
+    }
+    void reset(ghidra::Funcdata& f) override {
+        known_ = delays(f);
+        Action::reset(f);
+    }
+    ghidra::int4 apply(ghidra::Funcdata& f) override {
+        if (!f.isJumptableRecoveryOn() && delays(f) != known_) {
+            throw Now{};
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "base";
+
+    static int delays(ghidra::Funcdata& f) {
+        int out = 0;
+        for (int k = 0; k < f.getArch()->numSpaces(); k++) {
+            ghidra::AddrSpace* const space = f.getArch()->getSpace(k);
+            out += space != nullptr && f.getOverride().hasDeadcodeDelay(space) ? 1 : 0;
+        }
+        return out;
+    }
+
+    int known_ = 0;
+};
+
+// Two of Ghidra's rules can go on for ever: one makes a pointer into a variable of a sum, the other undoes it. After
+// many more rounds than any function takes (35, of 2,500), the one that undoes is told to stop.
+class NotForEver : public ghidra::Action {
+   public:
+    NotForEver() : Action(0, "notforever", kGroup) {}
+    Action* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new NotForEver : nullptr;
+    }
+    void reset(ghidra::Funcdata& f) override {
+        rounds_ = 0;
+        f.getArch()->allacts.getCurrent()->enableRule(kUndoes);
+        Action::reset(f);
+    }
+    ghidra::int4 apply(ghidra::Funcdata& f) override {
+        if (++rounds_ == kEnough) {
+            f.getArch()->allacts.getCurrent()->disableRule(kUndoes);
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "base";
+    static constexpr const char* kUndoes = "ptrsubundo";
+    static constexpr int kEnough = 100;
+
+    int rounds_ = 0;
+};
+
 // What a function saves on the stack for its caller is no variable of its own. Ghidra knows that of a register that is
 // saved whole. This is for half of a pair, and for a condition register whose bits are registers.
 class SavedParts : public ghidra::Action {
@@ -911,6 +1049,10 @@ class Machine : public ghidra::Architecture {
     int pointer_size() const { return program_.language().pointer_size; }
     TableBases::Found unnamed_tables;
 
+    // The analyses there are: for the C, and what Ghidra does to find where a jump goes, without prototypes and types.
+    static constexpr const char* kAll = "decompile";
+    static constexpr const char* kFlow = "flow";
+
     void printWarning(const std::string& message) const override { SPDLOG_WARN("decompiler: {}", message); }
 
     // What `parse` makes of C. A pointer in it is as wide as the addresses of the data space, says Ghidra; where the
@@ -973,9 +1115,14 @@ class Machine : public ghidra::Architecture {
         auto& group = dynamic_cast<ghidra::ActionGroup&>(*loop);
         group.addAction(new TableBases(program_.language().tables, unnamed_tables));
         group.addAction(new SavedParts);
+        group.addAction(new NotForEver);
         auto& actions = actions_of(group);
-        actions.insert(std::ranges::find(actions, "heritage", &ghidra::Action::getName), new UnreadPairs);
+        const auto heritage = actions.insert(std::ranges::find(actions, "heritage", &ghidra::Action::getName),
+                                             new UnreadPairs) + 1;
+        actions.insert(heritage + 1, new StartAgain);
         allacts.resetDefaults();
+        // (not under its own name: Ghidra goes through that one in the middle of this)
+        allacts.cloneGroup("jumptable", kFlow);
     }
 
     Program& program_;
@@ -1179,8 +1326,20 @@ void by_instruction(const Code& code, std::set<Reference>& references) {
     references = std::move(all);
 }
 
+// Not every warning is a doubt: this was told, and that is how it works.
+bool says_nothing(std::string_view warning) {
+    return warning == "WARNING: Subroutine does not return" ||
+           warning.starts_with("WARNING: Restarted to delay deadcode elimination");
+}
+
+// One that stops for another reason than that a call does not return may well.
+bool returns(const ghidra::Funcdata& f) {
+    return std::any_of(f.beginOp(ghidra::CPUI_RETURN), f.endOp(ghidra::CPUI_RETURN),
+                       [](const ghidra::PcodeOp* op) { return op->getHaltType() != ghidra::PcodeOp::noreturn; });
+}
+
 // The function's code, and what its instructions say of where it goes.
-void add_code(const Code& code, const std::set<uint32_t>& tails, std::set<Reference>& references, Function& out) {
+void add_code(const Code& code, const Jumps& tails, std::set<Reference>& references, Function& out) {
     // (not from its blocks: the decompiler joins and moves them)
     for (const auto& [at, instruction] : code) {
         const uint32_t length = instruction.length;
@@ -1200,7 +1359,7 @@ void add_code(const Code& code, const std::set<uint32_t>& tails, std::set<Refere
     std::map<uint32_t, bool> only_jumped_to;
     for (const Reference& r : references) {
         if (r.kind == Reference::Kind::Call) {
-            const bool jump = tails.contains(r.from);
+            const bool jump = tails.contains({r.from, r.to});
             only_jumped_to.try_emplace(r.to, jump).first->second &= jump;
         }
     }
@@ -1273,9 +1432,10 @@ struct Decompiler::Impl {
 
     ghidra::Varnode* find(ghidra::Funcdata& f, const Place& p);
     Place place_of(ghidra::Funcdata& f, ghidra::Symbol& symbol, ghidra::Varnode* v) const;
-    // The variables that analysis found, with the names given to them.
-    void locals(ghidra::Funcdata& f, uint32_t address, Function& out);
-    void analyse(ghidra::Funcdata& f);
+    // Gives the variables that analysis found the names that are for them.
+    void name_locals(ghidra::Funcdata& f, uint32_t address, Function& out);
+    void locals(ghidra::Funcdata& f, Function& out);
+    void analyse(ghidra::Funcdata& f, const char* how = Machine::kAll);
     std::vector<std::string> parameters(const ghidra::FuncProto& prototype);
     void expect(ghidra::FuncProto& prototype, const std::vector<std::string>& types);
     static void expect_nothing(ghidra::FuncProto& prototype);
@@ -1304,11 +1464,18 @@ struct Decompiler::Impl {
     std::set<const ghidra::Symbol*> declared;      // functions and data
 };
 
-void Decompiler::Impl::analyse(ghidra::Funcdata& f) {
-    ghidra::Action* const action = machine.allacts.getCurrent();
-    action->reset(f);
-    if (action->perform(f) < 0) {
-        throw std::runtime_error("decompiling: it stopped half way");
+void Decompiler::Impl::analyse(ghidra::Funcdata& f, const char* how) {
+    ghidra::Action* const action = machine.allacts.setCurrent(how);
+    for (bool done = false; !done;) {  // (once more for each address space, at most)
+        action->reset(f);
+        try {
+            if (action->perform(f) < 0) {
+                throw std::runtime_error("decompiling: it stopped half way");
+            }
+            done = true;
+        } catch (const StartAgain::Now&) {
+            machine.clearAnalysis(&f);
+        }
     }
 }
 
@@ -1493,6 +1660,7 @@ void Decompiler::Impl::check_overlap_warning(const ghidra::Funcdata& f) {
 
 void Decompiler::Impl::forget(ghidra::Funcdata& f) {
     machine.clearAnalysis(&f);
+    clear(f.getOverride());
     std::set<ghidra::Symbol*> found;
     for (auto it = globals().begin(); it != globals().end(); ++it) {
         ghidra::Symbol* const symbol = (*it)->getSymbol();
@@ -1535,7 +1703,7 @@ Place Decompiler::Impl::place_of(ghidra::Funcdata& f, ghidra::Symbol& symbol, gh
     return {"hash", hash.getHash(), uint32_t(hash.getAddress().getOffset()), v->getSize()};
 }
 
-void Decompiler::Impl::locals(ghidra::Funcdata& f, uint32_t address, Function& out) {
+void Decompiler::Impl::name_locals(ghidra::Funcdata& f, uint32_t address, Function& out) {
     for (const Named& n : named[address]) {
         ghidra::Varnode* const v = find(f, n.place);
         ghidra::Symbol* const symbol = v != nullptr ? symbol_of(v) : nullptr;
@@ -1545,6 +1713,9 @@ void Decompiler::Impl::locals(ghidra::Funcdata& f, uint32_t address, Function& o
             f.getScopeLocal()->renameSymbol(symbol, f.getScopeLocal()->makeNameUnique(n.name));
         }
     }
+}
+
+void Decompiler::Impl::locals(ghidra::Funcdata& f, Function& out) {
     std::map<ghidra::Symbol*, ghidra::Varnode*> found;
     for (auto it = f.beginLoc(); it != f.endLoc(); ++it) {
         ghidra::Symbol* const symbol = symbol_of(*it);
@@ -1552,13 +1723,18 @@ void Decompiler::Impl::locals(ghidra::Funcdata& f, uint32_t address, Function& o
             found.try_emplace(symbol, *it);
         }
     }
+    std::vector<const ghidra::Symbol*> variables;
     for (const auto& [symbol, v] : found) {
         const bool parameter = symbol->getCategory() == ghidra::Symbol::function_parameter;
         const Place place = place_of(f, *symbol, v);
         if (place.space != "hash" || place.offset != 0) {  // (a hash of 0: there is no telling it from others)
-            out.locals.push_back({symbol->getName(), type_name(*symbol->getType()), to_text(place), parameter,
-                                  holders(f, machine.fetched(), *symbol, language)});
+            out.locals.push_back({symbol->getName(), type_name(*symbol->getType()), to_text(place), parameter, {}});
+            variables.push_back(symbol);
         }
+    }
+    std::vector<std::vector<Holder>> held = holders(f, machine.fetched(), variables, language);
+    for (size_t k = 0; k < variables.size(); k++) {
+        out.locals[k].holders = std::move(held[k]);
     }
     std::ranges::sort(out.locals, {}, &Local::name);
 }
@@ -1831,6 +2007,7 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
                         Impl::expect_nothing(known->getFuncProto());
                     }
                     impl_->expect_kept(known->getFuncProto(), {});
+                    known->getFuncProto().setNoReturn(false);
                 }
             }
             impl_->forget(f);
@@ -1842,6 +2019,7 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
             }
         }
         const std::unique_ptr<Machine, decltype(leave)> leaving(&m, leave);
+        m.translator().returning.clear();
         for (const Callee& c : callees) {
             if (c.address == address) {
                 continue;  // it is analysed as if nothing was known of it
@@ -1851,12 +2029,20 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
                 impl_->expect(prototype, *c.parameters);
             }
             impl_->expect_kept(prototype, c.kept);
+            prototype.setNoReturn(c.returns == false);
+            if (c.returns == true) {
+                m.translator().returning.insert(c.address);
+                m.translator().returning.insert(c.called_from.begin(), c.called_from.end());
+            }
+            for (const uint32_t from : c.called_from) {
+                f.getOverride().insertDeindirect(impl_->at(from), impl_->at(c.address));
+            }
         }
         m.fetched().clear();
         m.translator().tails.clear();
         m.translator().within = address;
         m.unnamed_tables.clear();
-        impl_->analyse(f);
+        impl_->analyse(f, extent == Extent::Calls ? Machine::kFlow : Machine::kAll);
         std::set<Reference> references = impl_->called_through_constants(f);
         if (extent == Extent::Calls) {
             Function out;
@@ -1869,6 +2055,8 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
             if (!references.empty()) {
                 return out;
             }
+            m.clearAnalysis(&f);
+            impl_->analyse(f);
         }
         references.clear();
         if (impl_->add_functions(f)) {
@@ -1881,9 +2069,10 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
         }
         impl_->check_overlap_warning(f);
         Function out;
-        impl_->locals(f, address, out);
+        impl_->name_locals(f, address, out);
         out.parameters = impl_->parameters(f.getFuncProto());
         out.kept = impl_->kept();
+        out.returns = returns(f);
 
         std::set<uint32_t> constants;
         Places places;
@@ -1901,7 +2090,8 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
         by_instruction(m.fetched(), references);
         out.references.assign(references.begin(), references.end());
         for (auto it = m.commentdb->beginComment(f.getAddress()); it != m.commentdb->endComment(f.getAddress()); ++it) {
-            if (((*it)->getType() & (ghidra::Comment::warning | ghidra::Comment::warningheader)) != 0) {
+            if (((*it)->getType() & (ghidra::Comment::warning | ghidra::Comment::warningheader)) != 0 &&
+                !says_nothing((*it)->getText())) {
                 out.warnings.push_back((*it)->getText());
             }
         }
@@ -1909,6 +2099,7 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
         if (extent != Extent::All) {
             return out;
         }
+        impl_->locals(f, out);
         std::ostringstream os;
         m.print->setOutputStream(&os);
         impl_->lines->start();

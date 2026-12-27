@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "common/pcode.h"
@@ -49,5 +51,6 @@ struct Fetched {
 Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched::Bytes& stack, int32_t pushed_by_call);
 
 using Code = std::map<uint32_t, Fetched>;  // by address
+using Jumps = std::set<std::pair<uint32_t, uint32_t>>;  // from, to
 
 }  // namespace sim::decompile

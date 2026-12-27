@@ -99,6 +99,9 @@ Ways ways_through(ghidra::Funcdata& f, const Code& code) {
 // where ways meet, `join` makes one of two.
 template <class Known, class After, class Join>
 std::map<uint32_t, Known> follow(const Ways& ways, uint32_t entry, Known at_entry, After&& after, Join&& join) {
+    if (!ways.contains(entry)) {  // there is no code
+        return {};
+    }
     std::map<uint32_t, Known> known{{entry, at_entry}};
     std::set<uint32_t> work{entry};
     while (!work.empty()) {
@@ -447,23 +450,45 @@ std::vector<Statement> statements(ghidra::Funcdata& f, const Code& code, const s
 
 // ---------------------------------------------------------------------------------- where variables are
 
-std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra::Symbol& variable, const Language& language) {
-    std::vector<Holder> out;
-    const Ways ways = ways_through(f, code);
-    const auto entry = uint32_t(f.getAddress().getOffset());
+namespace {
+// What the variables of one function have in common.
+struct Around {
+    const Code& code;
+    const Language& language;
+    uint32_t entry;
+    Ways ways;
+    Finder finder;
+    std::map<uint32_t, std::optional<int32_t>> moved;  // before an instruction: the stack pointer, from the start
+    std::map<const ghidra::Symbol*, std::vector<const ghidra::Varnode*>> values;
 
-    // A place in the stack: that far from where the stack pointer was at the start.
-    const ghidra::SymbolEntry* const first = variable.numEntries() > 0 ? variable.getMapEntry(0) : nullptr;
-    const auto* const mapped = first != nullptr && !first->isDynamic() && !first->isConflict()
-                                   ? static_cast<const ghidra::MapEntry*>(first) : nullptr;
-    if (mapped != nullptr && mapped->getAddr().getSpace()->getType() == ghidra::IPTR_SPACEBASE) {
-        const auto moved = follow(
+    Around(ghidra::Funcdata& f, const Code& all, const Language& l)
+        : code(all), language(l), entry(uint32_t(f.getAddress().getOffset())), ways(ways_through(f, all)),
+          finder(f, all) {
+        moved = follow(
             ways, entry, std::optional<int32_t>(0),
             [&](uint32_t at, std::optional<int32_t> by) {
                 const auto more = code.at(at).moves_stack;
                 return by && more ? std::optional(*by + *more) : std::nullopt;
             },
             [](std::optional<int32_t> a, std::optional<int32_t> b) { return a == b ? a : std::nullopt; });
+        for (auto it = f.beginLoc(); it != f.endLoc(); ++it) {
+            const ghidra::Varnode* const v = *it;
+            if (!v->isFree() && !v->isAnnotation() && !v->isConstant() && v->getHigh()->getSymbol() != nullptr) {
+                values[v->getHigh()->getSymbol()].push_back(v);
+            }
+        }
+    }
+};
+
+std::vector<Holder> holders_of(const ghidra::Symbol& variable, const Around& around) {
+    std::vector<Holder> out;
+    const auto& [code, language, entry, ways, finder, moved, values] = around;
+
+    // A place in the stack: that far from where the stack pointer was at the start.
+    const ghidra::SymbolEntry* const first = variable.numEntries() > 0 ? variable.getMapEntry(0) : nullptr;
+    const auto* const mapped = first != nullptr && !first->isDynamic() && !first->isConflict()
+                                   ? static_cast<const ghidra::MapEntry*>(first) : nullptr;
+    if (mapped != nullptr && mapped->getAddr().getSpace()->getType() == ghidra::IPTR_SPACEBASE) {
         std::map<int32_t, std::vector<Range>> by_offset;
         for (const auto& [at, by] : moved) {
             if (by) {
@@ -481,7 +506,6 @@ std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra:
     // (The decompiler knows how long it uses a variable, which can be longer than its register keeps it, and drops the
     // copies that the code makes.)
     const auto size = uint32_t(variable.getType()->getSize());
-    const Finder finder(f, code);
     struct Given {
         bool changes = false;  // it has another value from here, wherever that is
         uint32_t order = 0;
@@ -490,11 +514,10 @@ std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra:
     std::map<uint32_t, Given> given;  // by an instruction
     std::map<uint32_t, Held> met;     // where ways meet, before an instruction
     Held at_entry;
-    for (auto it = f.beginLoc(); it != f.endLoc(); ++it) {
-        const ghidra::Varnode& v = **it;
-        if (v.isFree() || v.isAnnotation() || v.isConstant() || v.getHigh()->getSymbol() != &variable) {
-            continue;
-        }
+    const auto its = values.find(&variable);
+    const auto found = its != values.end() ? std::span(its->second) : std::span<const ghidra::Varnode* const>();
+    for (const ghidra::Varnode* const value : found) {
+        const ghidra::Varnode& v = *value;
         const bool whole = v.getHigh()->getSymbolOffset() <= 0 && uint32_t(v.getSize()) == size;
         const Held held = whole ? finder.after(v) : Held{};
         if (v.isInput()) {
@@ -555,6 +578,17 @@ std::vector<Holder> holders(ghidra::Funcdata& f, const Code& code, const ghidra:
     }
     for (auto& [names, ranges] : by_registers) {
         out.push_back({std::move(ranges), names, "", 0});
+    }
+    return out;
+}
+}  // namespace
+
+std::vector<std::vector<Holder>> holders(ghidra::Funcdata& f, const Code& code,
+                                         std::span<const ghidra::Symbol* const> variables, const Language& language) {
+    const Around around(f, code, language);
+    std::vector<std::vector<Holder>> out;
+    for (const ghidra::Symbol* const variable : variables) {
+        out.push_back(holders_of(*variable, around));
     }
     return out;
 }

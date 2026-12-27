@@ -47,6 +47,9 @@ struct Convention {
     std::string_view name;  // as a prototype gives it: "library float f(float a)"
     std::span<const std::string_view> arguments;
     std::span<const RegisterPair> long_arguments;
+    // Of a float and of a double, if there are registers for those alone: one of the latter may be two of the former.
+    std::span<const std::string_view> float_arguments{};
+    std::span<const std::string_view> double_arguments{};
     // How many ints of the stack follow the last register as if they were registers too, so that a long can have its low
     // half there and its high half on the stack. Zero if such a long is all on the stack.
     uint8_t stack_words = 0;
@@ -58,6 +61,8 @@ struct Convention {
     uint8_t pushed_by_call = 0;
     std::string_view result;
     RegisterPair long_result{};  // empty: none in registers
+    std::string_view float_result{};
+    std::string_view double_result{};
     std::span<const std::string_view> preserved;
     std::span<const std::string_view> clobbered;
 };
@@ -129,6 +134,11 @@ constexpr bool names_registers_only(const Language& l) {
         const bool long_result = c.long_result.high.empty() ? c.long_result.low.empty()
                                                             : known(c.long_result.high) && known(c.long_result.low);
         if (!all_known(c.arguments) || !all_known(c.preserved) || !all_known(c.clobbered) || !known(c.result) || !long_result) {
+            return false;
+        }
+        const bool floats = c.float_arguments.empty() ? c.float_result.empty() && c.double_result.empty()
+                                                      : known(c.float_result) && known(c.double_result);
+        if (!floats || !all_known(c.float_arguments) || !all_known(c.double_arguments)) {
             return false;
         }
     }
