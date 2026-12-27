@@ -214,10 +214,12 @@ Insn synchronization(uint32_t w) {
         in.rm = byte(w, 3, 0);  // stores: Rt
     }
     // The doubleword forms take Rt and Rt+1 (ra), as Thumb names explicitly.
-    if (in.op == Op::Ldrexd) {
-        in.ra = byte(in.rd + 1u);
-    } else if (in.op == Op::Strexd) {
-        in.ra = byte(in.rm + 1u);
+    if (in.op == Op::Ldrexd || in.op == Op::Strexd) {
+        const uint8_t first = in.op == Op::Ldrexd ? in.rd : in.rm;
+        if ((first & 1) != 0) {
+            return detail::undefined(w);  // UNPREDICTABLE, and after r15 there is no other
+        }
+        in.ra = byte(first + 1u);
     }
     return in;
 }

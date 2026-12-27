@@ -11,7 +11,8 @@
 //   add(a, b), subtract(a, b), step(a, number), multiply(a, b)
 //   add(a, b, carry), subtract(a, b, no_borrow)  Sum; the second is a - b - 1 + no_borrow
 //   carried(a, b, r), no_borrow(a, b)            of r = a + b, of a - b
-//   sum_overflows(a, b, r), difference_overflows(a, b, r)
+//   sum_overflows(a, b), difference_overflows(a, b)          of a + b, of a - b
+//   sum_overflows(a, b, r), difference_overflows(a, b, r)    where a carry went into r
 //   both_bits, either_bit, one_bit(a, b)         and, or, xor
 //   complement(a), extended<S>(a)                (its S low bytes, with their sign)
 //   shift_left(a, n), shift_right(a, n), shift_algebraic(a, n)     n a Value: more than 31 leaves zero, or the sign
@@ -24,9 +25,11 @@
 //   long_sum(a, b), long_difference(a, b), low(l), middle(l), high(l)       (middle: from bit 16)
 //   fits(l)                                      whether the low word, with its sign, is all of it
 //   known(bool), either(f, g), both(f, g), is(f, bool), choose(f, g, h)     flags; the last is f ? g : h
+//   same(f, g)
 //   less<kSigned>(a, b), equal(a, b), zero(a), negative(a), bit(a, n)
 //   sets_flags(in)                               a bool: 16-bit Thumb instructions do not in an IT block
-//   carry(), set_carry(f), set_overflow(f), set_nz(r), set_nz_long(l)
+//   minus(), nought(), carry(), overflow()       N, Z, C and V
+//   set_carry(f), set_overflow(f), set_nz(r), set_nz_long(l)
 //   note_saturation(f)                           Q, which stays set
 //   greater_or_equal(k), set_greater_or_equal(k, f)      GE's four
 //   aligned<S>(ea, write)                        faults if it is not, where that is asked for (SCTLR.A)
@@ -99,7 +102,29 @@ constexpr uint32_t pc_read(uint32_t pc, bool thumb) {
     return pc + (thumb ? 4 : 8);
 }
 
+// "Always", or the unconditional space.
+constexpr bool is_always(uint32_t cond) {
+    return cond >= 14;
+}
+
 namespace semantics {
+
+// Whether an instruction with this condition is to be done; not for "always".
+template <class D>
+[[gnu::always_inline]] constexpr auto condition(D&& d, uint32_t cond) {
+    const bool holds = (cond & 1) == 0;
+    switch (cond >> 1) {
+        case 0: return d.is(d.nought(), holds);
+        case 1: return d.is(d.carry(), holds);
+        case 2: return d.is(d.minus(), holds);
+        case 3: return d.is(d.overflow(), holds);
+        case 4: return d.is(d.both(d.carry(), d.is(d.nought(), false)), holds);
+        case 5: return d.is(d.same(d.minus(), d.overflow()), holds);
+        case 6: return d.is(d.both(d.is(d.nought(), false), d.same(d.minus(), d.overflow())), holds);
+        default: break;
+    }
+    return d.known(true);
+}
 
 // A register as an operand, the PC included.
 template <class D>
@@ -219,13 +244,13 @@ template <class D>
 [[gnu::always_inline]] constexpr void sum_flags(D& d, const auto& a, const auto& b, const auto& r) {
     d.set_nz(r);
     d.set_carry(d.carried(a, b, r));
-    d.set_overflow(d.sum_overflows(a, b, r));
+    d.set_overflow(d.sum_overflows(a, b));
 }
 template <class D>
 [[gnu::always_inline]] constexpr void difference_flags(D& d, const auto& a, const auto& b, const auto& r) {
     d.set_nz(r);
     d.set_carry(d.no_borrow(a, b));
-    d.set_overflow(d.difference_overflows(a, b, r));
+    d.set_overflow(d.difference_overflows(a, b));
 }
 template <class D>
 [[gnu::always_inline]] constexpr bool subtract(D& d, const Insn& in, const auto& a, const auto& b) {
@@ -298,9 +323,8 @@ template <class D>
 template <class D>
 [[gnu::always_inline]] constexpr bool accumulate_noting(D& d, const Insn& in, const auto& a) {
     const auto b = d.gpr(in.ra);
-    const auto r = d.add(a, b);
-    d.note_saturation(d.sum_overflows(a, b, r));
-    return to_rd(d, in, r);
+    d.note_saturation(d.sum_overflows(a, b));
+    return to_rd(d, in, d.add(a, b));
 }
 template <class D>
 [[gnu::always_inline]] constexpr bool most_significant(D& d, const Insn& in, const auto& wide) {
@@ -313,16 +337,16 @@ template <class D>
 template <bool kPlus, class D>
 [[gnu::always_inline]] constexpr bool saturating(D& d, const Insn& in, const auto& a, const auto& b) {
     if constexpr (kPlus) {
-        d.note_saturation(d.sum_overflows(a, b, d.add(a, b)));
+        d.note_saturation(d.sum_overflows(a, b));
         return to_rd(d, in, d.saturated_sum(a, b));
     } else {
-        d.note_saturation(d.difference_overflows(a, b, d.subtract(a, b)));
+        d.note_saturation(d.difference_overflows(a, b));
         return to_rd(d, in, d.saturated_difference(a, b));
     }
 }
 template <class D>
 [[gnu::always_inline]] constexpr auto doubled(D& d, const auto& v) {
-    d.note_saturation(d.sum_overflows(v, v, d.add(v, v)));
+    d.note_saturation(d.sum_overflows(v, v));
     return d.saturated_sum(v, v);
 }
 template <bool kSigned, class D>

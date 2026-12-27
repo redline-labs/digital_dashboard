@@ -1,4 +1,4 @@
-// The core around its instructions: the condition codes, writes of the PC and the CPSR, the exceptions, CP15 and the
+// The core around its instructions: writes of the PC and the CPSR, the exceptions, CP15 and the
 // gate before the VFP. Everything is a template over the environment (cpu.h says what that provides).
 #pragma once
 
@@ -20,25 +20,6 @@ inline sim::model_gap::Once<4096> cp15_write;
 }  // namespace detail_gap
 
 // ------------------------------------------------------------------------------------------------- helpers
-
-inline bool condition_passed(uint32_t cpsr, uint32_t cond) {
-    const bool n = (cpsr & kCpsrN) != 0;
-    const bool z = (cpsr & kCpsrZ) != 0;
-    const bool c = (cpsr & kCpsrC) != 0;
-    const bool v = (cpsr & kCpsrV) != 0;
-    bool r = true;
-    switch (cond >> 1) {
-        case 0: r = z; break;
-        case 1: r = c; break;
-        case 2: r = n; break;
-        case 3: r = v; break;
-        case 4: r = c && !z; break;
-        case 5: r = n == v; break;
-        case 6: r = !z && n == v; break;
-        default: return true;  // AL, and the unconditional space
-    }
-    return (cond & 1) ? !r : r;
-}
 
 inline uint32_t neg32(uint32_t v) {
     return v ^ 0x80000000u;

@@ -701,6 +701,9 @@ TEST(decoders_survive_every_kind_of_word) {
         // Register numbers stay in range whatever the word, so an executor never indexes out of its files.
         CHECK(a.rd < 32 && a.rn < 32 && a.rm < 32 && a.ra < 32);
         CHECK(t.rd < 32 && t.rn < 32 && t.rm < 32 && t.ra < 32);
+        for (const Insn& in : {a, t}) {  // (and the core has sixteen)
+            CHECK(!has_shared_semantics(in) || (in.rd < 16 && in.rn < 16 && in.rm < 16 && in.ra < 16));
+        }
     }
     CHECK(thumb32 > 0);
 }

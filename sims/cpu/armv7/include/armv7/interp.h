@@ -13,6 +13,21 @@
 
 namespace sim::armv7 {
 
+[[gnu::always_inline]] constexpr bool condition_passed(uint32_t cpsr, uint32_t cond) {
+    struct Flags {
+        uint32_t cpsr;
+        constexpr bool minus() const { return (cpsr & kCpsrN) != 0; }
+        constexpr bool nought() const { return (cpsr & kCpsrZ) != 0; }
+        constexpr bool carry() const { return (cpsr & kCpsrC) != 0; }
+        constexpr bool overflow() const { return (cpsr & kCpsrV) != 0; }
+        static constexpr bool known(bool f) { return f; }
+        static constexpr bool is(bool f, bool what) { return f == what; }
+        static constexpr bool same(bool f, bool g) { return f == g; }
+        static constexpr bool both(bool f, bool g) { return f && g; }
+    };
+    return is_always(cond) || semantics::condition(Flags{cpsr}, cond);
+}
+
 template <class Env>
 struct Interp {
     CpuState& s;  // with the PC already past the instruction
@@ -50,6 +65,8 @@ struct Interp {
     }
     static constexpr bool carried(uint32_t a, uint32_t, uint32_t r) { return r < a; }
     static constexpr bool no_borrow(uint32_t a, uint32_t b) { return a >= b; }
+    static constexpr bool sum_overflows(uint32_t a, uint32_t b) { return sum_overflows(a, b, a + b); }
+    static constexpr bool difference_overflows(uint32_t a, uint32_t b) { return difference_overflows(a, b, a - b); }
     static constexpr bool sum_overflows(uint32_t a, uint32_t b, uint32_t r) { return negative((a ^ r) & (b ^ r)); }
     static constexpr bool difference_overflows(uint32_t a, uint32_t b, uint32_t r) {
         return negative((a ^ b) & (a ^ r));
