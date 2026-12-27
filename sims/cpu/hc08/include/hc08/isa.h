@@ -153,7 +153,7 @@ struct Insn {
     uint8_t b[3] = {0, 0, 0};
 
     // the 16-bit operand of an Ext / Ix2 / Sp2 / Imm16 form
-    uint16_t word() const {
+    constexpr uint16_t word() const {
         return uint16_t((uint16_t(b[0]) << 8) | b[1]);
     }
 };
@@ -330,7 +330,7 @@ inline constexpr std::array<OpInfo, 256> kOpcodes9E = isa_detail::make_page9e();
 
 // The instruction at `pc`: `fetch(addr)` reads a code byte.
 template <class Fetch>
-[[gnu::always_inline]] inline Insn decode(uint16_t pc, Fetch&& fetch) {
+[[gnu::always_inline]] constexpr Insn decode(uint16_t pc, Fetch&& fetch) {
     const uint8_t opcode = fetch(pc);
     const bool prefixed = opcode == 0x9E;
     const uint8_t second = prefixed ? fetch(uint16_t(pc + 1)) : 0;

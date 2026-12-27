@@ -1,10 +1,12 @@
 #include "hc08/image.h"
 
 #include <algorithm>
+#include <array>
 #include <sstream>
 #include <stdexcept>
 
 #include "common/files.h"
+#include "common/sha256.h"
 
 namespace sim::hc08 {
 
@@ -140,6 +142,17 @@ Image parse_srec(const std::string& text, const std::string& origin) {
 
 Image load_srec_file(const std::string& path) {
     return parse_srec(common::read_text_file(path), path);
+}
+
+std::string firmware_hash(const Image& image) {
+    common::Sha256 hash;
+    for (const ImageSegment& s : image.segments) {
+        for (size_t k = 0; k < s.bytes.size(); k++) {
+            const auto address = uint32_t(s.address + k);  // (with each byte, so that it is the same however the file is cut)
+            hash.add(std::array{uint8_t(address >> 8), uint8_t(address), s.bytes[k]});
+        }
+    }
+    return hash.hex();
 }
 
 void load_image(MemoryMap& mem, const Image& image) {

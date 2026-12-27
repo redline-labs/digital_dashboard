@@ -29,6 +29,11 @@ target_link_libraries(hc08
 add_library(hc08_debug STATIC src/target.cpp)
 target_link_libraries(hc08_debug PUBLIC hc08 sim_common_debug)
 
+# The core as the decompiler sees it: its instructions as P-code and its compiler's conventions. Apart from the core, so
+# that a simulator that only runs does not carry Ghidra.
+add_library(hc08_decompile STATIC src/program.cpp)
+target_link_libraries(hc08_decompile PUBLIC hc08 sim_decompile)
+
 # ---------------------------------------------------------------------- tests
 
 # The ISA, the three engines, the machine, images and the JIT, without any
@@ -39,9 +44,18 @@ add_executable(hc08_test_core
     tests/test_machine.cpp
     tests/test_image.cpp
     tests/test_jit.cpp
+    tests/test_semantics.cpp
 )
 target_link_libraries(hc08_test_core PRIVATE hc08 mctest)
 add_project_test(TARGET hc08_test_core LABELS hc08 unit)
+
+add_executable(hc08_test_fuse tests/test_fuse.cpp)
+target_link_libraries(hc08_test_fuse PRIVATE hc08 mctest)
+add_project_test(TARGET hc08_test_fuse LABELS hc08 unit)
+
+add_executable(hc08_test_decompile tests/test_decompile.cpp)
+target_link_libraries(hc08_test_decompile PRIVATE hc08_decompile mctest)
+add_project_test(TARGET hc08_test_decompile LABELS hc08 unit)
 
 # Random instruction sequences on two engines, compared after every step. The
 # third run is an engine broken on purpose, which must be caught: a checker that

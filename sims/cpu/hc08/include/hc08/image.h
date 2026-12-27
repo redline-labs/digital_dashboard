@@ -28,6 +28,9 @@ struct Image {
 Image parse_srec(const std::string& text, const std::string& origin = "<text>");
 Image load_srec_file(const std::string& path);
 
+// SHA-256 of the segments and where they go, hex: which firmware this is.
+std::string firmware_hash(const Image& image);
+
 // Copies every segment into storage (flash or ROM bytes; device windows are refused).
 void load_image(MemoryMap& mem, const Image& image);
 

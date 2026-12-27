@@ -16,7 +16,7 @@ namespace sim::hc08 {
 }
 
 // Sign-extend a byte (branch offsets, AIS/AIX operands).
-[[gnu::always_inline]] inline int16_t sext8(uint8_t value) {
+[[gnu::always_inline]] constexpr int16_t sext8(uint8_t value) {
     return int16_t(int8_t(value));
 }
 

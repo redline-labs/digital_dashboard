@@ -1,11 +1,9 @@
 // The translator: a run of decoded CPU08 instructions (a block of the decode cache) to host code, through the
 // host-neutral BlockAssembler.
 //
-// Each instruction gets a native form (loads, stores, ALU, read-modify-write, branches, the stack, the 16-bit index
-// operations, MOV, CBEQ, DBNZ, BRSET/BRCLR/BSET/BCLR, MUL) or a call to the step helper, which runs it through the
-// interpreter's execute_insn (DIV, DAA, NSA, RTI, SWI, TAP, TPA, CLI, SEI, RSP, STOP, WAIT, illegal opcodes). The
-// semantics of the native forms are the interpreter's, flag for flag; hc08_engine_diff --engine-diff --engine jit holds them
-// to it.
+// What an instruction does is semantics.h's, as nodes (src/jit/expressions.h) that become host code. The step helper runs
+// the rest through the interpreter: DIV, TAP, RTI, SWI, STOP, WAIT, illegal opcodes, and a CLI that ends its block.
+// hc08_engine_diff --engine jit holds it all to the interpreter.
 //
 // A block ends at the first control-flow instruction, at a helper that can end it (anything but the plain ones), at
 // 32 instructions, or before an instruction that starts in the next 256-byte page.

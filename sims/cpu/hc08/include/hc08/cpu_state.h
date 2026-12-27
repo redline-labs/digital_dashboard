@@ -35,27 +35,27 @@ struct CpuState {
     // A breakpoint at this pc is passed once (the resume of a stop at a breakpoint).
     int32_t skip_watch_pc = -1;
 
-    uint8_t h() const {
+    constexpr uint8_t h() const {
         return uint8_t(hx >> 8);
     }
 
-    uint8_t x() const {
+    constexpr uint8_t x() const {
         return uint8_t(hx);
     }
 
-    void set_h(uint8_t value) {
+    constexpr void set_h(uint8_t value) {
         hx = uint16_t((uint16_t(value) << 8) | (hx & 0xFF));
     }
 
-    void set_x(uint8_t value) {
+    constexpr void set_x(uint8_t value) {
         hx = uint16_t((hx & 0xFF00) | value);
     }
 
-    bool flag(uint8_t mask) const {
+    constexpr bool flag(uint8_t mask) const {
         return (ccr & mask) != 0;
     }
 
-    void set_flag(uint8_t mask, bool on) {
+    constexpr void set_flag(uint8_t mask, bool on) {
         ccr = uint8_t(on ? (ccr | mask) : (ccr & ~mask));
     }
 };
