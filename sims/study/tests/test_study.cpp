@@ -48,7 +48,14 @@ constexpr uint32_t kCounts = 0xC0'1130;   // by nothing that is known; it has R7
 constexpr uint32_t kLoses = 0xC0'1140;    // likewise
 constexpr uint32_t kBetween = 0xC0'1150;  // by that
 constexpr uint32_t kChanges = 0xC0'1160;  // by the one between
+constexpr uint32_t kLeaps = 0xC0'1170;    // by nothing that is known
+constexpr uint32_t kCalls = 0xC0'1180;    // likewise
+constexpr uint32_t kLanding = 0xC0'1190;  // by that, and the one before jumps to it
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
+    // MOV R8, #3; JMPS landing
+    {kLeaps, {0x38E0, 0xC0FA, 0x1190}},
+    {kCalls, {0xC0DA, 0x1190, 0x00DB}},         // CALLS landing; RETS
+    {kLanding, {0xF8F6, 0x8866, 0x54E0, 0x00DB}},  // MOV 8866h, R8; MOV R4, #5; RETS
     // MOV R8, 885Ch; CALLS helper; MOV 8866h, R4; RETS
     {kTask, {0xF8F2, 0x885C, 0xC0DA, 0x1020, 0xF4F6, 0x8866, 0x00DB}},
     // MOV R4, F0C0h; ADD R4, R8; RETS
@@ -230,6 +237,25 @@ TEST(a_function_that_calls_itself) {
     const std::string c = s.c("ring");
     says(c, "param_1 + -1");
     CHECK_EQ(s.c("ring"), c);
+}
+
+TEST(a_jump_to_a_function_that_is_found_later) {
+    Fixture s;
+    s.annotate({{"kind", "function"}, {"at", "C01170"}, {"name", "leaps"}});
+    const std::string alone = s.c("leaps");
+    silent(alone, "func_0x00c01190");
+    s.annotate({{"kind", "function"}, {"at", "C01180"}, {"name", "calls"}});
+    const std::string knows = s.c("leaps");
+    says(knows, "func_0x00c01190(3)");
+    CHECK_EQ(s("function", {{"at", "C01190"}})["called_by"].size(), 2U);
+    // the same to one that comes to it with all of it said
+    CHECK_EQ(Session(s.directory / "a.db").c("leaps"), knows);
+    // nor does it forget over a change that is about something else
+    s.annotate(kNameInput);
+    CHECK_EQ(s.c("leaps"), knows);
+    s("undo", {{"change", 2}, {"author", "tester"}});
+    CHECK_EQ(s.c("leaps"), alone);
+    CHECK_EQ(Session(s.directory / "a.db").c("leaps"), alone);
 }
 
 TEST(what_a_register_holds_after_a_call) {

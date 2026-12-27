@@ -5,6 +5,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -327,6 +328,35 @@ TEST(calls_through_a_pointer) {
     }, is("int32_t f(int32_t (*of)(int32_t), int32_t a)"));
     says(c, "=(*of)(a);");
     says(c, "+1;");
+}
+
+TEST(a_jump_to_a_function_is_a_call) {
+    const auto with = [](const std::string& f, const std::string& g, std::set<uint32_t> functions) {
+        return [=](decompile::Decompiler& d) {
+            is(f, g)(d);
+            d.expect_functions(functions);
+        };
+    };
+    const Code jumps{0x38600005, 0x480007FC};  // li 3,5; b g
+    const std::string one = "int32_t f(void)";
+    const std::string other = "int32_t g(int32_t a)";
+    says(c_of(jumps, with(one, other, {kAt, kOther})), "iVar1=g(5);returniVar1;");
+    const decompile::Function known = function_of(jumps, with(one, other, {kAt, kOther}));
+    CHECK(known.jumps.empty());
+    CHECK(std::ranges::any_of(known.references, [](const decompile::Reference& r) {
+        return r.kind == decompile::Reference::Kind::Call && r.to == kOther;
+    }));
+    // until it is known to be one, it is more of the same function, which says where it went
+    const decompile::Function unknown = function_of(jumps, with(one, other, {kAt}));
+    says(unknown.c, "return5;");
+    CHECK(std::ranges::contains(unknown.jumps, kOther));
+    // back to the start is a loop
+    const std::string c = c_of({
+        0x2C030000, 0x41810008, 0x4E800020,  // cmpwi 3,0; bgt 1f; blr
+        0x3863FFFF, 0x4BFFFFF0,              // 1: addi 3,3,-1; b f
+    }, with("int32_t f(int32_t a)", other, {kAt, kOther}));
+    does_not_say(c, "returnf(");
+    CHECK(c.contains("for(") || c.contains("while("));
 }
 
 TEST(a_system_call_gives_a_result) {

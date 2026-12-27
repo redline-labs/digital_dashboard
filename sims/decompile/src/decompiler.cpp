@@ -386,12 +386,20 @@ class Translator : public ghidra::Translate {
         return ghidra::int4(fetch(at).length);
     }
     ghidra::int4 oneInstruction(ghidra::PcodeEmit& to, const ghidra::Address& at) const override {
-        const Program::Instruction in = fetch(at);
+        Program::Instruction in = fetch(at);
         if (!in.meaning) {
             Fetched& unknown = fetched[uint32_t(at.getOffset())] = {};
             unknown.length = in.length;
             unknown.goes_on = false;
             throw ghidra::UnimplError("not described: " + in.text, ghidra::int4(in.length));
+        }
+        if (const auto ops = in.meaning->ops(); !ops.empty() && ops.back().code == pcode::OpCode::Branch) {
+            const pcode::Varnode to_there = ops.back().in[0];
+            if (to_there.space == pcode::Space::Ram && to_there.offset != within &&
+                functions.contains(static_cast<uint32_t>(to_there.offset))) {
+                in.meaning->change_last(pcode::OpCode::Call);
+                in.meaning->add(pcode::OpCode::Return, {}, {pcode::constant(0, 1)});
+            }
         }
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
         ghidra::AddrSpace* const registers = getSpaceByName(kRegister);
@@ -419,6 +427,8 @@ class Translator : public ghidra::Translate {
 
     // The instructions that were asked for: flow is followed once, at the start of an analysis.
     mutable Code fetched;
+    mutable std::set<uint32_t> functions;  // where they are known to start
+    mutable uint32_t within = 0;           // the one that is being looked at
 
    private:
     Program::Instruction fetch(const ghidra::Address& at) const {
@@ -857,7 +867,8 @@ class Machine : public ghidra::Architecture {
    public:
     explicit Machine(Program& program) : program_(program) { archid = str(program.language().name); }
 
-    Code& fetched() { return static_cast<const Translator&>(*translate).fetched; }
+    const Translator& translator() const { return static_cast<const Translator&>(*translate); }
+    Code& fetched() { return translator().fetched; }
     int pointer_size() const { return program_.language().pointer_size; }
     TableBases::Found unnamed_tables;
 
@@ -1498,6 +1509,10 @@ void Decompiler::expect_parameters(uint32_t address, const std::vector<std::stri
     });
 }
 
+void Decompiler::expect_functions(std::set<uint32_t> at) {
+    impl_->machine.translator().functions = std::move(at);
+}
+
 void Decompiler::expect_kept(uint32_t address, const std::vector<std::string>& registers) {
     guarded("expecting registers to be kept", [&] {
         impl_->expect_kept(impl_->function(address).getFuncProto(), registers);
@@ -1651,6 +1666,7 @@ Function Decompiler::decompile(uint32_t address) {
         };
         const std::unique_ptr<Machine, decltype(leave)> leaving(&m, leave);
         m.fetched().clear();
+        m.translator().within = address;
         m.unnamed_tables.clear();
         impl_->analyse(f);
         if (impl_->add_pointed_to(f)) {
@@ -1671,6 +1687,7 @@ Function Decompiler::decompile(uint32_t address) {
         // (not from its blocks: the decompiler joins and moves them)
         for (const auto& [at, instruction] : m.fetched()) {
             const uint32_t length = instruction.length;
+            out.jumps.insert(out.jumps.end(), instruction.jumps.begin(), instruction.jumps.end());
             if (!out.code.empty() && out.code.back().last + 1 == at) {
                 out.code.back().last = at + length - 1;
             } else {

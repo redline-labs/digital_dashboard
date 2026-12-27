@@ -60,6 +60,7 @@ class Study {
         std::vector<std::string> warnings;
         std::vector<std::string> not_found;
         std::vector<std::string> parameters;  // found in its code
+        std::vector<uint32_t> jumps;
         std::vector<std::string> kept;        // registers that it leaves alone; once settled, those it calls as well
         std::string error;                    // it could not be decompiled
         bool settled = false;  // done with what the functions it calls were found to take
@@ -127,6 +128,7 @@ class Study {
     std::unique_ptr<decompile::Decompiler> decompiler_;
     std::unique_ptr<decompile::Decompiler> checked_;  // of a change that is about to be committed
 
+    std::set<uint32_t> functions_;  // that the analyses know of (expect_functions)
     std::map<uint32_t, Analysis> analyses_;
     bool complete_ = false;  // every function that can be found is in analyses_
 };

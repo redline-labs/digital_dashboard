@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -78,6 +79,7 @@ struct Function {
     // at). Empty if it calls through a pointer.
     std::vector<std::string> kept;
     std::vector<std::string> warnings;   // the decompiler's own
+    std::vector<uint32_t> jumps;         // where its code jumps to, but for those to expect_functions
     std::vector<std::string> not_found;  // places given to name_local that are not there now
 };
 
@@ -116,6 +118,9 @@ class Decompiler {
     // What a function without a prototype was found to take, for the C of those that call it: an argument that a caller
     // only hands on is not to be seen in its own code. The function itself is still analysed as if nothing was known.
     void expect_parameters(uint32_t address, const std::vector<std::string>& types);
+    // Where functions start: a jump there from another one is a call, and the end of the function that jumps. Instead
+    // of what was said before.
+    void expect_functions(std::set<uint32_t> at);
     // Registers that the function and all it calls leave alone, though the convention lets them change: a compiler that
     // knew this has its callers count on it. Also only for those.
     void expect_kept(uint32_t address, const std::vector<std::string>& registers);

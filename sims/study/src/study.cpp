@@ -247,7 +247,22 @@ std::string Study::check(const Annotations& all) {
 }
 
 void Study::adopt(Annotations all) {
+    const auto functions = [](const Annotations& of) {
+        std::set<std::string> keys;
+        for (const Annotation& a : of) {
+            if (a.kind == Kind::Function) {
+                keys.insert(a.key);
+            }
+        }
+        return keys;
+    };
+    if (!std::ranges::includes(functions(all), functions(all_))) {
+        functions_.clear();  // one that only an annotation knew is part of what jumps to it again
+        analyses_.clear();
+        complete_ = false;
+    }
     decompiler_ = checked_ ? std::move(checked_) : declare(all);
+    decompiler_->expect_functions(functions_);
     all_ = std::move(all);
     index_.clear();
     things_.clear();
@@ -432,7 +447,7 @@ Study::Analysis Study::analysis_of(uint32_t address) {
     try {
         decompile::Function f = decompile(address);
         a = {std::move(f.references), std::move(f.code), std::move(f.warnings), std::move(f.not_found),
-             std::move(f.parameters), std::move(f.kept), "", false};
+             std::move(f.parameters), std::move(f.jumps), std::move(f.kept), "", false};
     } catch (const std::runtime_error& e) {
         a.error = e.what();
     }
@@ -472,6 +487,21 @@ void Study::analyse_all() {
         for (const Runs::Branch& b : runs_.branches()) {
             if (b.way == Runs::Way::Return && !seen.contains(b.to) && !owner(known, b.to)) {
                 pending.push_back(b.to);
+            }
+        }
+        // To jump to a function is to call it. Those that did before it was known to be one are looked at again.
+        if (pending.empty() && functions_ != seen) {
+            const std::set<uint32_t> before = std::exchange(functions_, seen);
+            decompiler_->expect_functions(functions_);
+            const auto is_new = [&](uint32_t to) { return seen.contains(to) && !before.contains(to); };
+            for (const auto& [address, a] : analyses_) {
+                if (std::ranges::any_of(a.jumps, [&](uint32_t to) { return to != address && is_new(to); })) {
+                    pending.push_back(address);
+                }
+            }
+            for (const uint32_t address : pending) {
+                analyses_.erase(address);
+                seen.erase(address);
             }
         }
     }

@@ -234,6 +234,10 @@ Functions are found from the vector table, from calls, and from the annotations.
 that is only called through a pointer has to be annotated to be seen, or recorded
 while it is called.
 
+A jump to a function is shown as a call to it, and the end of the function that
+jumps: compilers write a last call that way. Until something else shows that a
+function starts there, its code is shown as part of whatever jumps to it.
+
 The first question that needs every function (`worklist`, `xrefs`, who calls
 what) decompiles them all: about 2 s for the Black Box's 324, and as long for the
 keypad's 115. So does the first one after a change to a type, a prototype or
@@ -248,7 +252,7 @@ Where a function reaches an instruction that is not described, the C says
 | --- | --- |
 | `sim_annotations_test_store` | Changes, undo, refusals, text in and out, damaged and foreign files. |
 | `sim_common_test_profile` | A recording as text and back, and what is not one. |
-| `sim_study_test_study` | Every method over a small program assembled in the test, and what a register holds after a call. |
+| `sim_study_test_study` | Every method over a small program assembled in the test, what a register holds after a call, and jumps to a function that is found later. |
 | `c166_test_decompile` | The decompiler with types, prototypes, conventions, expected parameters, registers a call leaves alone and known page pointers applied. |
 | `avr_test_decompile` | The same over the AVR and avr-gcc's convention, and tables by their names. |
 | `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present, and both boards debugged by their C. |

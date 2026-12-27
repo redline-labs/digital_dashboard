@@ -107,6 +107,8 @@ class Block {
             op.in.at(op.inputs++) = v;
         }
     }
+    // Of the last one, all but what it does stays.
+    constexpr void change_last(OpCode code) { ops_.at(count_ - 1).code = code; }
     constexpr Varnode temporary(uint8_t size) {
         const uint32_t at = unique_;
         unique_ += size > 4 ? 8 : 4;
