@@ -1,6 +1,8 @@
 #include "study/run.h"
 
+#include <filesystem>
 #include <mutex>
+#include <system_error>
 
 #include <spdlog/spdlog.h>
 
@@ -86,6 +88,17 @@ int call(::cli::Context& context, agent_control::Dispatcher& dispatcher) {
 
 }  // namespace
 
+namespace {
+// This executable, by its file: it changes whenever that is built again.
+std::string this_build() {
+    std::error_code error;
+    const std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", error);
+    const auto time = std::filesystem::last_write_time(self, error).time_since_epoch().count();
+    const auto size = std::filesystem::file_size(self, error);
+    return error ? std::string() : std::to_string(time) + " " + std::to_string(size);
+}
+}  // namespace
+
 int run(::cli::Context& context, const Subject& subject) {
     const auto socket = agent_control::mcpSocketPath(context.args(), subject.app);
     if (socket) {
@@ -99,7 +112,7 @@ int run(::cli::Context& context, const Subject& subject) {
         annotations::Store store(path.empty() ? annotations::default_path(subject.firmware) : std::filesystem::path(path),
                                  subject.firmware);
         SPDLOG_INFO("annotations in {}", store.path().string());
-        Study study(subject.program, subject.entries, store);
+        Study study(subject.program, subject.entries, store, {.build = this_build()});
         agent_control::Dispatcher dispatcher(subject.app);
         register_methods(dispatcher, study);
         return socket ? serve(*socket, dispatcher) : call(context, dispatcher);

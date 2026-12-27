@@ -4,6 +4,8 @@
 // Its methods take and return JSON, for an agent (study/methods.h) and the command line (study/run.h) alike.
 #pragma once
 
+#include <chrono>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -16,6 +18,7 @@
 
 #include "annotations/store.h"
 #include "decompile/decompiler.h"
+#include "study/analysis.h"
 #include "study/runs.h"
 
 namespace sim::study {
@@ -31,10 +34,17 @@ struct Entries {
     std::vector<uint32_t> pointed_to{};  // that something in the program has a pointer to
 };
 
+// What was found is kept beside the store for the next time, if that took long. `build` tells this build of the program
+// from any other, which may find something else; without it nothing is kept.
+struct Keeping {
+    std::string build;
+    std::chrono::duration<double> long_enough = std::chrono::seconds(2);
+};
+
 class Study {
    public:
     // Throws std::runtime_error when the store holds something the decompiler does not take.
-    Study(decompile::Program& program, const Entries& entries, annotations::Store& store);
+    Study(decompile::Program& program, const Entries& entries, annotations::Store& store, const Keeping& keeping = {});
     ~Study();
 
     json status(const json& params = {});
@@ -60,22 +70,11 @@ class Study {
     json runs_add(const json& params);
     json runs_remove(const json& params);
 
+    // How often it had to analyse a function so far, not counting those that it was asked to show.
+    size_t looked_at() const { return looked_at_; }
+
    private:
     using Annotations = std::vector<annotations::Annotation>;
-    struct Analysis {
-        std::vector<decompile::Reference> references;
-        std::vector<uint32_t> leads_to;       // pointers to what it calls
-        std::vector<decompile::Range> code;
-        std::vector<std::string> warnings;
-        std::vector<std::string> not_found;
-        std::vector<std::string> parameters;  // found in its code
-        std::vector<uint32_t> jumps;
-        std::vector<std::string> kept;        // registers that it leaves alone; once settled, those it calls as well
-        std::string error;                    // it could not be decompiled
-        bool settled = false;  // done with what the functions it calls were found to take
-
-        std::vector<uint32_t> calls() const;  // in order, each once
-    };
     struct Thing {  // a named place in memory
         uint32_t address = 0;
         uint32_t size = 1;
@@ -90,23 +89,28 @@ class Study {
     std::string check(const Annotations& all);  // for the store: and keeps the decompiler it made
     void adopt(Annotations all);
     void refresh();  // another process may have changed the store
-    void forget(const annotations::Change& change);
+    std::vector<decompile::Range> extents_of(const std::set<uint32_t>& data) const;
+    // `places`: where the data that changed is, and was
+    void outdate(const Changes& changes, std::vector<decompile::Range> places);
 
     uint32_t pointer_of(uint32_t address) const;
     decompile::Program& program_in(uint32_t function) const;  // for its instructions
     bool is_code(uint32_t address) const;
     decompile::Function decompile(uint32_t address);
     decompile::Function decompile(decompile::Decompiler& decompiler, uint32_t address) const;
+    decompile::Callee told_of(uint32_t address, const Analysis& a) const;  // to its callers
     std::vector<decompile::Callee> known_of(const std::vector<uint32_t>& calls,
-                                            const std::function<bool(uint32_t)>& is_settled) const;
-    const Analysis& analyse(uint32_t address);
-    // (`program`: the decompiler's)
+                                             const std::vector<uint32_t>& given) const;
+    // Where its code goes, and the rest if `whole`. (`program`: the decompiler's)
     Analysis analysis_of(decompile::Decompiler& decompiler, const decompile::Program& program, uint32_t address,
                          const std::vector<decompile::Callee>& callees, decompile::Decompiler::Extent extent) const;
     Workers& workers();
     // `f` for each that could be decompiled, on several threads: which it is in what this returns.
     std::vector<uint32_t> each_function(const std::function<void(size_t k, const decompile::Function&)>& f);
     void analyse_all();
+    // What is reached from `entries` by calls that are not only jumps
+    std::set<uint32_t> called_from(const std::set<uint32_t>& entries) const;
+    void expect_functions(const std::set<uint32_t>& functions);
     std::vector<uint32_t> from_the_bottom() const;
     void settle();
     bool has_prototype(uint32_t address) const;
@@ -119,6 +123,7 @@ class Study {
                      const std::function<void(decompile::Reference::Kind, uint32_t to, uint64_t count)>& f) const;
     // Each stretch of code by its first address: its last, and the function it belongs to
     using Owners = std::map<uint32_t, std::pair<uint32_t, uint32_t>>;
+    Owners owners(const std::set<uint32_t>& functions) const;  // of these
     Owners owners() const;
     static std::optional<uint32_t> owner(const Owners& owners, uint32_t at);
     // Jumps that were seen to go where the function's C does not have them go, by function: from, to
@@ -156,8 +161,18 @@ class Study {
 
     // that the analyses know of (expect_functions)
     std::shared_ptr<const std::set<uint32_t>> functions_ = std::make_shared<std::set<uint32_t>>();
+    std::set<uint32_t> called_;  // of those, the ones that are more than jumped to
     std::map<uint32_t, Analysis> analyses_;
-    bool complete_ = false;  // every function that can be found is in analyses_
+    bool complete_ = false;  // every function that can be found is in analyses_, and settled
+
+    void remember();
+    void keep();
+    std::filesystem::path file_;  // for the next time; none if it is empty
+    std::string made_by_;
+    const std::chrono::duration<double> long_enough_;
+    std::chrono::duration<double> spent_{};  // on what is not in it
+    size_t looked_at_ = 0;
+    size_t kept_at_ = 0;
 };
 
 }  // namespace sim::study

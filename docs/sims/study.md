@@ -239,9 +239,22 @@ jumps: compilers write a last call that way. Until something else shows that a
 function starts there, its code is shown as part of whatever jumps to it.
 
 The first question that needs every function (`worklist`, `xrefs`, who calls
-what) decompiles them all: about 2 s for the Black Box's 324, and as long for the
-keypad's 115. So does the first one after a change to a type, a prototype or
-data; a name or a comment for a function costs nothing.
+what) decompiles them all. That takes a few seconds for the smaller boards. The
+BD992 has 35,000, and takes a minute and a half on 128 threads at best, or
+several minutes on a busy machine. Run
+`sim study bd992 --timg FILE status` once before giving it to an agent, whose
+calls wait three minutes at most.
+
+After an annotation only the functions that it can matter to are decompiled
+again. A comment costs nothing and the name of a function next to nothing; a
+type for data costs the functions that use it, and a prototype those that call
+the function and what follows from them: up to a minute for the BD992's most used.
+Declaring something `volatile`, or no longer, does all of them again.
+
+What was found is kept beside the annotations when it took more than two seconds,
+in a file ending in `.found`, and the next start reads it: a fraction of a second
+for the BD992. It is only good for the build of `sim` that wrote it. Any other
+ignores it and starts over, so it can be deleted at any time.
 
 Where a function reaches an instruction that is not described, the C says
 `halt_unimplemented()`.
@@ -253,6 +266,8 @@ Where a function reaches an instruction that is not described, the C says
 | `sim_annotations_test_store` | Changes, undo, refusals, text in and out, damaged and foreign files. |
 | `sim_common_test_profile` | A recording as text and back, and what is not one. |
 | `sim_study_test_study` | Every method over a small program assembled in the test, what a register holds after a call, and jumps to a function that is found later. |
+| `sim_study_test_incremental` | Random annotations of random programs, one after another, give what a study that starts with all of them gives; also after a restart from the kept file. |
+| `sim_study_test_findings` | The kept file as written and read, and that a damaged one or another build's is ignored. |
 | `c166_test_decompile` | The decompiler with types, prototypes, conventions, expected parameters, registers a call leaves alone and known page pointers applied. |
 | `avr_test_decompile` | The same over the AVR and avr-gcc's convention, and tables by their names. |
 | `e200_test_decompile` | The same over the e200 and the embedded PowerPC convention, structs that point to each other, jumps to functions, and handlers found from the vectors. |
