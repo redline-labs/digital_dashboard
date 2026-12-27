@@ -48,14 +48,16 @@ clock, one tick per core cycle and one cycle per instruction.
 
 `perform()` in `armv7/semantics.h` says what an instruction does without saying
 what a value is. The interpreter, and with it the block engine, runs it on
-numbers, and the lifter on P-code varnodes.
+numbers, the x86-64 JIT on nodes that it then makes host code of, and the lifter
+on P-code varnodes. That the engines agree therefore says little about an
+instruction being right. The vectors in `armv7_test_semantics` do.
 
-Two things are not in it. The JIT has its own account of the instructions, so
-that the engines agree does say something about it. What Advanced SIMD does with
-the elements of a register is in `neon.cpp`; to the decompiler such an
-instruction is a function by the instruction's name, `vmla(q8, q9, q10, 32)`,
-with the size of an element in bits last. Loads, stores and moves of whole
-registers are written out.
+Two things are not in it. The JIT for AArch64 hosts has its own account of the
+instructions, and has not been built or run on such a host since this one was
+written. What Advanced SIMD does with the elements of a register is in
+`neon.cpp`; to the decompiler such an instruction is a function by the
+instruction's name, `vmla(q8, q9, q10, 32)`, with the size of an element in bits
+last. Loads, stores and moves of whole registers are written out.
 
 ## In the C
 

@@ -154,9 +154,10 @@ discovery seeing only live traffic, and what `accepted: false` and
   `semantics.h`, over a domain: numbers (interpreter), IR nodes (JIT), P-code
   (decompiler). So the engines agreeing proves nothing about it any more; an
   operation there needs vectors from the manual in `test_semantics.cpp`. The
-  C166's JIT keeps its own JBC, JNBS and SCXT. The ARMv7's JIT and the e200's for
-  AArch64 are older than all this and keep their own of everything, and what NEON
-  does with elements is the ARMv7 interpreter's alone (P-code has its name).
+  C166's JIT keeps its own JBC, JNBS and SCXT, and the ARMv7's its UADD8, USUB8
+  and a few of NEON's. The AArch64 JITs of the ARMv7 and the e200 are older than
+  all this and keep their own of everything, and what NEON does with elements is
+  not in the ARMv7's `semantics.h` (P-code has its name).
 - **No target code in the tree.** The firmware a simulator runs is the
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what

@@ -1,13 +1,15 @@
 // The armv7 machine: the little-endian bus and its device windows, VFP transfers across a page into a device, VMSR
-// changing how the VFP after it runs, Advanced SIMD structures and floating point, the JIT's chain table, unaligned accesses by memory type, two cores in slices
-// (a lock that holds, an unlocked counter that races, WFE/SEV), interrupts waking WFI, code that rewrites itself under
-// the block engine, remapping, a device's event ending a slice, and snapshots. Each program-driven case runs on every
-// engine and must agree.
+// changing how the VFP after it runs, Advanced SIMD structures and floating point, the JIT's chain table, flags kept
+// across what leaves them alone, unaligned accesses by memory type, two cores in slices (a lock that holds, an unlocked
+// counter that races, WFE/SEV), interrupts waking WFI, code that rewrites itself under the block engine, remapping, a
+// device's event ending a slice, and snapshots. Each program-driven case runs on every engine and must agree.
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "armv7/machine.h"
@@ -860,6 +862,129 @@ TEST(remap_drops_decoded_code) {
     m->core(0).state.pc = kCode0 & ~0xFFFu;
     m->run_until(20);
     CHECK_EQ(m->core(0).state.r[2], 9u);
+}
+
+// The JIT leaves a comparison's flags where the host has them, for the branch after it. What stands between the two may
+// change the host's and not the guest's.
+TEST(flags_outlive_what_leaves_them_alone_on_every_engine) {
+    constexpr uint32_t kCmp = 0xE1500001, kTst = 0xE1100001;  // of r0 and r1
+    constexpr uint32_t kBetween[] = {
+        0xE2866001,  // add r6, r6, #1
+        0xE2822001,  // add r2, r2, #1
+        0xE0426003,  // sub r6, r2, r3
+        0xE0022003,  // and r2, r2, r3
+        0xE0266002,  // eor r6, r6, r2
+        0xE1E02003,  // mvn r2, r3
+        0xE1A02182,  // lsl r2, r2, #3
+        0xE1A06332,  // lsr r6, r2, r3
+        0xE1A02352,  // asr r2, r2, r3
+        0xE1A06372,  // ror r6, r2, r3
+        0xE0020392,  // mul r2, r2, r3
+        0xE0266392,  // mla r6, r2, r3, r6
+        0xE0862392,  // umull r2, r6, r2, r3
+        0xE16F2F12,  // clz r2, r2
+        0xE6FF2F32,  // rbit r2, r2
+        0xE1032052,  // qadd r2, r2, r3
+        0xE6A62013,  // ssat r2, #7, r3
+        0xE0A22003,  // adc r2, r2, r3
+        0x12866001,  // addne r6, r6, #1
+        0xB0422003,  // sublt r2, r2, r3
+        0xE5942000,  // ldr r2, [r4]
+        0xE5A42004,  // str r2, [r4, #4]!
+        0xE6522F93,  // uadd8 r2, r2, r3
+        0xE6822FB3,  // sel r2, r2, r3
+    };
+    constexpr uint32_t kCompared[][2] = {{0, 0}, {1, 2}, {2, 1}, {0x80000000, 1}, {0x7FFFFFFF, 0xFFFFFFFF}};
+    for (const uint32_t compare : {kCmp, kTst}) {
+        for (const uint32_t between : kBetween) {
+            const uint32_t prog[] = {
+                0xE594C000,  // ldr r12, [r4]: the pages in the JIT's software TLB, or its helper does the transfer
+                0xE584C004,  // str r12, [r4, #4]
+                compare,
+                between,
+                0x12888001,  // addne r8, r8, #1
+                0x22888002,  // addhs r8, r8, #2
+                0x42888004,  // addmi r8, r8, #4
+                0x62888008,  // addvs r8, r8, #8
+                0xC2888010,  // addgt r8, r8, #16
+                0x82888020,  // addhi r8, r8, #32
+                0xE320F003,  // wfi
+            };
+            for (const auto& [a, b] : kCompared) {
+                std::array<uint32_t, 16> expected{};
+                uint32_t flags = 0;
+                for (Engine e : kEngines) {
+                    auto m = make(e, 1);
+                    put(*m, kCode0, prog);
+                    CpuState& s = m->core(0).state;
+                    s.r = {a, b, 0x89ABCDEF, 0xFFFFFFE5, kData};
+                    m->run_until(100);
+                    if (e == Engine::Interpreter) {
+                        expected = s.r;
+                        flags = s.cpsr;
+                    }
+                    CHECK(s.r == expected);
+                    CHECK_EQ(s.cpsr, flags);
+                }
+            }
+        }
+    }
+}
+
+TEST(pc_is_stored_to_a_device) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        auto dev = std::make_shared<Recorder>();
+        m->add(dev);
+        m->map(kDevice, 0x1000, *dev);
+        const uint32_t prog[] = {0xE580F000, 0xE320F003};  // str pc, [r0]; wfi
+        put(*m, kCode0, prog);
+        m->core(0).state.r[0] = kDevice;
+        m->run_until(100);
+        CHECK_EQ(dev->log.size(), size_t(1));
+        CHECK(dev->log.at(0).write);
+        CHECK_EQ(dev->log.at(0).value, kCode0 + 8);
+    }
+}
+
+// The index is a register that is loaded: it is needed as it was.
+TEST(ldrd_steps_by_a_register_it_loads) {
+    for (Engine e : kEngines) {
+        for (const auto& [insn, rt] : {std::pair{0xE08860D6u, 6u}, std::pair{0xE08820D2u, 2u}}) {
+            auto m = make(e, 1);
+            // ldr r9, [r8], for the JIT's software TLB; ldrd rt, rt + 1, [r8], rt; wfi
+            const uint32_t prog[] = {0xE5989000, insn, 0xE320F003};
+            put(*m, kCode0, prog);
+            const uint32_t data[] = {0x11111111, 0x22222222};
+            put(*m, kData, data);
+            CpuState& s = m->core(0).state;
+            s.r[8] = kData;
+            s.r[rt] = 0x40;
+            m->run_until(100);
+            CHECK_EQ(s.r[rt], 0x11111111u);
+            CHECK_EQ(s.r[rt + 1], 0x22222222u);
+            CHECK_EQ(s.r[8], kData + 0x40);
+        }
+    }
+}
+
+TEST(vswp_loses_neither_register) {
+    for (Engine e : kEngines) {
+        auto m = make(e, 1);
+        const uint32_t prog[] = {0xF3B20042, 0xF3B24005, 0xE320F003};  // vswp q0, q1; vswp d4, d5; wfi
+        put(*m, kCode0, prog);
+        CpuState& s = m->core(0).state;
+        s.cp15.cpacr = 0x00F00000;
+        s.fpexc = kFpexcEn;
+        for (unsigned n = 0; n < 6; n++) {
+            s.d[n] = 0x0101010101010101ull * (n + 1);
+        }
+        m->run_until(100);
+        constexpr unsigned kFrom[] = {2, 3, 0, 1, 5, 4};
+        for (unsigned n = 0; n < 6; n++) {
+            CHECK_EQ(s.d[n], 0x0101010101010101ull * (kFrom[n] + 1));
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ time

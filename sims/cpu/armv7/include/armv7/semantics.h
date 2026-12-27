@@ -1,8 +1,9 @@
 // What the integer instructions do, written once.
 //
 // perform() runs an instruction over a Domain, which decides what a value is: a number in the interpreter (interp.h),
-// P-code for the decompiler (lift.h). The order of the statements is part of the meaning: an access may reach a device,
-// or fault and leave what follows undone. The condition, and the IT block, are the domain's user's.
+// a node in the x86-64 JIT (jit/expressions.h), P-code for the decompiler (lift.h). The order of the statements is part
+// of the meaning: an access may reach a device, or fault and leave what follows undone. The condition, and the IT
+// block, are the domain's user's.
 //
 // A Value has 32 bits, a Long 64, a Flag is one. A domain has
 //

@@ -19,7 +19,9 @@
 // normal magnitude (ARM detects tininess before rounding, x86 after, and they differ there alone). By then the host has
 // raised at most flags ARM raises too. MXCSR keeps the flags until the CpuState is handed back.
 //
-// Each native form computes exactly what execute_insn does; armv7_engine_diff holds it to the interpreter.
+// What an instruction does is semantics.h's to say: an Effect (expressions.h), which shared() makes code of with
+// Values (values_x86_64.h). Written here by hand are the exclusives, CP15 and the CPSR, UADD8 and USUB8, and what
+// Advanced SIMD does with elements. armv7_engine_diff holds all of it to the interpreter.
 #if defined(__x86_64__)
 
 #include <asmjit/core.h>
@@ -37,43 +39,18 @@
 #include "armv7/neon.h"
 #include "common/jit/jit_error.h"
 #include "jit/backend.h"
+#include "jit/expressions.h"
+#include "jit/values_x86_64.h"
 
 namespace sim::armv7::jit {
 
 namespace {
 
-using namespace asmjit::x86;
-using asmjit::imm;
-using asmjit::Label;
-using asmjit::Operand;
+using namespace x86_64;
 
-const Gp kState = rbx;
-const Gp kSoft = r15;
-const Gp kBudget = r14d;
-
-struct HostRegister {
-    unsigned guest;
-    Gp host;
-};
-const HostRegister kHostRegisters[] = {{0, edi},  {1, ebp},  {2, r8d},   {3, r9d},
-                                       {4, r10d}, {5, r11d}, {12, r12d}, {13, r13d}};
-
-const Gp* host_of(unsigned guest) {
-    for (const HostRegister& h : kHostRegisters) {
-        if (h.guest == guest) {
-            return &h.host;
-        }
-    }
-    return nullptr;
-}
-
-constexpr int32_t kStateR = int32_t(offsetof(CpuState, r));
 constexpr int32_t kStatePc = int32_t(offsetof(CpuState, pc));
-constexpr int32_t kStateCpsr = int32_t(offsetof(CpuState, cpsr));
 constexpr int32_t kStateCycles = int32_t(offsetof(CpuState, cycles));
 constexpr int32_t kStateInstructions = int32_t(offsetof(CpuState, instructions));
-constexpr int32_t kStateD = int32_t(offsetof(CpuState, d));
-constexpr int32_t kStateFpscr = int32_t(offsetof(CpuState, fpscr));
 constexpr int32_t kSoftRead = int32_t(offsetof(SoftTlb, read));
 constexpr int32_t kSoftWrite = int32_t(offsetof(SoftTlb, write));
 constexpr int32_t kSoftExec = int32_t(offsetof(SoftTlb, exec));
@@ -81,24 +58,12 @@ constexpr int32_t kEntryTag = int32_t(offsetof(SoftTlbEntry, tag));
 constexpr int32_t kEntryPhys = int32_t(offsetof(SoftTlbEntry, phys));
 constexpr int32_t kEntryHost = int32_t(offsetof(SoftTlbEntry, host));
 
-// Context::flags: byte 0 is V, byte 1 what LAHF leaves in AH.
-constexpr uint32_t kFlagV = 0x0001;
-constexpr uint32_t kFlagNotC = 0x0100;
-constexpr uint32_t kFlagZ = 0x4000;
-constexpr uint32_t kFlagN = 0x8000;
 // ...which in this order are V C Z N: PEXT and PDEP turn them into CPSR[31:28] and back
 constexpr uint32_t kFlagMask = kFlagV | kFlagNotC | kFlagZ | kFlagN;
 
 constexpr uint32_t kMxcsrDefault = 0x1F80;
 constexpr uint64_t kMaxBudget = uint64_t(1) << 30;
 
-Mem reg_mem(unsigned n) {
-    return dword_ptr(kState, kStateR + int32_t(4 * n));
-}
-// S<n> is the low (even n) or high half of D<n/2>, so it is the n-th word of the D registers
-int32_t s_offset(unsigned n) {
-    return kStateD + int32_t(4 * n);
-}
 int32_t d_offset(unsigned n) {
     return kStateD + int32_t(8 * n);
 }
@@ -112,12 +77,41 @@ class Thrower final : public asmjit::ErrorHandler {
 };
 
 // ARM condition `cond` (0..13) on the host's flags, C inverted.
-CondCode host_cond(uint32_t cond) {
+constexpr CondCode host_cond(uint32_t cond) {
     static constexpr CondCode kCodes[] = {
         CondCode::kZ,  CondCode::kNZ, CondCode::kAE, CondCode::kB,  CondCode::kS, CondCode::kNS, CondCode::kO,
         CondCode::kNO, CondCode::kA,  CondCode::kBE, CondCode::kGE, CondCode::kL, CondCode::kG,  CondCode::kLE};
     return kCodes[cond];
 }
+
+// ...which is semantics::condition(), for every one of them and all flags.
+constexpr bool conditions_agree() {
+    struct Flags {  // numbers, as in the interpreter
+        bool n, z, c, v;
+        constexpr bool minus() const { return n; }
+        constexpr bool nought() const { return z; }
+        constexpr bool carry() const { return c; }
+        constexpr bool overflow() const { return v; }
+        static constexpr bool known(bool f) { return f; }
+        static constexpr bool is(bool f, bool what) { return f == what; }
+        static constexpr bool both(bool f, bool g) { return f && g; }
+        static constexpr bool same(bool f, bool g) { return f == g; }
+    };
+    // as the processor's manual numbers them: in pairs, the odd one the other's opposite
+    const auto host = [](const Flags& f, uint32_t code) {
+        const bool below = !f.c, less = f.n != f.v;
+        const bool of_pair[] = {f.v, below, f.z, below || f.z, f.n, false /* parity */, less, less || f.z};
+        return of_pair[code >> 1] != ((code & 1) != 0);
+    };
+    for (uint32_t k = 0; k < 14 * 16; k++) {
+        const Flags f{(k & 1) != 0, (k & 2) != 0, (k & 4) != 0, (k & 8) != 0};
+        if (semantics::condition(f, k >> 4) != host(f, uint32_t(host_cond(k >> 4)))) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(conditions_agree());
 
 // ================================================================================================ the stubs
 
@@ -368,22 +362,11 @@ class StubEmitter {
 // Which of the host's flags are the guest's right now, as Context::flags has them.
 enum class Eflags : uint8_t { None, NZ, All };
 
-// The families with a native form, each a complete list (native() maps every Op onto one, or onto none).
-enum class Dp : uint8_t { And, Eor, Sub, Rsb, Add, Adc, Sbc, Rsc, Tst, Teq, Cmp, Cmn, Orr, Mov, Bic, Mvn, Orn };
-enum class Simple : uint8_t { Movw, Movt, Mul, Mla, Mls, Umull, Umlal, Smull, Smlal, Clz, Rev, Rev16, Revsh, Rbit,
-                              Uxtb, Uxth, Sxtb, Sxth, Ubfx, Sbfx, Bfc, Bfi };
-enum class Single : uint8_t { Ldr, Ldrb, Ldrh, Ldrsb, Ldrsh, Str, Strb, Strh };
-enum class Branch : uint8_t { B, Bl, BlxImm, Bx, BlxReg, Cbz, Cbnz };
-enum class Vfp : uint8_t { Mla, Mls, Nmla, Nmls, Nmul, Mul, Add, Sub, Div, MovImm, MovReg, Abs, Neg, Sqrt, Cmp, Cmpe,
-                           CvtFF, CvtToFloat, CvtToInt };
-
-// The carry a shifter leaves for a logical instruction that sets the flags.
-enum class Carry : uint8_t { Unchanged, Zero, One, NotInDl };
-
 class Translator {
    public:
     Translator(asmjit::CodeHolder& code, const Stubs& stubs, Block& block, const uint8_t* page)
-        : code_(code), a_(&code), stubs_(stubs), context_(stubs.context_offset), b_(block), page_(page) {
+        : code_(code), a_(&code), stubs_(stubs), context_(stubs.context_offset), b_(block), page_(page),
+          values_(a_, context_) {
         code.set_error_handler(&thrower_);
     }
 
@@ -417,10 +400,11 @@ class Translator {
             next_ = pc + in.length;
             last_ = k + 1 == n;
             wrote_flags_ = false;
+            values_.touched = true;  // unless shared() knows better
             b_.at.push_back(static_cast<uint32_t>(a_.offset()));
             if (native(in, &ended)) {
                 b_.native++;
-                if (!wrote_flags_) {
+                if (!wrote_flags_ && values_.touched) {
                     eflags_ = Eflags::None;
                 }
             } else {
@@ -444,7 +428,7 @@ class Translator {
             pc_ = s.pc;
             next_ = s.pc + b_.insns[s.k].length;
             if (s.device) {
-                device_access(b_.insns[s.k], *s.device, s.done);
+                device_access(b_.insns[s.k], s.done);
             }
             call_step(b_.insns[s.k]);
             a_.jmp(s.done);
@@ -489,30 +473,22 @@ class Translator {
         return byte_ptr(kState, context_ + kCtxFlags + 1);
     }
 
-    uint32_t pc_value(const Insn& in) const {
-        const uint32_t v = pc_ + (b_.thumb() ? 4u : 8u);
-        return in.has(flag::kAlignPc) ? v & ~3u : v;
-    }
-
-    // Guest register n as an operand to read: its host register, its place in the CpuState, or (the PC) a constant.
-    Operand operand(unsigned n, uint32_t pc_value) const {
-        if (n == 15) {
-            return imm(int32_t(pc_value));
-        }
+    // Guest register n (not the PC) as an operand to read: its host register or its place in the CpuState.
+    Operand operand(unsigned n) const {
         if (const Gp* h = host_of(n)) {
             return *h;
         }
         return reg_mem(n);
     }
-    void load(const Gp& d, unsigned n, uint32_t pc_value = 0) {
-        a_.emit(Inst::kIdMov, d, operand(n, pc_value));
+    void load(const Gp& d, unsigned n) {
+        a_.emit(Inst::kIdMov, d, operand(n));
     }
     // Guest register n in a host register: its own, or `tmp` loaded.
-    Gp in_reg(unsigned n, const Gp& tmp, uint32_t pc_value = 0) {
+    Gp in_reg(unsigned n, const Gp& tmp) {
         if (const Gp* h = host_of(n)) {
             return *h;
         }
-        load(tmp, n, pc_value);
+        load(tmp, n);
         return tmp;
     }
     // Where a result for guest register n can be computed: its own host register, or `tmp` (then commit()).
@@ -605,7 +581,7 @@ class Translator {
     }
     // The way to the helper for the instruction being translated, out of line; it comes back to `done`.
     Label slow_path(const Label& done) {
-        slow_.push_back({a_.new_label(), done, k_, pc_, std::nullopt});
+        slow_.push_back({a_.new_label(), done, k_, pc_, false});
         return slow_.back().entry;
     }
 
@@ -627,30 +603,32 @@ class Translator {
         const uint32_t n = b_.count();
         dead_flags_.assign(n, false);
         bool dead = false;
+        uint32_t pc = b_.va();
+        for (const Insn& in : b_.insns) {
+            pc += in.length;
+        }
         for (uint32_t k = n; k-- > 0;) {
             const Insn& in = b_.insns[k];
+            pc -= in.length;
             dead_flags_[k] = dead;
-            dead = in.cond >= 0xE && (sets_all_flags(in) || (dead && ignores_flags(in)));
+            dead = in.cond >= 0xE && has_shared_semantics(in) && !own(in) && work_out(in, pc) && in_registers() &&
+                   !needs_flags() && (dead || (effect_.nz != Node::kNone && effect_.carry != Node::kNone &&
+                                               effect_.overflow != Node::kNone));
         }
     }
-    static bool in_place(const Insn& in) {
-        return !in.has(flag::kRegShift) && in.rd != 15;
+    // Nothing of effect_ can fail, or go elsewhere.
+    bool in_registers() const {
+        return effect_.access_count == 0 && !effect_.uses_extension && effect_.exit == Effect::Exit::None;
     }
-    static bool sets_all_flags(const Insn& in) {
-        if (in.op == Op::Cmp || in.op == Op::Cmn) {
-            return !in.has(flag::kRegShift) && (in.has(flag::kImm) || in.shift_type != kRrx);
-        }
-        const bool arithmetic = in.op == Op::Add || in.op == Op::Sub || in.op == Op::Rsb;
-        return arithmetic && in_place(in) && (in.has(flag::kImm) || in.shift_type != kRrx) &&
-               (in.has(flag::kS) || in.has(flag::kSOutsideIt));
-    }
-    // (a short list of what surely runs in place and neither reads nor writes them)
-    static bool ignores_flags(const Insn& in) {
-        const bool moves = in.op == Op::Add || in.op == Op::Sub || in.op == Op::Mov || in.op == Op::Orr ||
-                           in.op == Op::And || in.op == Op::Eor || in.op == Op::Bic || in.op == Op::Mvn;
-        return in.op == Op::Movw || in.op == Op::Movt ||
-               (moves && in_place(in) && !in.has(flag::kS) && !in.has(flag::kSOutsideIt) &&
-                (in.has(flag::kImm) || in.shift_type != kRrx));
+    // (That a flag stays as it was is not to need it.)
+    bool needs_flags() const {
+        const Effect& e = effect_;
+        const auto is_old = [&](uint8_t n) {
+            return n != Node::kNone && e[n].kind == Node::Kind::OldFlag && e[n].number < Node::kGe0;
+        };
+        return is_old(e.carry) || is_old(e.overflow) || is_old(e.saturated) ||
+               std::any_of(e.nodes.begin(), e.nodes.begin() + std::ptrdiff_t(e.count),
+                           [&](const Node& n) { return is_old(n.a) || is_old(n.b) || is_old(n.c); });
     }
 
     // Jumps to `to` when condition `cond` (0..13) holds. Changes the host's flags only when they are not the guest's.
@@ -667,6 +645,7 @@ class Translator {
             jump(host_cond(cond));
             return;
         }
+        eflags_ = Eflags::None;
         // one or two flags are a test of their bits in memory; the signed comparisons need the host's back
         const CondCode set = CondCode::kNZ, clear = CondCode::kZ;
         const auto test = [&](uint32_t bits, CondCode c) {
@@ -704,7 +683,8 @@ class Translator {
     void end_condition(bool conditional, const Label& skip) {
         if (conditional) {
             a_.bind(skip);
-            wrote_flags_ = false;  // on one of the two ways here
+            values_.touched = values_.touched || wrote_flags_;  // on one of the two ways here
+            wrote_flags_ = false;
         }
     }
 
@@ -718,31 +698,6 @@ class Translator {
         eflags_ = dead_flags_[k_] ? Eflags::None : Eflags::All;
         wrote_flags_ = true;
     }
-    // The carry logical_flags() will need, into edx (before the instruction: nothing after may change the flags).
-    void prepare_carry(Carry carry) {
-        if (carry == Carry::Unchanged) {
-            a_.movzx(edx, flags_ah());
-            a_.and_(edx, imm(1));
-        }
-    }
-    // N and Z of `r`, and the carry (in edx: prepare_carry(), or the shifter's); V stays.
-    void logical_flags(const Gp& r, Carry carry) {
-        a_.test(r, r);
-        a_.lahf();
-        a_.movzx(eax, ah);
-        switch (carry) {
-            case Carry::Unchanged: case Carry::NotInDl: a_.lea(eax, ptr(rax, rdx)); break;
-            case Carry::Zero: a_.lea(eax, ptr(rax, 1)); break;
-            case Carry::One: break;
-        }
-        a_.mov(flags_ah(), al);
-        eflags_ = Eflags::NZ;
-        wrote_flags_ = true;
-    }
-    // CF = the guest's C, inverted
-    void borrow_in() {
-        a_.bt(flags_mem(), imm(8));
-    }
 
     // -------------------------------------------------------------------------------------- the instructions
 
@@ -752,58 +707,10 @@ class Translator {
             *ended = translated;
             return translated;
         };
+        if (has_shared_semantics(in) && !own(in)) {
+            return shared(in, ended);
+        }
         switch (in.op) {
-            case Op::And: return data_processing(in, Dp::And, ended);
-            case Op::Eor: return data_processing(in, Dp::Eor, ended);
-            case Op::Sub: return data_processing(in, Dp::Sub, ended);
-            case Op::Rsb: return data_processing(in, Dp::Rsb, ended);
-            case Op::Add: return data_processing(in, Dp::Add, ended);
-            case Op::Adc: return data_processing(in, Dp::Adc, ended);
-            case Op::Sbc: return data_processing(in, Dp::Sbc, ended);
-            case Op::Rsc: return data_processing(in, Dp::Rsc, ended);
-            case Op::Tst: return data_processing(in, Dp::Tst, ended);
-            case Op::Teq: return data_processing(in, Dp::Teq, ended);
-            case Op::Cmp: return data_processing(in, Dp::Cmp, ended);
-            case Op::Cmn: return data_processing(in, Dp::Cmn, ended);
-            case Op::Orr: return data_processing(in, Dp::Orr, ended);
-            case Op::Mov: return data_processing(in, Dp::Mov, ended);
-            case Op::Bic: return data_processing(in, Dp::Bic, ended);
-            case Op::Mvn: return data_processing(in, Dp::Mvn, ended);
-            case Op::Orn: return data_processing(in, Dp::Orn, ended);
-            case Op::Movw: return simple(in, Simple::Movw);
-            case Op::Movt: return simple(in, Simple::Movt);
-            case Op::Mul: return simple(in, Simple::Mul);
-            case Op::Mla: return simple(in, Simple::Mla);
-            case Op::Mls: return simple(in, Simple::Mls);
-            case Op::Umull: return simple(in, Simple::Umull);
-            case Op::Umlal: return simple(in, Simple::Umlal);
-            case Op::Smull: return simple(in, Simple::Smull);
-            case Op::Smlal: return simple(in, Simple::Smlal);
-            case Op::Clz: return simple(in, Simple::Clz);
-            case Op::Rev: return simple(in, Simple::Rev);
-            case Op::Rev16: return simple(in, Simple::Rev16);
-            case Op::Revsh: return simple(in, Simple::Revsh);
-            case Op::Rbit: return simple(in, Simple::Rbit);
-            case Op::Uxtb: return simple(in, Simple::Uxtb);
-            case Op::Uxth: return simple(in, Simple::Uxth);
-            case Op::Sxtb: return simple(in, Simple::Sxtb);
-            case Op::Sxth: return simple(in, Simple::Sxth);
-            case Op::Ubfx: return simple(in, Simple::Ubfx);
-            case Op::Sbfx: return simple(in, Simple::Sbfx);
-            case Op::Bfc: return simple(in, Simple::Bfc);
-            case Op::Bfi: return simple(in, Simple::Bfi);
-            case Op::Ldr: return single_transfer(in, Single::Ldr, ended);
-            case Op::Ldrb: return single_transfer(in, Single::Ldrb, ended);
-            case Op::Ldrh: return single_transfer(in, Single::Ldrh, ended);
-            case Op::Ldrsb: return single_transfer(in, Single::Ldrsb, ended);
-            case Op::Ldrsh: return single_transfer(in, Single::Ldrsh, ended);
-            case Op::Str: return single_transfer(in, Single::Str, ended);
-            case Op::Strb: return single_transfer(in, Single::Strb, ended);
-            case Op::Strh: return single_transfer(in, Single::Strh, ended);
-            case Op::Ldrd: return dual_transfer(in, true);
-            case Op::Strd: return dual_transfer(in, false);
-            case Op::Ldm: return block_transfer(in, true, ended);
-            case Op::Stm: return block_transfer(in, false, ended);
             case Op::Mrc: return mrc(in);
             case Op::Mcr: return mcr(in);
             case Op::Ldrex: return synchronise(in, Quick::LoadExclusive, 4);
@@ -814,460 +721,687 @@ class Translator {
             case Op::Strexh: return synchronise(in, Quick::StoreExclusive, 2);
             case Op::Sev: return synchronise(in, Quick::SendEvent, 0);
             case Op::Parallel: return parallel(in);
-            case Op::Sel: return sel(in);
             case Op::Mrs: return mrs(in);
             case Op::Msr: return last_ && end(msr(in));
-            case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Pld: case Op::Pli:
-                wrote_flags_ = eflags_ != Eflags::None;  // nothing assembled: they are as they were
-                return true;
-            // branches end blocks, so each is the last
-            case Op::B: return last_ && end(branch(in, Branch::B));
-            case Op::Bl: return last_ && end(branch(in, Branch::Bl));
-            case Op::BlxImm: return last_ && end(branch(in, Branch::BlxImm));
-            case Op::Bx: return last_ && end(branch(in, Branch::Bx));
-            case Op::BlxReg: return last_ && end(branch(in, Branch::BlxReg));
-            case Op::Cbz: return last_ && end(branch(in, Branch::Cbz));
-            case Op::Cbnz: return last_ && end(branch(in, Branch::Cbnz));
-            case Op::VLdr: case Op::VStr: return vfp_single(in);
-            case Op::VLdm: case Op::VStm: return vfp_multiple(in);
-            case Op::VMovCoreS: case Op::VMovCoreD: case Op::VMovCore2S: return vfp_move(in);
-            case Op::VMrs: return vmrs(in);
-            case Op::VMla: return vfp_data(in, Vfp::Mla);
-            case Op::VMls: return vfp_data(in, Vfp::Mls);
-            case Op::VNmla: return vfp_data(in, Vfp::Nmla);
-            case Op::VNmls: return vfp_data(in, Vfp::Nmls);
-            case Op::VNmul: return vfp_data(in, Vfp::Nmul);
-            case Op::VMul: return vfp_data(in, Vfp::Mul);
-            case Op::VAdd: return vfp_data(in, Vfp::Add);
-            case Op::VSub: return vfp_data(in, Vfp::Sub);
-            case Op::VDiv: return vfp_data(in, Vfp::Div);
-            case Op::VMovImm: return vfp_data(in, Vfp::MovImm);
-            case Op::VMovReg: return vfp_data(in, Vfp::MovReg);
-            case Op::VAbs: return vfp_data(in, Vfp::Abs);
-            case Op::VNeg: return vfp_data(in, Vfp::Neg);
-            case Op::VSqrt: return vfp_data(in, Vfp::Sqrt);
-            case Op::VCmp: return vfp_data(in, Vfp::Cmp);
-            case Op::VCmpe: return vfp_data(in, Vfp::Cmpe);
-            case Op::VCvtFF: return vfp_data(in, Vfp::CvtFF);
-            case Op::VCvtToFloat: return vfp_data(in, Vfp::CvtToFloat);
-            case Op::VCvtToInt: return vfp_data(in, Vfp::CvtToInt);
             case Op::NeonLdStMulti: return neon_multiple(in);
-            case Op::NeonThreeSame: case Op::NeonImm: case Op::NeonDup: return neon_data(in);
-            case Op::Undefined: case Op::Umaal: case Op::Smulxy: case Op::Smlaxy: case Op::Smulwy: case Op::Smlawy:
-            case Op::Smlalxy: case Op::Smuad: case Op::Smusd: case Op::Smlad: case Op::Smlsd: case Op::Smlald:
-            case Op::Smlsld: case Op::Smmul: case Op::Smmla: case Op::Smmls: case Op::Qadd: case Op::Qsub:
-            case Op::Qdadd: case Op::Qdsub: case Op::Ssat: case Op::Usat: case Op::Ssat16: case Op::Usat16:
-            case Op::Usad8: case Op::Usada8: case Op::Pkhbt: case Op::Pkhtb:
-            case Op::Sxtb16: case Op::Uxtb16: case Op::Tbb: case Op::Tbh: case Op::It:
-            case Op::Ldrexd: case Op::Strexd: case Op::Clrex: case Op::Swp: case Op::Swpb: case Op::Cps:
-            case Op::Srs: case Op::Rfe:
-            case Op::Setend: case Op::Svc: case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe: case Op::Wfi:
-            case Op::Isb: case Op::Mcrr: case Op::Mrrc: case Op::VMovCoreScalar:
-            case Op::VMovScalarCore: case Op::VMsr: case Op::VCvtFixed: case Op::VCvtHalf:
-            case Op::NeonThreeDiff: case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc:
-            case Op::NeonExt: case Op::NeonTbl: case Op::NeonLdStLane: case Op::NeonLdStAll:
+            case Op::NeonThreeSame: return neon_data(in);
+            // the helper's
+            case Op::Undefined: case Op::It: case Op::Clrex: case Op::Cps: case Op::Srs: case Op::Rfe: case Op::Setend:
+            case Op::Svc: case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe: case Op::Wfi: case Op::Mcrr:
+            case Op::Mrrc: case Op::NeonThreeDiff: case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc:
+            case Op::NeonExt: case Op::NeonTbl: case Op::Ldm: case Op::Stm: case Op::VMrs: case Op::VMsr:
             case Op::Count_:
-                return false;
+            // shared()'s
+            case Op::And: case Op::Eor: case Op::Sub: case Op::Rsb: case Op::Add: case Op::Adc: case Op::Sbc:
+            case Op::Rsc: case Op::Tst: case Op::Teq: case Op::Cmp: case Op::Cmn: case Op::Orr: case Op::Mov:
+            case Op::Bic: case Op::Mvn: case Op::Orn: case Op::Movw: case Op::Movt: case Op::Mul: case Op::Mla:
+            case Op::Mls: case Op::Umull: case Op::Umlal: case Op::Smull: case Op::Smlal: case Op::Umaal:
+            case Op::Smulxy: case Op::Smlaxy: case Op::Smulwy: case Op::Smlawy: case Op::Smlalxy: case Op::Smuad:
+            case Op::Smusd: case Op::Smlad: case Op::Smlsd: case Op::Smlald: case Op::Smlsld: case Op::Smmul:
+            case Op::Smmla: case Op::Smmls: case Op::Qadd: case Op::Qsub: case Op::Qdadd: case Op::Qdsub: case Op::Ssat:
+            case Op::Usat: case Op::Ssat16: case Op::Usat16: case Op::Clz: case Op::Rev: case Op::Rev16: case Op::Revsh:
+            case Op::Rbit: case Op::Sel: case Op::Usad8: case Op::Usada8: case Op::Pkhbt: case Op::Pkhtb: case Op::Sxtb:
+            case Op::Sxth: case Op::Sxtb16: case Op::Uxtb: case Op::Uxth: case Op::Uxtb16: case Op::Bfc: case Op::Bfi:
+            case Op::Sbfx: case Op::Ubfx: case Op::B: case Op::Bl: case Op::BlxImm: case Op::Bx: case Op::BlxReg:
+            case Op::Cbz: case Op::Cbnz: case Op::Tbb: case Op::Tbh: case Op::Ldr: case Op::Ldrb: case Op::Ldrh:
+            case Op::Ldrsb: case Op::Ldrsh: case Op::Ldrd: case Op::Str: case Op::Strb: case Op::Strh: case Op::Strd:
+            case Op::Ldrexd: case Op::Strexd: case Op::Swp: case Op::Swpb: case Op::Pld: case Op::Pli: case Op::Nop:
+            case Op::Dmb: case Op::Dsb: case Op::Isb: case Op::VLdr: case Op::VStr: case Op::VLdm: case Op::VStm:
+            case Op::VMovCoreS: case Op::VMovCoreD: case Op::VMovCore2S: case Op::VMovCoreScalar:
+            case Op::VMovScalarCore: case Op::VMla: case Op::VMls: case Op::VNmla: case Op::VNmls: case Op::VNmul:
+            case Op::VMul: case Op::VAdd: case Op::VSub: case Op::VDiv: case Op::VMovImm: case Op::VMovReg:
+            case Op::VAbs: case Op::VNeg: case Op::VSqrt: case Op::VCmp: case Op::VCmpe: case Op::VCvtFF:
+            case Op::VCvtToFloat: case Op::VCvtToInt: case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonImm:
+            case Op::NeonDup: case Op::NeonLdStLane: case Op::NeonLdStAll:
+                break;
         }
         return false;
     }
+    // Described in semantics.h, and yet done here in a way of its own: the exclusives, whose helper does all of them,
+    // and UADD8 and USUB8, which have an instruction of the host's for their four lanes. Isb leaves the block.
+    static bool own(const Insn& in) {
+        const bool exclusive = in.op == Op::Ldrex || in.op == Op::Ldrexb || in.op == Op::Ldrexh || in.op == Op::Strex ||
+                               in.op == Op::Strexb || in.op == Op::Strexh;
+        return exclusive || in.op == Op::Isb || (in.op == Op::Parallel && (in.sub == kUadd8 || in.sub == kUsub8));
+    }
+    static constexpr uint32_t kUadd8 = 3 * 6 + 4;
+    static constexpr uint32_t kUsub8 = 3 * 6 + 5;
 
-    // Operand 2 as something to read: a constant, a register, a word of the CpuState, or (shifted) ecx. The carry it
-    // leaves in *carry (NotInDl: inverted, in edx). `want_carry`: compute it. Uses eax, ecx and edx.
-    Operand operand2(const Insn& in, bool want_carry, Carry* carry) {
-        *carry = Carry::Unchanged;
-        if (in.has(flag::kImm)) {
-            if (in.has(flag::kImmCarry)) {
-                *carry = (in.imm >> 31) ? Carry::One : Carry::Zero;
-            }
-            return imm(int32_t(in.imm));
-        }
-        if (in.has(flag::kRegShift)) {
-            return shifted_by_register(in);
-        }
-        const uint32_t n = in.shift_n;
-        const uint32_t pc = pc_value(in);
-        // the carry is what the host's shift leaves in CF
-        const auto shifted = [&] {
-            if (want_carry) {
-                a_.set(CondCode::kAE, dl);
-                a_.movzx(edx, dl);
-                *carry = Carry::NotInDl;
-            }
-            return ecx;
+    // ---------------------------------------------------------------- what semantics.h describes (expressions.h)
+
+    // effect_ of `in`; false if it is not one to be done here.
+    [[gnu::noinline]] bool work_out(const Insn& in, uint32_t pc) {
+        Expressions x(effect_, pc, page_);
+        return perform(x, in) && effect_.supported && is_one_access() && (!effect_.sets_flags() || can_set_flags());
+    }
+    // All of the memory in one piece, in order
+    bool is_one_access() {
+        const auto root = [&](uint8_t at) {
+            const Node& n = effect_[at];
+            const bool is_sum = n.kind == Node::Kind::Add && effect_.is_constant(n.b);
+            return n.kind == Node::Kind::Constant ? Node::kNone : is_sum ? n.a : at;
         };
-        if (in.shift_type == kRrx) {
-            load(ecx, in.rm, pc);
-            borrow_in();
-            a_.cmc();
-            a_.rcr(ecx, imm(1));
-            return shifted();
-        }
-        if (n == 0) {
-            return operand(in.rm, pc);
-        }
-        load(ecx, in.rm, pc);
-        if (n >= 32) {
-            if (in.shift_type == kAsr) {
-                a_.sar(ecx, imm(31));
-                a_.bt(ecx, imm(0));
-                return shifted();
+        values_.begin(effect_);
+        uint32_t next = 0;
+        for (size_t k = 0; k < effect_.access_count; k++) {
+            const Effect::Access& a = effect_.accesses[k];
+            const uint32_t at = values_.offset(a.at);
+            if (k != 0 && (at != next || root(a.at) != root(effect_.accesses[0].at))) {
+                return false;
             }
-            if (in.shift_type == kRor) {  // by 32: the value, its top bit the carry
-                a_.bt(ecx, imm(31));
-                return shifted();
-            }
-            a_.bt(ecx, imm(in.shift_type == kLsl ? 0 : 31));
-            if (n > 32) {
-                a_.clc();
-            }
-            a_.mov(ecx, imm(0));  // (leaves CF)
-            return shifted();
+            next = at + a.bytes;
         }
-        switch (in.shift_type) {
-            case kLsl: a_.shl(ecx, imm(n)); break;
-            case kLsr: a_.shr(ecx, imm(n)); break;
-            case kAsr: a_.sar(ecx, imm(n)); break;
-            default: a_.ror(ecx, imm(n)); break;
-        }
-        return shifted();
+        return true;
     }
-
-    // (the amount is the register's low byte: 32 and up empties the register, and a rotation goes round)
-    Operand shifted_by_register(const Insn& in) {
-        const uint32_t pc = pc_value(in);
-        load(edx, in.ra);
-        if (in.shift_type == kRor) {
-            load(eax, in.rm, pc);
-            a_.mov(ecx, edx);
-            a_.ror(eax, cl);
-            a_.mov(ecx, eax);
-            return ecx;
-        }
-        load(ecx, in.rm, pc);
-        a_.movzx(edx, dl);
-        if (in.shift_type == kAsr) {
-            a_.mov(eax, imm(31));
-            a_.cmp(edx, eax);
-            a_.cmova(edx, eax);
-            a_.sarx(ecx, ecx, edx);
-            return ecx;
-        }
-        if (in.shift_type == kLsl) a_.shlx(ecx, ecx, edx); else a_.shrx(ecx, ecx, edx);
-        a_.cmp(edx, imm(32));
-        a_.sbb(eax, eax);
-        a_.and_(ecx, eax);
-        return ecx;
-    }
-
-    static bool same(const Operand& o, const Gp& r) {
-        return o.is_reg() && o.as<Gp>().id() == r.id();
-    }
-
-    bool data_processing(const Insn& in, Dp op, bool* ended) {
-        bool test = false;
-        bool logical = false;
-        switch (op) {
-            case Dp::Tst: case Dp::Teq: test = logical = true; break;
-            case Dp::Cmp: case Dp::Cmn: test = true; break;
-            case Dp::And: case Dp::Eor: case Dp::Orr: case Dp::Orn: case Dp::Bic: case Dp::Mov: case Dp::Mvn:
-                logical = true;
-                break;
-            case Dp::Sub: case Dp::Rsb: case Dp::Add: case Dp::Adc: case Dp::Sbc: case Dp::Rsc: break;
-        }
-        const bool flags = test || in.has(flag::kS) || in.has(flag::kSOutsideIt);  // never inside an IT block (jit.h)
-        const bool to_pc = !test && in.rd == 15;
-        if (in.has(flag::kRegShift) && (in.ra == 15 || (flags && logical))) {
+    // Whether N Z C V are those that the host's own ADD, SUB, ADC or SBB leaves (C inverted by the last two)
+    bool is_arithmetic() const {
+        const Effect& e = effect_;
+        if (e.nz == Node::kNone || e.carry == Node::kNone || e.overflow == Node::kNone) {
             return false;
         }
-        if (to_pc && (flags || in.has(flag::kReturn) || b_.thumb() || !last_)) {
+        using Kind = Node::Kind;
+        const Node& r = e[e.nz];
+        const bool adds = r.kind == Kind::Add || r.kind == Kind::AddWithCarry;
+        const bool carries = r.kind == Kind::AddWithCarry || r.kind == Kind::SubtractWithCarry;
+        if (!adds && !carries && r.kind != Kind::Subtract) {
             return false;
+        }
+        const Node carry = carries ? Node{Kind::CarryOf, 4, e.nz}
+                                   : Node{adds ? Kind::Carried : Kind::NoBorrow, 4, r.a, r.b};
+        const Node overflow{adds ? Kind::SumOverflows : Kind::DifferenceOverflows, 4, r.a, r.b,
+                            carries ? e.nz : Node::kNone};
+        return e[e.carry] == carry && e[e.overflow] == overflow;
+    }
+    bool can_set_flags() const {
+        const Effect& e = effect_;
+        if (is_arithmetic()) {
+            return std::ranges::all_of(e.registers, [&](uint8_t n) { return n == Node::kNone || n == e.nz; });
+        }
+        const auto on_its_own = [&](uint8_t n) {
+            return n == Node::kNone || (e[n].kind != Node::Kind::CarryOf && e[n].c == Node::kNone) ||
+                   e[n].kind == Node::Kind::Select;
+        };
+        return (e.nz != Node::kNone || e.takes_comparison) && on_its_own(e.carry) && on_its_own(e.overflow);
+    }
+
+    bool shared(const Insn& in, bool* ended) {
+        const Effect& e = effect_;
+        if (!work_out(in, pc_) || (e.exit != Effect::Exit::None && !last_)) {
+            return false;
+        }
+        values_.touched = false;
+        const bool changes_registers =
+            std::ranges::any_of(e.registers, [](uint8_t n) { return n != Node::kNone; });
+        if (e.exit == Effect::Exit::Jump && e.is_constant(e.to) && in.cond < 0xE && !changes_registers) {
+            jump_if(in.cond, new_link(uint32_t(e[e.to].number), b_.thumb()), true);
+            note_jump();
+            exit_to(next_, b_.thumb());
+            *ended = true;
+            return true;
         }
         Label skip;
         const bool conditional = condition(in, &skip);
-
-        Carry carry = Carry::Unchanged;
-        Operand m = operand2(in, flags && logical, &carry);
-        const Operand n = operand(in.rn, pc_value(in));
-        if (flags && logical) {
-            prepare_carry(carry);
+        Label done;
+        const bool can_fail = e.access_count != 0 || e.uses_extension;
+        if (can_fail) {
+            done = a_.new_label();
+            values_.slow = slow_path(done);
+            values_.touched = true;
         }
-        // An addition that sets no flags to a register of its own is an address calculation.
-        if (!flags && !to_pc && host_of(in.rd) != nullptr && n.is_reg() && (op == Dp::Add || op == Dp::Sub) &&
-            (m.is_imm() || (m.is_reg() && op == Dp::Add))) {
-            const Gp d = *host_of(in.rd);
-            const Gp base = n.as<Gp>().r64();
-            if (m.is_imm()) {
-                const auto offset = static_cast<uint32_t>(m.as<asmjit::Imm>().value());
-                const auto disp = std::bit_cast<int32_t>(op == Dp::Add ? offset : 0u - offset);
-                if (d.id() == base.id()) a_.add(d, imm(disp)); else a_.lea(d, ptr(base, disp));
-            } else if (same(m, d)) {
-                a_.add(d, n.as<Gp>());
-            } else if (same(n, d)) {
-                a_.add(d, m.as<Gp>());
-            } else {
-                a_.lea(d, ptr(base, m.as<Gp>().r64()));
+        if (e.uses_extension) {
+            a_.test(byte_ptr(kState, context_ + kCtxVfp), imm(1u << (computes() ? kVfpNativeBit : kVfpEnabledBit)));
+            a_.jz(values_.slow);
+        }
+        if (e.access_count != 0) {
+            const Effect::Access& first = e.accesses[0];
+            const Effect::Access& last = e.accesses[e.access_count - 1];
+            slow_.back().device = e.access_count == 1 && first.bytes <= 4 && !e.uses_extension &&
+                                  e.exit == Effect::Exit::None;
+            values_.begin(e);
+            values_.want(first.at);
+            values_.count();
+            const Gp at = values_.value(first.at);
+            move(eax, at);
+            const uint32_t bytes = values_.offset(last.at) + last.bytes - values_.offset(first.at);
+            host_address(!e.stores, bytes, first.aligned, values_.slow);
+        }
+        carry_out(false);
+        if (e.exit != Effect::Exit::None) {
+            leave_block();
+            if (can_fail) {
+                a_.bind(done);  // (what the helper loaded was the next instruction's own address)
+                leave_at(next_);
             }
-            end_condition(conditional, skip);
-            return true;
-        }
-
-        // d op= y, where d starts as x
-        Operand x = n;
-        Operand y = m;
-        if (op == Dp::Rsb || op == Dp::Rsc) {
-            std::swap(x, y);
-        }
-        if (op == Dp::Mov || op == Dp::Mvn) {
-            x = m;
-            y = Operand();
-        }
-        const bool commutes = op == Dp::And || op == Dp::Tst || op == Dp::Eor || op == Dp::Teq || op == Dp::Orr ||
-                              op == Dp::Add || op == Dp::Cmn || op == Dp::Adc;
-        Gp d = test || to_pc ? eax : out_reg(in.rd, eax);
-        if (same(y, d)) {
-            if (commutes) {
-                std::swap(x, y);
-            } else {
-                d = eax;
-            }
-        }
-        const Gp r = d;
-        // AND and OR of a complement: the complement in ecx
-        const auto complement = [&] {
-            if (y.is_imm()) {
-                y = imm(int32_t(~static_cast<uint32_t>(y.as<asmjit::Imm>().value())));
-                return;
-            }
-            if (!same(y, ecx)) {
-                a_.emit(Inst::kIdMov, ecx, y);
-            }
-            a_.not_(ecx);
-            y = ecx;
-        };
-        if (op == Dp::Bic || op == Dp::Orn) {
-            complement();
-        }
-        // CMP and TST need no copy of a first operand that is a register or, against a constant or a register, a word
-        const bool compare_in_place = (op == Dp::Cmp || op == Dp::Tst) && (x.is_reg() || (x.is_mem() && !y.is_mem()));
-        if (!compare_in_place && !same(x, r)) {
-            a_.emit(Inst::kIdMov, r, x);
-        }
-        Gp tested = r;
-        switch (op) {
-            case Dp::And: case Dp::Bic: a_.emit(Inst::kIdAnd, r, y); break;
-            case Dp::Tst:
-                if (compare_in_place && x.is_reg() && y.is_reg() && !x.as<Gp>().equals(y.as<Gp>())) {
-                    a_.mov(eax, x.as<Gp>());
-                    a_.and_(eax, y.as<Gp>());
-                } else if (compare_in_place && x.is_reg() && y.is_reg()) {
-                    tested = x.as<Gp>();
-                } else {
-                    if (compare_in_place) {
-                        a_.emit(Inst::kIdMov, eax, x);
-                    }
-                    a_.emit(Inst::kIdAnd, eax, y);
-                }
-                break;
-            case Dp::Eor: case Dp::Teq: a_.emit(Inst::kIdXor, r, y); break;
-            case Dp::Orr: case Dp::Orn: a_.emit(Inst::kIdOr, r, y); break;
-            case Dp::Mov: break;
-            case Dp::Mvn: a_.not_(r); break;
-            case Dp::Add: case Dp::Cmn: a_.emit(Inst::kIdAdd, r, y); break;
-            case Dp::Sub: case Dp::Rsb: a_.emit(Inst::kIdSub, r, y); break;
-            case Dp::Cmp: a_.emit(Inst::kIdCmp, compare_in_place ? x : Operand(r), y); break;
-            case Dp::Adc:
-                borrow_in();
-                a_.cmc();
-                a_.emit(Inst::kIdAdc, r, y);
-                break;
-            case Dp::Sbc: case Dp::Rsc:
-                borrow_in();
-                a_.emit(Inst::kIdSbb, r, y);
-                break;
-        }
-        if (to_pc) {
-            exit_bx();
-            *ended = true;
             if (conditional) {
                 a_.bind(skip);
                 exit_to(next_, b_.thumb());
             }
+            *ended = true;
             return true;
         }
-        const bool adds = op == Dp::Add || op == Dp::Cmn || op == Dp::Adc;
-        if (flags && !logical && adds) {
-            a_.cmc();
-        }
-        if (!test) {
-            commit(in.rd, r);  // (leaves the host's flags)
-        }
-        if (flags) {
-            if (logical) {
-                logical_flags(tested, carry);
-            } else {
-                arith_flags();
-            }
+        if (can_fail) {
+            a_.bind(done);
+            values_.touched = true;
         }
         end_condition(conditional, skip);
         return true;
     }
+    // It needs the host's floating point to be in the FPSCR's mode.
+    bool computes() const {
+        for (size_t k = 0; k < effect_.count; k++) {
+            const Node::Kind kind = effect_.nodes[k].kind;
+            if (values_.is_float(uint8_t(k)) || kind == Node::Kind::ToInteger || kind == Node::Kind::ToUnsigned) {
+                return true;
+            }
+        }
+        return effect_.compares;
+    }
 
-    // The ones that read only core registers other than the PC (they read s.r[] directly) and set no flags.
-    bool simple(const Insn& in, Simple op) {
-        bool uses_n = false, uses_m = false, uses_a = false;
-        switch (op) {
-            case Simple::Movw: case Simple::Movt: case Simple::Bfc: break;
-            case Simple::Mul: uses_n = uses_m = true; break;
-            case Simple::Mla: case Simple::Mls: case Simple::Umull: case Simple::Umlal: case Simple::Smull:
-            case Simple::Smlal:
-                uses_n = uses_m = uses_a = true;
-                break;
-            case Simple::Clz: case Simple::Rev: case Simple::Rev16: case Simple::Revsh: case Simple::Rbit:
-            case Simple::Uxtb: case Simple::Uxth: case Simple::Sxtb: case Simple::Sxth:
-                uses_m = true;
-                break;
-            case Simple::Ubfx: case Simple::Sbfx: case Simple::Bfi: uses_n = true; break;
+    // Out of line: the transfer `in`, whose address is in eax, to `done` if it was a device's register.
+    void device_access(const Insn& in, const Label& done) {
+        if (!work_out(in, pc_)) {
+            return;
         }
-        if (in.rd == 15 || in.has(flag::kS) || in.has(flag::kSOutsideIt) || (uses_n && in.rn == 15) ||
-            (uses_m && in.rm == 15) || (uses_a && in.ra == 15)) {
-            return false;
+        const Effect::Access& access = effect_.accesses[0];
+        if (effect_.stores) {
+            const Node& v = effect_[access.value];
+            if (v.kind == Node::Kind::Register) {
+                load(esi, unsigned(v.number));
+            } else {
+                a_.mov(esi, imm(uint32_t(v.number)));  // the PC
+            }
         }
-        const uint32_t lsb = in.imm2 & 0xFF;
-        const uint32_t field = in.imm2 >> 8;
-        if ((op == Simple::Ubfx || op == Simple::Sbfx || op == Simple::Bfi || op == Simple::Bfc) &&
-            (lsb >= 32 || field == 0 || field > 32)) {
-            return false;
+        const Label not_device = a_.new_label();
+        call_quick(effect_.stores ? Quick::Store : Quick::Load, access.bytes, not_device);
+        carry_out(true);
+        a_.cmp(ctx32(kCtxLeave), imm(0));
+        a_.je(done);
+        leave_at(next_);
+        a_.bind(not_device);
+    }
+
+    // What effect_ says, now that nothing can stop it but its own floats: the address is where host_address() leaves
+    // it, or (`quick`) the quick helper has made the access and what it loaded is in eax. All but the exit.
+    void carry_out(bool quick) {
+        const Effect& e = effect_;
+        const bool sets = (e.nz != Node::kNone || e.takes_comparison) && !dead_flags_[k_];
+        const bool arithmetic = sets && is_arithmetic();
+        const bool others = sets && !arithmetic && !e.takes_comparison;
+        const bool is_kept = std::ranges::find(e.registers, e.nz) != e.registers.end();
+        values_.begin(e);
+        if (!quick && e.stores) {
+            for (size_t k = 0; k < e.access_count; k++) {
+                values_.want(e.accesses[k].value);
+            }
         }
-        Label skip;
-        const bool conditional = condition(in, &skip);
-        const Gp r = out_reg(in.rd, eax);
-        switch (op) {
-            case Simple::Movw:
-                a_.mov(r, imm(in.imm));
-                commit(in.rd, r);
-                break;
-            case Simple::Movt:
-                load(eax, in.rd);
-                a_.movzx(eax, ax);
-                a_.or_(eax, imm(int32_t(in.imm << 16)));
-                commit(in.rd, eax);
-                break;
-            case Simple::Mul: case Simple::Mla: case Simple::Mls:
-                load(ecx, in.rn);
-                a_.emit(Inst::kIdImul, ecx, operand(in.rm, 0));
-                if (op == Simple::Mla) {
-                    a_.emit(Inst::kIdAdd, ecx, operand(in.ra, 0));
-                } else if (op == Simple::Mls) {
-                    load(eax, in.ra);
-                    a_.sub(eax, ecx);
-                    a_.mov(ecx, eax);
+        for (const uint8_t n : e.registers) {
+            values_.want(n);
+        }
+        for (size_t k = 0; k < e.extension_count; k++) {
+            values_.want(e.extension[k].value);
+        }
+        values_.want(e.saturated);
+        if (e.compares) {
+            values_.want(e.compared_a);
+            values_.want(e.compared_b);
+        }
+        if (arithmetic && !is_kept) {
+            values_.want(e.nz);
+        }
+        if (others) {
+            values_.want(e.nz);
+            values_.want(e.carry);
+            values_.want(e.overflow);
+        }
+        values_.want(e.to);
+        values_.count();
+        if (e.access_count != 0 && !quick) {
+            values_.memory_is_there();
+        } else if (quick && !e.stores) {
+            for (size_t k = 0; k < e.count; k++) {
+                if (e.nodes[k].kind == Node::Kind::Loaded) {
+                    values_.loaded_is_there(uint8_t(k));
                 }
-                commit(in.rd, ecx);
+            }
+        }
+        if (e.stores && !quick) {
+            store_all();
+        }
+        if (e.compares) {
+            compare();
+        }
+        if (e.takes_comparison && !dead_flags_[k_]) {
+            take_comparison();
+        }
+        if (e.saturated != Node::kNone) {
+            const Gp q = flag_in_register(e.saturated, true);
+            a_.shl(q, imm(std::countr_zero(kCpsrQ)));
+            a_.or_(dword_ptr(kState, kStateCpsr), q);
+            values_.give_back(q);
+        }
+        if (arithmetic) {
+            arithmetic_with_flags();
+        } else {
+            NewCarry carry;
+            if (others) {
+                carry = prepare_carry();
+            }
+            hold_target();
+            write_registers();
+            write_extension();
+            if (others) {
+                write_flags(carry);
+            }
+        }
+    }
+
+    // The flag as 0 or 1 (or the other way around), in a temporary to give back
+    Gp flag_in_register(uint8_t n, bool set) {
+        const CondCode c = values_.test(n);
+        values_.done(n);
+        const Gp r = values_.temporary();
+        a_.set(set ? c : negate_cond(c), r.r8());
+        a_.movzx(r, r.r8());
+        return r;
+    }
+
+    void arithmetic_with_flags() {
+        const Effect& e = effect_;
+        const Node& r = e[e.nz];
+        const bool adds = r.kind == Node::Kind::Add || r.kind == Node::Kind::AddWithCarry;
+        const auto rd = std::ranges::find(e.registers, e.nz);
+        if (rd == e.registers.end() && r.kind == Node::Kind::Subtract) {
+            Operand x = values_.source(r.a);
+            const Operand y = values_.source(r.b);
+            if (x.is_imm() || (x.is_mem() && y.is_mem())) {
+                x = values_.value(r.a);
+            }
+            a_.emit(Inst::kIdCmp, x, y);
+        } else {
+            const auto n = unsigned(rd - e.registers.begin());
+            const Gp v = values_.with_flags(e.nz, rd == e.registers.end() ? nullptr : host_of(n));
+            if (rd != e.registers.end()) {
+                commit(n, v);  // (leaves the host's flags)
+            }
+        }
+        if (adds) {
+            a_.cmc();
+        }
+        arith_flags();
+    }
+
+    // C and V that are not the host's own for the result
+    struct NewCarry {
+        std::optional<bool> known;     // C
+        Gp inverted;                   // if it is not
+        bool changes_overflow = false;
+        std::optional<bool> overflow;  // V
+        Gp overflow_in;
+    };
+    NewCarry prepare_carry() {
+        const Effect& e = effect_;
+        NewCarry out;
+        const auto known = [&](uint8_t n) {
+            values_.done(n);
+            return e[n].number != 0;
+        };
+        if (e.carry == Node::kNone) {
+            out.inverted = values_.temporary();
+            a_.movzx(out.inverted, flags_ah());
+            a_.and_(out.inverted, imm(1));
+            values_.touched = true;
+        } else if (e.is_constant(e.carry)) {
+            out.known = known(e.carry);
+        } else {
+            out.inverted = flag_in_register(e.carry, false);
+        }
+        out.changes_overflow = e.overflow != Node::kNone;
+        if (out.changes_overflow && e.is_constant(e.overflow)) {
+            out.overflow = known(e.overflow);
+        } else if (out.changes_overflow) {
+            out.overflow_in = flag_in_register(e.overflow, true);
+        }
+        return out;
+    }
+    void out_of_eax(Gp& r) {  // (the host's flags stay)
+        if (r.is_valid() && r.id() == eax.id()) {
+            const Gp t = values_.temporary();
+            a_.mov(t, eax);
+            values_.give_back(eax);
+            r = t;
+        }
+    }
+    void write_flags(NewCarry carry) {
+        values_.test_sign(effect_.nz);
+        if (carry.known && carry.overflow && !*carry.overflow) {  // what a test leaves, but for C
+            if (!*carry.known) {
+                a_.stc();
+            }
+            arith_flags();
+            return;
+        }
+        out_of_eax(carry.inverted);
+        out_of_eax(carry.overflow_in);
+        a_.lahf();  // (by now eax is free)
+        a_.movzx(eax, ah);
+        if (!carry.known) {
+            a_.lea(eax, ptr(rax, carry.inverted.r64()));
+            values_.give_back(carry.inverted);
+        } else if (!*carry.known) {
+            a_.lea(eax, ptr(rax, 1));
+        }
+        a_.mov(flags_ah(), al);
+        if (carry.overflow) {
+            a_.mov(byte_ptr(kState, context_ + kCtxFlags), imm(*carry.overflow ? 1 : 0));
+        } else if (carry.changes_overflow) {
+            a_.mov(byte_ptr(kState, context_ + kCtxFlags), carry.overflow_in.r8());
+            values_.give_back(carry.overflow_in);
+        }
+        eflags_ = Eflags::NZ;
+        wrote_flags_ = true;
+    }
+
+    // ---- memory
+
+    // `bytes` (a multiple of 4) between the accesses' memory from `at` and the CpuState at `offset`
+    void copy(bool to_state, int32_t offset, const Mem& at, uint32_t bytes) {
+        uint32_t k = 0;
+        const auto piece = [&](uint32_t size, const auto& emit) {
+            for (; k + size <= bytes; k += size) {
+                Mem memory = at.clone_adjusted(k);
+                Mem state = ptr(kState, offset + int32_t(k));
+                memory.set_size(size);
+                state.set_size(size);
+                emit(memory, state);
+            }
+        };
+        piece(16, [&](const Mem& memory, const Mem& state) {
+            a_.movups(xmm0, to_state ? memory : state);
+            a_.movups(to_state ? state : memory, xmm0);
+        });
+        if (k == bytes) {
+            return;
+        }
+        const Gp t = values_.temporary();
+        for (const Gp& v : {t.r64(), t}) {
+            piece(v.size(), [&](const Mem& memory, const Mem& state) {
+                a_.mov(v, to_state ? memory : state);
+                a_.mov(to_state ? state : memory, v);
+            });
+        }
+        values_.give_back(t);
+    }
+    // Where the CpuState has a register whose home that is, or an extension register
+    std::optional<int32_t> home(uint8_t n) const {
+        const Node& node = effect_[n];
+        if (values_.is_worked_out(n) || node.bytes < 4) {
+            return std::nullopt;
+        }
+        if (node.kind == Node::Kind::Element) {
+            return kStateD + int32_t(node.number);
+        }
+        if (node.kind == Node::Kind::Register && host_of(unsigned(node.number)) == nullptr) {
+            return kStateR + int32_t(4 * node.number);
+        }
+        return std::nullopt;
+    }
+    void store_all() {
+        const Effect& e = effect_;
+        for (size_t k = 0; k < e.access_count;) {
+            const Effect::Access& access = e.accesses[k];
+            const Mem at = values_.memory(k, access.bytes);
+            const auto from = home(access.value);
+            if (from && effect_[access.value].bytes == access.bytes) {  // (neighbours there too, at once)
+                uint32_t bytes = 0;
+                do {
+                    bytes += e.accesses[k].bytes;
+                    values_.drop(e.accesses[k].value);
+                    k++;
+                } while (k < e.access_count && home(e.accesses[k].value) == *from + int32_t(bytes) &&
+                         effect_[e.accesses[k].value].bytes == e.accesses[k].bytes);
+                copy(false, *from, at, bytes);
+                continue;
+            }
+            if (e.is_constant(access.value) && access.bytes <= 4) {
+                a_.mov(at, imm(int32_t(uint32_t(e[access.value].number))));
+            } else {
+                const Gp v = values_.value(access.value);
+                switch (access.bytes) {
+                    case 1: a_.mov(at, v.r8()); break;
+                    case 2: a_.mov(at, v.r16()); break;
+                    case 4: a_.mov(at, v); break;
+                    default: a_.mov(at, v.r64()); break;
+                }
+            }
+            values_.done(access.value);
+            k++;
+        }
+        values_.free_memory();
+    }
+
+    // ---- registers
+
+    static Node old_register(unsigned n) { return {.kind = Node::Kind::Register, .number = n}; }
+
+    // What was loaded for the registers whose home is the CpuState, neighbours at once
+    void copy_loaded(std::array<uint8_t, 15>& registers) {
+        const Effect& e = effect_;
+        const auto is_copy = [&](unsigned n) {
+            const uint8_t node = n < 15 ? registers[n] : Node::kNone;
+            return node != Node::kNone && host_of(n) == nullptr && e[node].kind == Node::Kind::Loaded &&
+                   e.accesses[e[node].number].bytes == 4 && values_.uses(node) == 1 && !values_.is_worked_out(node) &&
+                   !values_.needs(old_register(n));
+        };
+        for (unsigned n = 0; n < 15; n++) {
+            if (!is_copy(n) || !is_copy(n + 1)) {
+                continue;
+            }
+            const size_t first = e[registers[n]].number;
+            const unsigned from = n;
+            for (; is_copy(n) && e[registers[n]].number == first + (n - from); n++) {
+            }
+            copy(true, kStateR + int32_t(4 * from), values_.memory(first, 4), 4 * (n - from));
+            for (unsigned k = from; k < n; k++) {
+                values_.drop_loaded(registers[k]);
+                registers[k] = Node::kNone;
+            }
+            n--;
+        }
+    }
+    void write_registers() {
+        std::array<uint8_t, 15> registers = effect_.registers;
+        copy_loaded(registers);
+        std::array<uint8_t, 15> later;
+        later.fill(Node::kNone);
+        while (true) {
+            unsigned some = 15;
+            unsigned next = 15;
+            for (unsigned n = 0; n < 15 && next == 15; n++) {
+                if (registers[n] != Node::kNone) {
+                    some = n;
+                    next = values_.needs(old_register(n), registers[n]) ? 15 : n;
+                }
+            }
+            if (some == 15) {
                 break;
-            case Simple::Umull: case Simple::Umlal: case Simple::Smull: case Simple::Smlal: {  // RdLo = ra, RdHi = rd
-                const bool is_signed = op == Simple::Smull || op == Simple::Smlal;
-                if (is_signed) {
-                    a_.emit(Inst::kIdMovsxd, rax, operand(in.rn, 0));
-                    a_.emit(Inst::kIdMovsxd, rcx, operand(in.rm, 0));
+            }
+            if (next == 15) {  // each is needed for another yet
+                values_.prepare_copy(registers[some]);
+                later[some] = std::exchange(registers[some], Node::kNone);
+                continue;
+            }
+            write_register(next, std::exchange(registers[next], Node::kNone));
+        }
+        for (unsigned n = 0; n < 15; n++) {
+            if (later[n] != Node::kNone) {
+                write_register(n, later[n]);
+            }
+        }
+    }
+    void write_register(unsigned n, uint8_t node) {
+        const Effect& e = effect_;
+        if (const Gp* h = host_of(n)) {
+            move(*h, values_.value(node, h));
+            values_.is_in_guest(node, n);
+            values_.done(node);
+            return;
+        }
+        if (e.is_constant(node)) {
+            a_.mov(reg_mem(n), imm(int32_t(uint32_t(e[node].number))));
+        } else if (e[node].kind == Node::Kind::Add && e.is_constant(e[node].b) && e[e[node].a] == old_register(n) &&
+                   values_.uses(node) == 1 && !values_.is_worked_out(node) && !values_.is_worked_out(e[node].a)) {
+            a_.add(reg_mem(n), imm(int32_t(uint32_t(e[e[node].b].number))));
+            values_.touched = true;
+            values_.drop(node);
+            return;
+        } else {
+            a_.mov(reg_mem(n), values_.value(node));
+        }
+        values_.done(node);
+    }
+
+    void write_extension() {
+        const Effect& e = effect_;
+        std::array<bool, Effect::kAccesses> later{};
+        for (size_t k = 0; k < e.extension_count;) {
+            const Effect::ExtensionWrite& w = e.extension[k];
+            const auto is_copy = [&](size_t j) {
+                const uint8_t n = e.extension[j].value;
+                return e[n].kind == Node::Kind::Loaded && e.accesses[e[n].number].bytes >= 4 && values_.uses(n) == 1 &&
+                       e[n].bytes == e.extension[j].bytes;
+            };
+            if (is_copy(k)) {  // (nothing that loads reads one)
+                const size_t first = e[w.value].number;
+                uint32_t bytes = 0;
+                size_t j = k;
+                for (; j < e.extension_count && is_copy(j) && e[e.extension[j].value].number == first + (j - k) &&
+                       e.extension[j].from == w.from + bytes;
+                     j++) {
+                    bytes += e.extension[j].bytes;
+                }
+                copy(true, kStateD + int32_t(w.from), values_.memory(first, 4), bytes);
+                for (; k < j; k++) {
+                    values_.drop_loaded(e.extension[k].value);
+                }
+                continue;
+            }
+            if (values_.needs_bytes(w.from, w.bytes, w.value)) {
+                values_.prepare(w.value);
+                later[k] = true;
+            } else {
+                write_extension(w);
+            }
+            k++;
+        }
+        for (size_t k = 0; k < e.extension_count; k++) {
+            if (later[k]) {
+                write_extension(e.extension[k]);
+            }
+        }
+    }
+    void write_extension(const Effect::ExtensionWrite& w) {
+        const Mem to(kState, kStateD + int32_t(w.from), w.bytes);
+        if (values_.is_float(w.value)) {
+            const Vec v = values_.vector(w.value);
+            if (w.bytes == 8) a_.movsd(to, v); else a_.movss(to, v);
+            return;
+        }
+        if (effect_.is_constant(w.value) && w.bytes <= 4) {
+            a_.mov(to, imm(int32_t(uint32_t(effect_[w.value].number))));
+        } else {
+            const Gp v = values_.value(w.value);
+            switch (w.bytes) {
+                case 1: a_.mov(to, v.r8()); break;
+                case 2: a_.mov(to, v.r16()); break;
+                case 4: a_.mov(to, v); break;
+                default: a_.mov(to, v.r64()); break;
+            }
+        }
+        values_.done(w.value);
+    }
+
+    // VCMP, VCMPE: to the FPSCR. (Nothing else is going on: eax and ecx are free.)
+    void compare() {
+        const Effect& e = effect_;
+        const bool dbl = e[e.compared_a].bytes == 8;
+        const Vec x = values_.vector(e.compared_a);
+        const Operand y = values_.float_source(e.compared_b);
+        const auto id = e.compares_any ? (dbl ? Inst::kIdComisd : Inst::kIdComiss)
+                                       : (dbl ? Inst::kIdUcomisd : Inst::kIdUcomiss);
+        a_.emit(id, x, y);
+        // ZF PF CF: 000 greater, 001 less, 100 equal, 111 unordered; to N Z C V 0010, 1000, 0110, 0011
+        a_.lahf();
+        a_.movzx(eax, ah);
+        a_.mov(ecx, imm(0x45));
+        a_.pext(eax, eax, ecx);
+        a_.shl(eax, imm(2));
+        a_.mov(ecx, imm(0x30060082));
+        a_.shrx(ecx, ecx, eax);
+        a_.shl(ecx, imm(28));
+        a_.mov(eax, dword_ptr(kState, kStateFpscr));
+        a_.and_(eax, imm(0x0FFFFFFF));
+        a_.or_(eax, ecx);
+        a_.mov(dword_ptr(kState, kStateFpscr), eax);
+    }
+    void take_comparison() {
+        a_.mov(eax, dword_ptr(kState, kStateFpscr));
+        a_.shr(eax, imm(28));
+        a_.mov(ecx, imm(kFlagMask));
+        a_.pdep(eax, eax, ecx);
+        a_.xor_(eax, imm(kFlagNotC));
+        a_.mov(flags_mem(), eax);
+    }
+
+    // ---- where it goes
+
+    // A target in a register that is about to be written goes to a temporary first. (BLX LR)
+    void hold_target() {
+        const Effect& e = effect_;
+        if (e.to != Node::kNone && e[e.to].kind == Node::Kind::Register && e.registers[e[e.to].number] != Node::kNone) {
+            values_.prepare_copy(e.to);
+        }
+    }
+    void leave_block() {
+        const Effect& e = effect_;
+        if (e.exit == Effect::Exit::JumpIf) {
+            const CondCode c = values_.test(e.to);
+            a_.long_().j(c, new_link(e.target, b_.thumb()));
+            note_jump();
+            exit_to(next_, b_.thumb());
+            return;
+        }
+        const bool exchanges = e.exit == Effect::Exit::Exchange;
+        if (e.is_constant(e.to)) {
+            const auto to = uint32_t(e[e.to].number);
+            const bool thumb = exchanges ? (to & 1) != 0 : b_.thumb();
+            if (thumb != b_.thumb()) {
+                if (thumb) {
+                    a_.or_(dword_ptr(kState, kStateCpsr), imm(int32_t(kCpsrT)));
                 } else {
-                    load(eax, in.rn);
-                    load(ecx, in.rm);
+                    a_.and_(dword_ptr(kState, kStateCpsr), imm(int32_t(~kCpsrT)));
                 }
-                a_.imul(rax, rcx);
-                if (op == Simple::Umlal || op == Simple::Smlal) {
-                    load(ecx, in.rd);
-                    load(edx, in.ra);
-                    a_.shl(rcx, imm(32));
-                    a_.or_(rcx, rdx);
-                    a_.add(rax, rcx);
-                }
-                commit(in.ra, eax);
-                a_.shr(rax, imm(32));
-                commit(in.rd, eax);
-                break;
             }
-            case Simple::Clz:
-                a_.emit(Inst::kIdLzcnt, eax, operand(in.rm, 0));
-                commit(in.rd, eax);
-                break;
-            case Simple::Rev: case Simple::Rev16: case Simple::Revsh:
-                load(eax, in.rm);
-                a_.bswap(eax);
-                if (op == Simple::Rev16) a_.ror(eax, imm(16));
-                if (op == Simple::Revsh) a_.sar(eax, imm(16));
-                commit(in.rd, eax);
-                break;
-            case Simple::Rbit:  // the bytes, then the bits of each, by halves
-                load(eax, in.rm);
-                a_.bswap(eax);
-                for (const auto& [mask, n] :
-                     {std::pair{0x0F0F0F0F, 4}, std::pair{0x33333333, 2}, std::pair{0x55555555, 1}}) {
-                    a_.mov(ecx, eax);
-                    a_.shr(ecx, imm(n));
-                    a_.and_(ecx, imm(mask));
-                    a_.and_(eax, imm(mask));
-                    a_.shl(eax, imm(n));
-                    a_.or_(eax, ecx);
-                }
-                commit(in.rd, eax);
-                break;
-            case Simple::Uxtb: case Simple::Uxth: case Simple::Sxtb: case Simple::Sxth: {
-                // rotate, extend, and add rn if there is one
-                Gp m = in_reg(in.rm, ecx);
-                if (const uint32_t rot = in.shift_n & 31u; rot != 0) {
-                    a_.rorx(ecx, m, imm(rot));
-                    m = ecx;
-                }
-                const Gp to = in.rn == 15 ? r : eax;
-                if (op == Simple::Uxtb) a_.movzx(to, m.r8());
-                else if (op == Simple::Uxth) a_.movzx(to, m.r16());
-                else if (op == Simple::Sxtb) a_.movsx(to, m.r8());
-                else a_.movsx(to, m.r16());
-                if (in.rn != 15) {
-                    a_.emit(Inst::kIdAdd, eax, operand(in.rn, 0));
-                }
-                commit(in.rd, to);
-                break;
-            }
-            case Simple::Ubfx: case Simple::Sbfx: {
-                const uint32_t width = std::min(field, 32 - lsb);
-                load(eax, in.rn);
-                if (op == Simple::Ubfx) {
-                    if (lsb != 0) a_.shr(eax, imm(lsb));
-                    if (lsb + width < 32) a_.and_(eax, imm((1u << width) - 1));
-                } else {
-                    if (lsb + width < 32) a_.shl(eax, imm(32 - lsb - width));
-                    if (width < 32) a_.sar(eax, imm(32 - width));
-                }
-                commit(in.rd, eax);
-                break;
-            }
-            case Simple::Bfc: case Simple::Bfi: {
-                const uint32_t mask = (field >= 32 ? 0xFFFFFFFFu : (1u << field) - 1) << lsb;
-                if (op == Simple::Bfi) {
-                    load(ecx, in.rn);
-                    if (lsb != 0) a_.shl(ecx, imm(lsb));
-                    a_.and_(ecx, imm(int32_t(mask)));
-                }
-                load(eax, in.rd);
-                a_.and_(eax, imm(int32_t(~mask)));
-                if (op == Simple::Bfi) a_.or_(eax, ecx);
-                commit(in.rd, eax);
-                break;
-            }
+            exit_to(to, thumb);
+            return;
         }
-        end_condition(conditional, skip);
-        return true;
+        move(eax, values_.value(e.to));
+        if (exchanges) {
+            exit_bx();
+        } else {
+            a_.and_(eax, imm(b_.thumb() ? ~1 : ~3));
+            if (b_.thumb()) {
+                a_.or_(eax, imm(1));
+            }
+            exit_key();
+        }
     }
 
     // -------------------------------------------------------------------------------------- loads and stores
 
     // The host address of `bytes` at the guest address in eax -- `aligned` (a power of two) and all on one page the
     // software TLB holds for this access -- as rcx + rax; else to `slow`, nothing done. Leaves eax the address's
-    // offset in its page; what `before_offset` emits runs with the whole address still there, when nothing can fail.
-    template <class Before>
-    void host_address(bool load_access, uint32_t bytes, uint32_t aligned, const Label& slow, Before&& before_offset) {
+    // offset in its page.
+    void host_address(bool load_access, uint32_t bytes, uint32_t aligned, const Label& slow) {
         const int32_t kind = load_access ? kSoftRead : kSoftWrite;
         if (bytes > aligned) {
             a_.mov(edx, eax);
@@ -1288,168 +1422,9 @@ class Translator {
             a_.jne(slow);
         }
         a_.mov(rcx, qword_ptr(kSoft, rcx, 0, kind + kEntryHost));
-        before_offset();
         a_.and_(eax, imm(0xFFF));
     }
     static_assert(sizeof(SoftTlbEntry) == 16);
-
-    // `base` plus or minus the offset of `in` (an immediate, or a register shifted left) into eax
-    void offset_address(const Insn& in) {
-        const uint32_t pc = pc_value(in);
-        const bool up = in.has(flag::kU);
-        if (in.has(flag::kImm)) {
-            const uint32_t offset = up ? in.imm : 0u - in.imm;
-            if (in.rn == 15) {
-                a_.mov(eax, imm(pc + offset));
-            } else if (const Gp* h = host_of(in.rn)) {
-                a_.lea(eax, ptr(h->r64(), std::bit_cast<int32_t>(offset)));
-            } else {
-                load(eax, in.rn);
-                if (offset != 0) a_.add(eax, imm(int32_t(offset)));
-            }
-            return;
-        }
-        const uint32_t n = in.shift_n & 31u;
-        const Gp* rn = host_of(in.rn);
-        const Gp* rm = host_of(in.rm);
-        if (up && rn && rm && n < 4) {
-            a_.lea(eax, ptr(rn->r64(), rm->r64(), n));
-            return;
-        }
-        load(ecx, in.rm);
-        if (n != 0) a_.shl(ecx, imm(n));
-        load(eax, in.rn, pc);
-        if (up) a_.add(eax, ecx); else a_.sub(eax, ecx);
-    }
-    // the same added to the base register itself (post-indexed)
-    void step_base(const Insn& in) {
-        const bool up = in.has(flag::kU);
-        const Operand base = operand(in.rn, 0);
-        if (in.has(flag::kImm)) {
-            a_.emit(up ? Inst::kIdAdd : Inst::kIdSub, base, imm(int32_t(in.imm)));
-            return;
-        }
-        load(edx, in.rm);
-        if (const uint32_t n = in.shift_n & 31u; n != 0) a_.shl(edx, imm(n));
-        a_.emit(up ? Inst::kIdAdd : Inst::kIdSub, base, edx);
-    }
-
-    bool single_transfer(const Insn& in, Single op, bool* ended) {
-        bool is_load = true;
-        unsigned size = 4;
-        switch (op) {
-            case Single::Ldr: break;
-            case Single::Ldrb: case Single::Ldrsb: size = 1; break;
-            case Single::Ldrh: case Single::Ldrsh: size = 2; break;
-            case Single::Str: is_load = false; break;
-            case Single::Strb: is_load = false; size = 1; break;
-            case Single::Strh: is_load = false; size = 2; break;
-        }
-        const bool writeback = in.has(flag::kW) && in.rn != 15;
-        const bool to_pc = in.rd == 15;
-        if (in.has(flag::kUser) || (to_pc && (op != Single::Ldr || !last_)) || (writeback && in.rn == in.rd)) {
-            return false;
-        }
-        if (!in.has(flag::kImm) && (in.rm == 15 || in.shift_type != kLsl)) {
-            return false;
-        }
-        Label skip;
-        const bool conditional = condition(in, &skip);
-        if (const auto constant = literal(in, op); constant && !to_pc) {
-            if (const Gp* h = host_of(in.rd)) {
-                a_.mov(*h, imm(*constant));
-            } else {
-                a_.mov(reg_mem(in.rd), imm(int32_t(*constant)));
-            }
-            end_condition(conditional, skip);
-            return true;
-        }
-        const Label done = a_.new_label();
-        const Label slow = slow_path(done);
-        const bool pre = in.has(flag::kP);
-        if (!to_pc && !(is_load && pre && writeback)) {
-            slow_.back().device = op;
-        }
-        if (pre) {
-            offset_address(in);
-        } else {
-            load(eax, in.rn, pc_value(in));
-        }
-        host_address(is_load, size, size, slow, [&] {
-            // a store's value is the base as it was, when they are the same register
-            if (writeback && is_load) {
-                if (pre) commit(in.rn, eax); else step_base(in);
-            }
-            if (writeback && !is_load && pre) {
-                a_.mov(esi, eax);
-            }
-        });
-        const Mem at = ptr(rcx, rax);
-        if (is_load) {
-            const Gp v = to_pc ? eax : out_reg(in.rd, eax);
-            switch (op) {
-                case Single::Ldr: a_.mov(v, at); break;
-                case Single::Ldrb: a_.movzx(v, byte_ptr(rcx, rax)); break;
-                case Single::Ldrh: a_.movzx(v, word_ptr(rcx, rax)); break;
-                case Single::Ldrsb: a_.movsx(v, byte_ptr(rcx, rax)); break;
-                case Single::Ldrsh: a_.movsx(v, word_ptr(rcx, rax)); break;
-                case Single::Str: case Single::Strb: case Single::Strh: break;
-            }
-            if (to_pc) {
-                exit_bx();
-                a_.bind(done);  // the helper's load of the next instruction's own address
-                leave_at(next_);
-                if (conditional) {
-                    a_.bind(skip);
-                    exit_to(next_, b_.thumb());
-                }
-                *ended = true;
-                return true;
-            }
-            commit(in.rd, v);
-        } else {
-            const Gp v = in_reg(in.rd, edx);
-            if (size == 4) a_.mov(at, v);
-            else if (size == 2) a_.mov(at, v.r16());
-            else a_.mov(at, v.r8());
-            if (writeback) {
-                if (pre) commit(in.rn, esi); else step_base(in);
-            }
-        }
-        a_.bind(done);
-        end_condition(conditional, skip);
-        return true;
-    }
-
-    // Out of line: the transfer `in`, whose address is in eax, to `done` if it was a device's register.
-    void device_access(const Insn& in, Single op, const Label& done) {
-        uint32_t size = 4;
-        bool is_load = true;
-        switch (op) {
-            case Single::Ldr: break;
-            case Single::Ldrb: case Single::Ldrsb: size = 1; break;
-            case Single::Ldrh: case Single::Ldrsh: size = 2; break;
-            case Single::Str: is_load = false; break;
-            case Single::Strb: is_load = false; size = 1; break;
-            case Single::Strh: is_load = false; size = 2; break;
-        }
-        const Label not_device = a_.new_label();
-        if (!is_load) load(esi, in.rd);
-        call_quick(is_load ? Quick::Load : Quick::Store, size, not_device);
-        const bool writeback = in.has(flag::kW) && in.rn != 15;
-        if (writeback) {
-            if (in.has(flag::kP)) commit(in.rn, eax); else step_base(in);
-        }
-        if (is_load) {
-            if (op == Single::Ldrsb) a_.movsx(eax, al);
-            if (op == Single::Ldrsh) a_.movsx(eax, ax);
-            commit(in.rd, eax);
-        }
-        a_.cmp(ctx32(kCtxLeave), imm(0));
-        a_.je(done);
-        leave_at(next_);
-        a_.bind(not_device);
-    }
 
     // The quick helper on the address in eax (a store's value in esi): its result in eax, or to `refused`.
     void call_quick(Quick kind, uint32_t size, const Label& refused) {
@@ -1509,8 +1484,6 @@ class Translator {
 
     // UADD8, USUB8: a byte's GE bit is its carry (no borrow).
     bool parallel(const Insn& in) {
-        constexpr uint32_t kUadd8 = 3 * 6 + 4;
-        constexpr uint32_t kUsub8 = 3 * 6 + 5;
         if ((in.sub != kUadd8 && in.sub != kUsub8) || in.rd == 15 || in.rn == 15 || in.rm == 15) {
             return false;
         }
@@ -1542,172 +1515,6 @@ class Translator {
         a_.mov(dword_ptr(kState, kStateCpsr), ecx);
         a_.movd(eax, xmm2);
         commit(in.rd, eax);
-        end_condition(conditional, skip);
-        return true;
-    }
-
-    bool sel(const Insn& in) {
-        if (in.rd == 15 || in.rn == 15 || in.rm == 15) {
-            return false;
-        }
-        Label skip;
-        const bool conditional = condition(in, &skip);
-        a_.mov(ecx, dword_ptr(kState, kStateCpsr));
-        a_.shr(ecx, imm(16));
-        a_.mov(edx, imm(0x01010101));
-        a_.pdep(ecx, ecx, edx);  // a byte of ones for each GE bit
-        a_.imul(ecx, ecx, imm(0xFF));
-        load(eax, in.rn);
-        load(edx, in.rm);
-        a_.xor_(eax, edx);
-        a_.and_(eax, ecx);
-        a_.xor_(eax, edx);
-        commit(in.rd, eax);
-        end_condition(conditional, skip);
-        return true;
-    }
-
-    // What a load from the pc loads, when it is on the block's own page: the page is memory (it was decoded from), a
-    // page that can be run can be read, and a write to it drops the block.
-    std::optional<uint32_t> literal(const Insn& in, Single op) const {
-        if (!page_ || op != Single::Ldr || in.rn != 15 || !in.has(flag::kImm) || !in.has(flag::kP) ||
-            in.has(flag::kW)) {
-            return std::nullopt;
-        }
-        const uint32_t base = pc_value(in);
-        const uint32_t at = in.has(flag::kU) ? base + in.imm : base - in.imm;
-        if ((at >> 12) != (b_.va() >> 12) || (at & 3) != 0) {
-            return std::nullopt;
-        }
-        uint32_t v = 0;
-        std::memcpy(&v, page_ + (at & 0xFFF), 4);
-        return v;
-    }
-
-    bool dual_transfer(const Insn& in, bool is_load) {
-        const bool writeback = in.has(flag::kW) && in.rn != 15;
-        if (in.rd == 15 || in.ra == 15 || (!in.has(flag::kImm) && (in.rm == 15 || in.shift_type != kLsl))) {
-            return false;
-        }
-        // (the interpreter writes the base first and the second register last)
-        if (writeback && (in.rn == in.rd || in.rn == in.ra || (!in.has(flag::kImm) && !in.has(flag::kP)))) {
-            return false;
-        }
-        Label skip;
-        const bool conditional = condition(in, &skip);
-        const Label done = a_.new_label();
-        const Label slow = slow_path(done);
-        const bool pre = in.has(flag::kP);
-        if (pre) {
-            offset_address(in);
-        } else {
-            load(eax, in.rn, pc_value(in));
-        }
-        host_address(is_load, 8, 4, slow, [&] {
-            if (writeback && pre) {
-                a_.mov(esi, eax);
-            }
-        });
-        if (is_load) {
-            a_.mov(rdx, ptr(rcx, rax));
-            if (writeback) {
-                if (pre) commit(in.rn, esi); else step_base(in);
-            }
-            commit(in.rd, edx);
-            a_.shr(rdx, imm(32));
-            commit(in.ra, edx);
-        } else {
-            a_.mov(dword_ptr(rcx, rax), in_reg(in.rd, edx));
-            a_.mov(dword_ptr(rcx, rax, 0, 4), in_reg(in.ra, edx));
-            if (writeback) {
-                if (pre) commit(in.rn, esi); else step_base(in);
-            }
-        }
-        a_.bind(done);
-        end_condition(conditional, skip);
-        return true;
-    }
-
-    // LDM/STM (PUSH/POP) on one page of memory the software TLB holds; otherwise the helper. A load of the PC is the
-    // block's end (an LDM with the PC ends blocks), through BXWritePC.
-    bool block_transfer(const Insn& in, bool is_load, bool* ended) {
-        const uint32_t list = in.reglist;
-        const bool loads_pc = is_load && (list & 0x8000) != 0;
-        if (in.has(flag::kUser) || in.has(flag::kReturn) || in.rn == 15 || list == 0 || (loads_pc && !last_)) {
-            return false;
-        }
-        const auto count = static_cast<uint32_t>(std::popcount(list));
-        const bool p = in.has(flag::kP);
-        const bool u = in.has(flag::kU);
-        // the first address and the new base, from the base
-        const int32_t first = u ? (p ? 4 : 0) : (p ? -int32_t(4 * count) : -int32_t(4 * count) + 4);
-        const int32_t delta = u ? int32_t(4 * count) : -int32_t(4 * count);
-
-        Label skip;
-        const bool conditional = condition(in, &skip);
-        const Label done = a_.new_label();
-        const Label slow = slow_path(done);
-        load(esi, in.rn);
-        a_.lea(eax, ptr(rsi, first));
-        host_address(is_load, 4 * count, 4, slow, [] {});
-        a_.add(rcx, rax);
-        const bool base_in_list = (list & (1u << in.rn)) != 0;
-        const auto write_base = [&] {
-            a_.lea(edx, ptr(rsi, delta));
-            commit(in.rn, edx);
-        };
-        if (is_load && in.has(flag::kW) && !base_in_list) {
-            write_base();
-        }
-        int32_t at = 0;
-        for (unsigned i = 0; i < 16; ++i) {
-            if ((list & (1u << i)) == 0) {
-                continue;
-            }
-            const Mem word = dword_ptr(rcx, at);
-            // two neighbours that both live in the CpuState go as one
-            if (i < 14 && (list & (2u << i)) != 0 && !host_of(i) && !host_of(i + 1) &&
-                (is_load || (i != in.rn && i + 1 != in.rn))) {
-                const Mem pair = qword_ptr(kState, kStateR + int32_t(4 * i));
-                if (is_load) {
-                    a_.mov(rdx, qword_ptr(rcx, at));
-                    a_.mov(pair, rdx);
-                } else {
-                    a_.mov(rdx, pair);
-                    a_.mov(qword_ptr(rcx, at), rdx);
-                }
-                at += 8;
-                ++i;
-                continue;
-            }
-            if (is_load) {
-                const Gp v = i == 15 ? eax : out_reg(i, edx);
-                a_.mov(v, word);
-                if (i != 15) {
-                    commit(i, v);
-                }
-            } else if (i == 15) {
-                a_.mov(word, imm(int32_t(pc_ + (b_.thumb() ? 4u : 8u))));
-            } else {
-                a_.mov(word, i == in.rn ? esi : in_reg(i, edx));
-            }
-            at += 4;
-        }
-        if (!is_load && in.has(flag::kW)) {
-            write_base();
-        }
-        if (loads_pc) {
-            exit_bx();
-            a_.bind(done);
-            leave_at(next_);
-            if (conditional) {
-                a_.bind(skip);
-                exit_to(next_, b_.thumb());
-            }
-            *ended = true;
-            return true;
-        }
-        a_.bind(done);
         end_condition(conditional, skip);
         return true;
     }
@@ -1838,79 +1645,6 @@ class Translator {
         return true;
     }
 
-    // ------------------------------------------------------------------------------------------------ branches
-
-    // The block's last instruction, a branch: its exits.
-    bool branch(const Insn& in, Branch op) {
-        const bool thumb = b_.thumb();
-        const auto link_register = [&](uint32_t v) {
-            a_.mov(reg_mem(14), imm(int32_t(v)));
-        };
-        switch (op) {
-            case Branch::B: case Branch::Bl: {
-                const uint32_t target = pc_ + (thumb ? 4u : 8u) + in.imm;
-                if (op == Branch::B && in.cond < 0xE) {
-                    jump_if(in.cond, new_link(target, thumb), true);
-                    note_jump();
-                    exit_to(next_, thumb);
-                    return true;
-                }
-                Label skip;
-                const bool conditional = condition(in, &skip);
-                if (op == Branch::Bl) {
-                    link_register(thumb ? (pc_ + in.length) | 1u : pc_ + 4);
-                }
-                exit_to(target, thumb);
-                if (conditional) {
-                    a_.bind(skip);
-                    exit_to(next_, thumb);
-                }
-                return true;
-            }
-            case Branch::BlxImm: {
-                if (in.cond < 0xE) {
-                    return false;
-                }
-                if (thumb) {
-                    link_register((pc_ + 4) | 1u);
-                    a_.and_(dword_ptr(kState, kStateCpsr), imm(int32_t(~kCpsrT)));
-                    exit_to(((pc_ + 4) & ~3u) + in.imm, false);
-                } else {
-                    link_register(pc_ + 4);
-                    a_.or_(dword_ptr(kState, kStateCpsr), imm(int32_t(kCpsrT)));
-                    exit_to(pc_ + 8 + in.imm, true);
-                }
-                return true;
-            }
-            case Branch::Bx: case Branch::BlxReg: {
-                if (in.rm == 15) {
-                    return false;
-                }
-                Label skip;
-                const bool conditional = condition(in, &skip);
-                load(eax, in.rm);
-                if (op == Branch::BlxReg) {
-                    link_register(thumb ? (pc_ + 2) | 1u : pc_ + 4);
-                }
-                exit_bx();
-                if (conditional) {
-                    a_.bind(skip);
-                    exit_to(next_, thumb);
-                }
-                return true;
-            }
-            case Branch::Cbz: case Branch::Cbnz: {
-                const Gp r = in_reg(in.rn, eax);
-                a_.test(r, r);
-                a_.long_().j(op == Branch::Cbz ? CondCode::kZ : CondCode::kNZ, new_link(pc_ + 4 + in.imm, true));
-                note_jump();
-                exit_to(next_, true);
-                return true;
-            }
-        }
-        return false;
-    }
-
     // ----------------------------------------------------------------------------------------------------- VFP
 
     // `body` emits the native form, jumping to its `slow` argument where the helper must run the instruction instead;
@@ -1929,320 +1663,11 @@ class Translator {
         return true;
     }
 
-    // VLDR/VSTR.
-    bool vfp_single(const Insn& in) {
-        const bool is_load = in.op == Op::VLdr;
-        const bool dbl = in.has(flag::kDouble);
-        return vfp_guarded(in, kVfpEnabledBit, [&](const Label& slow) {
-            const uint32_t offset = in.has(flag::kU) ? in.imm : 0u - in.imm;
-            if (in.rn == 15) {
-                a_.mov(eax, imm((pc_value(in) & ~3u) + offset));
-            } else {
-                load(eax, in.rn);
-                if (offset != 0) a_.add(eax, imm(int32_t(offset)));
-            }
-            host_address(is_load, dbl ? 8 : 4, 4, slow, [] {});
-            const Gp v = dbl ? rdx : edx;
-            const Mem reg = ptr(kState, dbl ? d_offset(in.rd) : s_offset(in.rd));
-            if (is_load) {
-                a_.mov(v, ptr(rcx, rax));
-                a_.mov(reg, v);
-            } else {
-                a_.mov(v, reg);
-                a_.mov(ptr(rcx, rax), v);
-            }
-        });
-    }
-
-    // `bytes` (a multiple of 4) between the memory at rcx and the CpuState at `offset`, through xmm0 and rdx
-    void copy(bool to_state, int32_t offset, uint32_t bytes) {
-        uint32_t at = 0;
-        const auto piece = [&](uint32_t size, const auto& emit) {
-            for (; at + size <= bytes; at += size) {
-                emit(ptr(rcx, int32_t(at)), ptr(kState, offset + int32_t(at)));
-            }
-        };
-        piece(16, [&](const Mem& memory, const Mem& state) {
-            a_.movups(xmm0, to_state ? memory : state);
-            a_.movups(to_state ? state : memory, xmm0);
-        });
-        for (const Gp& v : {rdx, edx}) {
-            piece(v.size(), [&](const Mem& memory, const Mem& state) {
-                a_.mov(v, to_state ? memory : state);
-                a_.mov(to_state ? state : memory, v);
-            });
-        }
-    }
-
-    // VLDM/VSTM (VPUSH/VPOP): the registers are consecutive words of the CpuState, so the transfer is a copy.
-    bool vfp_multiple(const Insn& in) {
-        if (in.rn == 15) {
-            return false;
-        }
-        const bool dbl = in.has(flag::kDouble);
-        const uint32_t bytes = 4u * (dbl ? 2u * in.reglist : in.reglist);
-        if (bytes == 0 || (dbl ? in.rd + in.reglist > 32 : in.rd + in.reglist > 32)) {
-            return false;
-        }
-        return vfp_guarded(in, kVfpEnabledBit, [&](const Label& slow) {
-            load(esi, in.rn);
-            a_.lea(eax, ptr(rsi, in.has(flag::kP) ? -int32_t(in.imm) : 0));
-            host_address(in.op == Op::VLdm, bytes, 4, slow, [] {});
-            a_.add(rcx, rax);
-            copy(in.op == Op::VLdm, dbl ? d_offset(in.rd) : s_offset(in.rd), bytes);
-            if (in.has(flag::kW)) {
-                a_.lea(eax, ptr(rsi, in.has(flag::kU) ? int32_t(in.imm) : -int32_t(in.imm)));
-                commit(in.rn, eax);
-            }
-        });
-    }
-
-    // VMOV between core registers and S or D registers.
-    bool vfp_move(const Insn& in) {
-        const bool to_core = in.has(flag::kToCore);
-        if (in.op == Op::VMovCoreS) {
-            if (in.rd == 15) {
-                return false;
-            }
-            return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-                if (to_core) {
-                    const Gp v = out_reg(in.rd, eax);
-                    a_.mov(v, dword_ptr(kState, s_offset(in.rn)));
-                    commit(in.rd, v);
-                } else {
-                    a_.mov(dword_ptr(kState, s_offset(in.rn)), in_reg(in.rd, eax));
-                }
-            });
-        }
-        // VMovCoreD, VMovCore2S: two core registers and two words
-        if (in.rd == 15 || in.ra == 15 || (to_core && in.rd == in.ra) || (in.op == Op::VMovCore2S && in.rm == 31)) {
-            return false;
-        }
-        const int32_t lo = in.op == Op::VMovCoreD ? d_offset(in.rm) : s_offset(in.rm);
-        return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-            if (to_core) {
-                a_.mov(eax, dword_ptr(kState, lo));
-                a_.mov(ecx, dword_ptr(kState, lo + 4));
-                commit(in.rd, eax);
-                commit(in.ra, ecx);
-            } else {
-                a_.mov(dword_ptr(kState, lo), in_reg(in.rd, eax));
-                a_.mov(dword_ptr(kState, lo + 4), in_reg(in.ra, ecx));
-            }
-        });
-    }
-
-    // The FPSCR |= the flags MXCSR holds (which it keeps: ORing them twice is once). Uses eax and ecx.
-    void harvest_fp_flags() {
-        a_.stmxcsr(ctx32(kCtxMxcsr));
-        a_.mov(eax, ctx32(kCtxMxcsr));
-        a_.mov(ecx, eax);
-        a_.and_(ecx, imm(1));
-        a_.shr(eax, imm(1));
-        a_.and_(eax, imm(0x1E));
-        a_.or_(eax, ecx);
-        a_.or_(dword_ptr(kState, kStateFpscr), eax);
-    }
-
-    // VMRS of the FPSCR, to a core register or to the CPSR's N Z C V.
-    bool vmrs(const Insn& in) {
-        if (in.imm != 1) {
-            return false;
-        }
-        return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-            if (in.rd != 15) {
-                harvest_fp_flags();
-                const Gp v = out_reg(in.rd, eax);
-                a_.mov(v, dword_ptr(kState, kStateFpscr));
-                commit(in.rd, v);
-                return;
-            }
-            a_.mov(eax, dword_ptr(kState, kStateFpscr));
-            a_.shr(eax, imm(28));
-            a_.mov(ecx, imm(kFlagMask));
-            a_.pdep(eax, eax, ecx);
-            a_.xor_(eax, imm(kFlagNotC));
-            a_.mov(flags_mem(), eax);
-        });
-    }
-
-    // To `slow` when the result in `r` is a NaN or of the smallest normal magnitude (see the top). Uses rax, rcx.
-    void check_result(const Vec& r, bool dbl, const Label& slow) {
-        if (dbl) {
-            a_.movq(rax, r);
-            a_.add(rax, rax);  // the sign off
-            a_.mov(rcx, imm(0xFFE0000000000000ull));
-            a_.cmp(rax, rcx);
-            a_.ja(slow);
-            a_.mov(rcx, imm(0x0020000000000000ull));
-            a_.cmp(rax, rcx);
-            a_.je(slow);
-        } else {
-            a_.movd(eax, r);
-            a_.add(eax, eax);
-            a_.cmp(eax, imm(int32_t(0xFF000000u)));
-            a_.ja(slow);
-            a_.cmp(eax, imm(0x01000000));
-            a_.je(slow);
-        }
-    }
-
-    bool vfp_data(const Insn& in, Vfp op) {
-        const bool dbl = in.has(flag::kDouble);
-        const auto mem = [&](unsigned n) {
-            return dbl ? qword_ptr(kState, d_offset(n)) : dword_ptr(kState, s_offset(n));
-        };
-        // the bit-pattern ones depend on nothing in the FPSCR
-        switch (op) {
-            case Vfp::MovImm:
-                return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-                    if (dbl) {
-                        a_.mov(rax, imm(uint64_t(in.imm) << 32 | in.imm2));
-                        a_.mov(mem(in.rd), rax);
-                    } else {
-                        a_.mov(mem(in.rd), imm(int32_t(in.imm2)));
-                    }
-                });
-            case Vfp::MovReg:
-            case Vfp::Abs:
-            case Vfp::Neg:
-                return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-                    const Gp v = dbl ? rax : eax;
-                    a_.mov(v, mem(in.rm));
-                    if (op == Vfp::Abs) a_.btr(v, imm(dbl ? 63 : 31));
-                    if (op == Vfp::Neg) a_.btc(v, imm(dbl ? 63 : 31));
-                    a_.mov(mem(in.rd), v);
-                });
-            case Vfp::Mla: case Vfp::Mls: case Vfp::Nmla: case Vfp::Nmls: case Vfp::Nmul: case Vfp::Mul:
-            case Vfp::Add: case Vfp::Sub: case Vfp::Div: case Vfp::Sqrt: case Vfp::Cmp: case Vfp::Cmpe:
-            case Vfp::CvtFF: case Vfp::CvtToFloat: case Vfp::CvtToInt:
-                break;
-        }
-        if (op == Vfp::CvtToInt && !in.has(flag::kRoundZero)) {
-            return false;
-        }
-        const auto fetch = [&](const Vec& v, unsigned n) { if (dbl) a_.movsd(v, mem(n)); else a_.movss(v, mem(n)); };
-        const auto store = [&](const Vec& v) { if (dbl) a_.movsd(mem(in.rd), v); else a_.movss(mem(in.rd), v); };
-        const auto negate = [&](const Vec& v) {  // through rax
-            if (dbl) {
-                a_.movq(rax, v);
-                a_.btc(rax, imm(63));
-                a_.movq(v, rax);
-            } else {
-                a_.movd(eax, v);
-                a_.btc(eax, imm(31));
-                a_.movd(v, eax);
-            }
-        };
-        return vfp_guarded(in, kVfpNativeBit, [&](const Label& slow) {
-            switch (op) {
-                case Vfp::Add: case Vfp::Sub: case Vfp::Mul: case Vfp::Div: case Vfp::Nmul: {
-                    fetch(xmm0, in.rn);
-                    asmjit::InstId id = dbl ? Inst::kIdMulsd : Inst::kIdMulss;
-                    if (op == Vfp::Add) id = dbl ? Inst::kIdAddsd : Inst::kIdAddss;
-                    if (op == Vfp::Sub) id = dbl ? Inst::kIdSubsd : Inst::kIdSubss;
-                    if (op == Vfp::Div) id = dbl ? Inst::kIdDivsd : Inst::kIdDivss;
-                    a_.emit(id, xmm0, mem(in.rm));
-                    check_result(xmm0, dbl, slow);
-                    if (op == Vfp::Nmul) negate(xmm0);
-                    store(xmm0);
-                    break;
-                }
-                // the multiply-accumulates round twice, as the A9 does: d + (n * m), never fused
-                case Vfp::Mla: case Vfp::Mls: case Vfp::Nmla: case Vfp::Nmls:
-                    fetch(xmm0, in.rn);
-                    a_.emit(dbl ? Inst::kIdMulsd : Inst::kIdMulss, xmm0, mem(in.rm));
-                    check_result(xmm0, dbl, slow);
-                    if (op == Vfp::Mls || op == Vfp::Nmla) negate(xmm0);
-                    fetch(xmm1, in.rd);
-                    if (op == Vfp::Nmla || op == Vfp::Nmls) negate(xmm1);
-                    a_.emit(dbl ? Inst::kIdAddsd : Inst::kIdAddss, xmm1, xmm0);
-                    check_result(xmm1, dbl, slow);
-                    store(xmm1);
-                    break;
-                case Vfp::Sqrt:
-                    fetch(xmm0, in.rm);
-                    if (dbl) a_.sqrtsd(xmm0, xmm0); else a_.sqrtss(xmm0, xmm0);
-                    check_result(xmm0, dbl, slow);
-                    store(xmm0);
-                    break;
-                case Vfp::Cmp: case Vfp::Cmpe: {
-                    fetch(xmm0, in.rd);
-                    if (in.has(flag::kCompareZero)) a_.xorps(xmm1, xmm1); else fetch(xmm1, in.rm);
-                    asmjit::InstId id = dbl ? Inst::kIdUcomisd : Inst::kIdUcomiss;
-                    if (op == Vfp::Cmpe) id = dbl ? Inst::kIdComisd : Inst::kIdComiss;
-                    a_.emit(id, xmm0, xmm1);
-                    // ZF PF CF: 000 greater, 001 less, 100 equal, 111 unordered; to N Z C V 0010, 1000, 0110, 0011
-                    a_.lahf();
-                    a_.movzx(eax, ah);
-                    a_.mov(ecx, imm(0x45));
-                    a_.pext(eax, eax, ecx);
-                    a_.shl(eax, imm(2));
-                    a_.mov(ecx, imm(0x30060082));
-                    a_.shrx(ecx, ecx, eax);
-                    a_.shl(ecx, imm(28));
-                    a_.mov(eax, dword_ptr(kState, kStateFpscr));
-                    a_.and_(eax, imm(0x0FFFFFFF));
-                    a_.or_(eax, ecx);
-                    a_.mov(dword_ptr(kState, kStateFpscr), eax);
-                    break;
-                }
-                case Vfp::CvtFF:  // flag::kDouble names the source; a NaN's conversion is ARM's
-                    if (dbl) {
-                        a_.movsd(xmm1, qword_ptr(kState, d_offset(in.rm)));
-                        a_.cvtsd2ss(xmm0, xmm1);
-                        a_.movd(eax, xmm0);
-                        a_.add(eax, eax);
-                        a_.cmp(eax, imm(0x01000000));
-                        a_.je(slow);
-                        a_.movss(dword_ptr(kState, s_offset(in.rd)), xmm0);
-                    } else {
-                        a_.cvtss2sd(xmm0, dword_ptr(kState, s_offset(in.rm)));
-                        a_.movsd(qword_ptr(kState, d_offset(in.rd)), xmm0);
-                    }
-                    break;
-                case Vfp::CvtToFloat: {  // a 32-bit integer in S[rm]: as a 64-bit one, so the unsigned are too
-                    const Mem from = dword_ptr(kState, s_offset(in.rm));
-                    if (in.has(flag::kUnsigned)) a_.mov(eax, from); else a_.movsxd(rax, from);
-                    a_.xorps(xmm0, xmm0);
-                    if (dbl) a_.cvtsi2sd(xmm0, rax); else a_.cvtsi2ss(xmm0, rax);
-                    store(xmm0);
-                    break;
-                }
-                case Vfp::CvtToInt: {
-                    // in range, or the helper saturates: truncation raises Inexact on x86 for some that are not
-                    fetch(xmm0, in.rm);
-                    const bool is_unsigned = in.has(flag::kUnsigned);
-                    const auto bound = [&](double v) {
-                        if (dbl) {
-                            a_.mov(rax, imm(std::bit_cast<uint64_t>(v)));
-                            a_.movq(xmm1, rax);
-                            a_.ucomisd(xmm0, xmm1);
-                        } else {
-                            a_.mov(eax, imm(std::bit_cast<uint32_t>(static_cast<float>(v))));
-                            a_.movd(xmm1, eax);
-                            a_.ucomiss(xmm0, xmm1);
-                        }
-                    };
-                    bound(is_unsigned ? 4294967296.0 : 2147483648.0);
-                    a_.jae(slow);
-                    a_.jp(slow);
-                    bound(is_unsigned ? -1.0 : -2147483648.0);
-                    if (is_unsigned) a_.jbe(slow); else a_.jb(slow);
-                    if (dbl) a_.cvttsd2si(rax, xmm0); else a_.cvttss2si(rax, xmm0);
-                    a_.mov(dword_ptr(kState, s_offset(in.rd)), eax);
-                    break;
-                }
-                case Vfp::MovImm: case Vfp::MovReg: case Vfp::Abs: case Vfp::Neg:
-                    break;
-            }
-        });
-    }
-
     // ------------------------------------------------------------------------------------------- Advanced SIMD
 
-    // VLDn/VSTn of multiple structures: each element moved where the interpreter moves it, in its order, when the
-    // whole transfer is on one page the software TLB holds; else the helper (alignment faults included).
+    // VLDn/VSTn of multiple structures (n = 1 is shared()'s): each element moved where the interpreter moves it, in
+    // its order, when the whole transfer is on one page the software TLB holds; else the helper (alignment faults
+    // included).
     bool neon_multiple(const Insn& in) {
         if (in.rn == 15) {
             return false;
@@ -2258,18 +1683,14 @@ class Translator {
                 a_.test(eax, imm(align - 1));
                 a_.jnz(slow);
             }
-            host_address(is_load, bytes, 4, slow, [] {});  // word aligned, so every element is
+            host_address(is_load, bytes, 4, slow);  // word aligned, so every element is
             a_.add(rcx, rax);
-            if (n == 1 && in.rd + regs <= 32) {
-                copy(is_load, d_offset(in.rd), bytes);
-            } else {
-                interleave(in, is_load, n, regs, inc, esize);
-            }
+            interleave(in, is_load, n, regs, inc, esize);
             if (in.rm == 13) {
                 a_.add(esi, imm(bytes));
                 commit(in.rn, esi);
             } else if (in.rm != 15) {
-                a_.emit(Inst::kIdAdd, esi, operand(in.rm, 0));
+                a_.emit(Inst::kIdAdd, esi, operand(in.rm));
                 commit(in.rn, esi);
             }
         });
@@ -2303,85 +1724,33 @@ class Translator {
     void store_vector(unsigned n, const Vec& v, bool quad) {
         if (quad) a_.movups(ptr(kState, d_offset(n)), v); else a_.movq(qword_ptr(kState, d_offset(n)), v);
     }
-    // rax to one or both halves of D/Q `n`
-    void fill_vector(unsigned n, bool quad) {
-        a_.mov(qword_ptr(kState, d_offset(n)), rax);
-        if (quad) a_.mov(qword_ptr(kState, d_offset(n + 1)), rax);
-    }
-
+    // (Those that take no notice of the elements are shared().)
     bool neon_data(const Insn& in) {
-        const bool quad = in.has(flag::kQuad);
-        const uint64_t constant = (uint64_t(in.imm2) << 32) | in.imm;
-        // d = n op m, on registers
-        const auto registers = [&](const auto& op) {
-            return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-                load_vector(xmm0, in.rn, quad);
-                load_vector(xmm1, in.rm, quad);
-                op();
-                store_vector(in.rd, xmm0, quad);
-            });
-        };
-        const auto fill = [&](uint64_t v) {
-            return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-                a_.mov(rax, imm(v));
-                fill_vector(in.rd, quad);
-            });
-        };
-        const auto replicate = [&](unsigned d) {  // the element in rax, zero-extended
-            if (in.size != 8) {
-                a_.mov(rcx, imm(~uint64_t(0) / ((uint64_t(1) << (8 * in.size)) - 1)));
-                a_.imul(rax, rcx);
-            }
-            fill_vector(d, quad);
-        };
         const auto op = static_cast<NeonOp>(in.sub);
-        if (op == NeonOp::VaddF) return neon_float(in, Dp::Add);
-        if (op == NeonOp::VsubF) return neon_float(in, Dp::Sub);
-        if (op == NeonOp::VmulF) return neon_float(in, Dp::And);
-        if (op == NeonOp::Vand) return registers([&] { a_.pand(xmm0, xmm1); });
-        if (op == NeonOp::Vorr) return registers([&] { a_.por(xmm0, xmm1); });
-        if (op == NeonOp::Veor) return registers([&] { a_.pxor(xmm0, xmm1); });
-        if (op == NeonOp::Vbic) return registers([&] { a_.pandn(xmm1, xmm0); a_.movdqa(xmm0, xmm1); });
-        if (op == NeonOp::Vadd || op == NeonOp::Vsub) {
-            const bool add = op == NeonOp::Vadd;
-            return registers([&] {
-                switch (in.size) {
-                    case 1: a_.emit(add ? Inst::kIdPaddb : Inst::kIdPsubb, xmm0, xmm1); break;
-                    case 2: a_.emit(add ? Inst::kIdPaddw : Inst::kIdPsubw, xmm0, xmm1); break;
-                    case 4: a_.emit(add ? Inst::kIdPaddd : Inst::kIdPsubd, xmm0, xmm1); break;
-                    default: a_.emit(add ? Inst::kIdPaddq : Inst::kIdPsubq, xmm0, xmm1); break;
-                }
-            });
+        if (op == NeonOp::VaddF || op == NeonOp::VsubF || op == NeonOp::VmulF) {
+            return neon_float(in, op);
         }
-        if (op == NeonOp::VmovI) return fill(constant);
-        if (op == NeonOp::VmvnI) return fill(~constant);
-        if (op == NeonOp::VdupCore) {
-            if (in.rd == 15) {
-                return false;
+        const bool add = op == NeonOp::Vadd;
+        if ((!add && op != NeonOp::Vsub) || in.size > 4) {
+            return false;
+        }
+        const bool quad = in.has(flag::kQuad);
+        return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
+            load_vector(xmm0, in.rn, quad);
+            load_vector(xmm1, in.rm, quad);
+            switch (in.size) {
+                case 1: a_.emit(add ? Inst::kIdPaddb : Inst::kIdPsubb, xmm0, xmm1); break;
+                case 2: a_.emit(add ? Inst::kIdPaddw : Inst::kIdPsubw, xmm0, xmm1); break;
+                default: a_.emit(add ? Inst::kIdPaddd : Inst::kIdPsubd, xmm0, xmm1); break;
             }
-            return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-                load(eax, in.rd);
-                if (in.size == 1) a_.movzx(eax, al);
-                if (in.size == 2) a_.movzx(eax, ax);
-                replicate(in.rn);
-            });
-        }
-        if (op == NeonOp::VdupScalar && in.size <= 4) {
-            return vfp_guarded(in, kVfpEnabledBit, [&](const Label&) {
-                const int32_t at = d_offset(in.rm) + int32_t(in.size * in.imm);
-                if (in.size == 1) a_.movzx(eax, byte_ptr(kState, at));
-                else if (in.size == 2) a_.movzx(eax, word_ptr(kState, at));
-                else a_.mov(eax, dword_ptr(kState, at));
-                replicate(in.rd);
-            });
-        }
-        return false;
+            store_vector(in.rd, xmm0, quad);
+        });
     }
 
-    // VADD, VSUB, VMUL.F32 (`op`: Add, Sub, And) by the standard FPSCR value: denormals are zero, a NaN is the default
+    // VADD, VSUB, VMUL.F32 by the standard FPSCR value: denormals are zero, a NaN is the default
     // one. In lanes that are zero or well inside the normal range, before and after, x86 does the same and can raise
     // no flag but Inexact; anything else goes to the helper, with the flags the host raised on the way taken back.
-    bool neon_float(const Insn& in, Dp op) {
+    bool neon_float(const Insn& in, NeonOp op) {
         const bool quad = in.has(flag::kQuad);
         return vfp_guarded(in, kVfpEnabledBit, [&](const Label& slow) {
             const Label good = a_.new_label();
@@ -2389,8 +1758,8 @@ class Translator {
             load_vector(xmm0, in.rn, quad);
             load_vector(xmm1, in.rm, quad);
             a_.movaps(xmm2, xmm0);
-            if (op == Dp::Add) a_.addps(xmm2, xmm1);
-            else if (op == Dp::Sub) a_.subps(xmm2, xmm1);
+            if (op == NeonOp::VaddF) a_.addps(xmm2, xmm1);
+            else if (op == NeonOp::VsubF) a_.subps(xmm2, xmm1);
             else a_.mulps(xmm2, xmm1);
             a_.pcmpeqd(xmm5, xmm5);  // all ones: minus one
             a_.movdqa(xmm4, xmm5);
@@ -2398,7 +1767,7 @@ class Translator {
             a_.pand(xmm0, xmm4);
             a_.pand(xmm1, xmm4);
             a_.pand(xmm4, xmm2);  // the three magnitudes
-            if (op == Dp::And) {
+            if (op == NeonOp::VmulF) {
                 // a zero product of two that are not is an underflow: make it look like one, a magnitude of 1
                 a_.pxor(xmm6, xmm6);
                 a_.movdqa(xmm7, xmm0);
@@ -2439,7 +1808,7 @@ class Translator {
         Label done;
         uint32_t k;
         uint32_t pc;
-        std::optional<Single> device;  // a transfer to try as a device's register first
+        bool device;  // a transfer to try as a device's register first
     };
 
     Thrower thrower_;
@@ -2449,6 +1818,8 @@ class Translator {
     int32_t context_;
     Block& b_;
     const uint8_t* page_;
+    Values values_;
+    Effect effect_;
     std::vector<bool> dead_flags_;
     std::vector<Slow> slow_;
     std::vector<Label> link_stubs_;

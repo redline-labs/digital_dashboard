@@ -128,8 +128,9 @@ without tracing the firmware.
 What an instruction does is written once, over a domain that decides what a value
 is (`avr/semantics.h`, `c166/semantics.h`, `hc08/semantics.h`,
 `e200/semantics.h`, `armv7/semantics.h`): numbers for the
-interpreter, the JIT's intermediate form, P-code for the decompiler. The ARMv7's
-JIT, and the e200's for AArch64, are older than that and have their own account.
+interpreter, the JIT's intermediate form, P-code for the decompiler. The
+AArch64 JITs of the ARMv7 and the e200 are older than that and have their own
+account.
 Start a new core with one description; adding it afterwards touches every engine.
 
 A core has three engines with one contract: the interpreter, a loop over decoded

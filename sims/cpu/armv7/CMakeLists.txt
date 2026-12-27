@@ -60,7 +60,7 @@ target_link_libraries(armv7_engine_diff PRIVATE armv7)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_block LABELS armv7 slow
     ARGS --engine block --cases 3000)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_jit LABELS armv7 slow
-    ARGS --engine jit --cases 3000)
+    ARGS --engine jit --cases 20000)
 add_project_test(TARGET armv7_engine_diff NAME armv7_test_engine_diff_catches_broken LABELS armv7 slow
     ARGS --engine broken --cases 20)
 
