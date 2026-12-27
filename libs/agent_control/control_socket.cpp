@@ -131,9 +131,18 @@ void ControlSocket::stop()
         accept_thread_.join();
     }
 
+    // A client that stays connected and says nothing holds its thread in recv().
+    // Only reading is shut down, so an answer being made still goes out.
     std::vector<Client> clients;
     {
         std::lock_guard<std::mutex> lock(clients_mutex_);
+        for (const auto& client : clients_)
+        {
+            if (!client.finished->load())
+            {
+                ::shutdown(client.fd, SHUT_RD);
+            }
+        }
         clients.swap(clients_);
     }
     for (auto& client : clients)
@@ -172,8 +181,13 @@ void ControlSocket::acceptLoop()
         clients_.push_back(Client{std::thread([this, client, finished]
                                               {
                                                   clientLoop(client);
+                                                  // Together, so that stop() never touches a number
+                                                  // that is somebody else's by now.
+                                                  const std::lock_guard<std::mutex> done(clients_mutex_);
+                                                  ::close(client);
                                                   finished->store(true);
                                               }),
+                                  client,
                                   finished});
     }
 }
@@ -237,7 +251,6 @@ void ControlSocket::clientLoop(int client_fd)
                     response.push_back('\n');
                     if (!sendAll(client_fd, response.data(), response.size()))
                     {
-                        ::close(client_fd);
                         return;
                     }
                 }
@@ -253,8 +266,6 @@ void ControlSocket::clientLoop(int client_fd)
             overlong = true;
         }
     }
-
-    ::close(client_fd);
 }
 
 }  // namespace agent_control

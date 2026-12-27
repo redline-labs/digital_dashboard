@@ -74,6 +74,11 @@ add_executable(agent_control_test_dispatcher test_dispatcher.cpp)
 target_link_libraries(agent_control_test_dispatcher PRIVATE agent_control_core)
 add_project_test(TARGET agent_control_test_dispatcher LABELS agent_control unit)
 
+# Stopping with a client still connected, and with an answer being made.
+add_executable(agent_control_test_control_socket test_control_socket.cpp)
+target_link_libraries(agent_control_test_control_socket PRIVATE agent_control_core)
+add_project_test(TARGET agent_control_test_control_socket LABELS agent_control unit)
+
 add_executable(agent_control_test_framing test_framing.cpp)
 target_link_libraries(agent_control_test_framing PRIVATE agent_control spdlog::spdlog)
 add_project_test(TARGET agent_control_test_framing LABELS agent_control unit)

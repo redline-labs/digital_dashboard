@@ -66,6 +66,7 @@ class ControlSocket
     struct Client
     {
         std::thread thread;
+        int fd = -1;  // closed by the thread, under the mutex, as it sets `finished`
         std::shared_ptr<std::atomic<bool>> finished;
     };
 
