@@ -39,6 +39,7 @@ struct Fetched {
     std::map<uint32_t, Origin> temporaries;  // a temporary's byte
     bool calls = false;
     bool calls_a_pointer = false;
+    std::optional<uint32_t> calls_to;
     std::vector<uint32_t> jumps;         // where it can go, if that is not through a pointer
     bool goes_on = true;                 // to the next instruction
     std::optional<int32_t> moves_stack;  // what it adds to the stack pointer; none: something that is not known here

@@ -51,7 +51,11 @@ constexpr uint32_t kChanges = 0xC0'1160;  // by the one between
 constexpr uint32_t kLeaps = 0xC0'1170;    // by nothing that is known
 constexpr uint32_t kCalls = 0xC0'1180;    // likewise
 constexpr uint32_t kLanding = 0xC0'1190;  // by that, and the one before jumps to it
+constexpr uint32_t kBoth = 0xC0'11B0;     // by nothing that is known
+constexpr uint32_t kTwice = 0xC0'11C0;    // by that, which jumps to it too
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
+    {kBoth, {0xC0DA, 0x11C0, 0xC0FA, 0x11C0}},  // CALLS twice; JMPS twice
+    {kTwice, {0xF8F6, 0x8866, 0x00DB}},         // MOV 8866h, R8; RETS
     // MOV R8, #3; JMPS landing
     {kLeaps, {0x38E0, 0xC0FA, 0x1190}},
     {kCalls, {0xC0DA, 0x1190, 0x00DB}},         // CALLS landing; RETS
@@ -256,6 +260,16 @@ TEST(a_jump_to_a_function_that_is_found_later) {
     s("undo", {{"change", 2}, {"author", "tester"}});
     CHECK_EQ(s.c("leaps"), alone);
     CHECK_EQ(Session(s.directory / "a.db").c("leaps"), alone);
+}
+
+TEST(a_function_that_one_calls_and_jumps_to) {
+    Fixture s;
+    s.annotate({{"kind", "function"}, {"at", "C011B0"}, {"name", "both"}});
+    const std::string c = s.c("both");
+    const size_t first = c.find("func_0x00c011c0(");
+    CHECK(first != std::string::npos && c.find("func_0x00c011c0(", first + 1) != std::string::npos);
+    silent(c, "WARNING");
+    CHECK_EQ(s("function", {{"at", "C011C0"}})["called_by"].size(), 1U);
 }
 
 TEST(what_a_register_holds_after_a_call) {

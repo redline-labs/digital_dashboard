@@ -41,6 +41,9 @@ Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched
                 skips = true;
             }
         }
+        if (op.code == OpCode::Call) {
+            out.calls_to = op.in[0].offset;
+        }
         out.calls |= op.code == OpCode::Call || op.code == OpCode::CallInd;
         out.calls_a_pointer |= op.code == OpCode::CallInd;
         if (op.code == OpCode::Return || op.code == OpCode::BranchInd ||

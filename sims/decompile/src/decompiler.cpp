@@ -1682,8 +1682,6 @@ Function Decompiler::decompile(uint32_t address) {
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
             add_references(f, **it, m.getDefaultCodeSpace(), references);
         }
-        by_instruction(m.fetched(), references);
-        out.references.assign(references.begin(), references.end());
         // (not from its blocks: the decompiler joins and moves them)
         for (const auto& [at, instruction] : m.fetched()) {
             const uint32_t length = instruction.length;
@@ -1694,6 +1692,14 @@ Function Decompiler::decompile(uint32_t address) {
                 out.code.push_back({at, at + length - 1});
             }
         }
+        // The decompiler makes a call of what the same code jumps to a jump too: only the instructions still have it.
+        for (const auto& [at, instruction] : m.fetched()) {
+            if (instruction.calls_to && std::ranges::contains(out.jumps, *instruction.calls_to)) {
+                references.insert({.kind = Reference::Kind::Call, .from = at, .to = *instruction.calls_to});
+            }
+        }
+        by_instruction(m.fetched(), references);
+        out.references.assign(references.begin(), references.end());
         for (auto it = m.commentdb->beginComment(f.getAddress()); it != m.commentdb->endComment(f.getAddress()); ++it) {
             if (((*it)->getType() & (ghidra::Comment::warning | ghidra::Comment::warningheader)) != 0) {
                 out.warnings.push_back((*it)->getText());
