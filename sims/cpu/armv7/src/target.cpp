@@ -45,7 +45,19 @@ constexpr std::array<Row, 12> kSpecial{{
     {.name = "core", .read = [](Core& c, size_t) { return uint64_t{c.index}; }},
     {.name = "cycles", .read = [](Core& c, size_t) { return c.state.cycles; }},
 }};
-constexpr auto kRegisters = common::joined(kGeneral, kSpecial);
+// The extension's, by name alone: there are 64 of them, two of the one for each of the lower half of the others.
+constexpr auto kDoubleNames = common::indexed_names<32>("d", "", 0);
+constexpr auto kDoubles = common::register_row<Core>(
+    kDoubleNames, [](Core& c, size_t r) { return c.state.d[r]; },
+    [](Core& c, size_t r, uint64_t value) { c.state.d[r] = value; }, false);
+constexpr auto kSingleNames = common::indexed_names<32>("s", "", 0);
+constexpr auto kSingles = common::register_row<Core>(
+    kSingleNames, [](Core& c, size_t r) { return c.state.d[r / 2] >> (r % 2 * 32) & ~0u; },
+    [](Core& c, size_t r, uint64_t value) {
+        const size_t up = r % 2 * 32;
+        c.state.d[r / 2] = (c.state.d[r / 2] & ~(uint64_t{~0u} << up)) | (value & ~0u) << up;
+    }, false);
+constexpr auto kRegisters = common::joined(kGeneral, kSpecial, kDoubles, kSingles);
 static_assert(common::registers_are_sound(kRegisters));
 
 struct Saved {

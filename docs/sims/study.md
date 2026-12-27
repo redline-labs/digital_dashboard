@@ -13,14 +13,16 @@ it: names, types, prototypes, comments. It is made for an agent, which works
 through the firmware with the MCP `re_*` tools; every method is on the command
 line too.
 
-The C comes from Ghidra's decompiler, built in unmodified. What the instructions
-mean comes from the simulator's own definitions ([c166](c166.html),
-[avr](avr.html), [hc08](hc08.html), [e200](e200.html)), so there is no Ghidra processor module, no SLEIGH and no
-project. Nothing runs here, but what the firmware did in the board's simulator
-can be [recorded and shown beside it](#what-the-simulator-saw).
+The C comes from Ghidra's decompiler, built in with one bug fixed. What the
+instructions mean comes from the simulator's own definitions ([c166](c166.html),
+[avr](avr.html), [hc08](hc08.html), [e200](e200.html), [armv7](armv7.html)), so
+there is no Ghidra processor module, no SLEIGH and no project. Nothing runs
+here, but what the firmware did in the board's simulator can be [recorded and
+shown beside it](#what-the-simulator-saw).
 
-Four boards have it: [blackbox](blackbox.html), whose examples are used here,
-[grayhill3k](grayhill3k.html), [m150](m150.html) and [pdm32](pdm32.html).
+Every board has it: [blackbox](blackbox.html), whose examples are used here,
+[grayhill3k](grayhill3k.html), [m150](m150.html), [pdm32](pdm32.html) and
+[bd992](bd992.html).
 
 ## Running it
 
@@ -132,8 +134,9 @@ Record one thing at a time. `only_in` then leads straight to the code behind a
 message, an input or a fault. What never ran is not dead: nobody has done what it
 is for.
 
-Only the Black Box can be recorded so far; the cores of the keypad, the M150 and
-the PDM32 have no recorder.
+Only the Black Box can be recorded for this so far. The cores of the keypad, the
+M150 and the PDM32 have no recorder, and what the BD992's `sim_profile` saves is
+[another format](index.html), for disassemblers.
 
 Variables on the compiler's own stack are not recorded. Recordings are kept beside
 the annotations, in `BOARD-HASH.runs`; they can be made again, so there is no undo.

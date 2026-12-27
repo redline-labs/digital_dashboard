@@ -682,6 +682,96 @@ TEST(float_to_int_saturates) {
 
 // ---------------------------------------------------------------------------------- malformed input
 
+TEST(simd_encodings_that_are_not_defined) {
+    for (const uint32_t word : {
+             0xF3B40101u, 0xF3B80081u, 0xF3B40501u, 0xF3BA0101u,  // vrev16.16; vrev32.32; vcnt.16; vuzp.32 d0, d1
+             0xF3B50701u, 0xF3B10701u,                            // vabs.f16; vabs.f8
+             0xF4210A3Du, 0xF421083Du, 0xF4210D3Du,               // two registers at a multiple of 32 bytes
+             0xF4A10C1Fu, 0xF4A10FCFu,                            // vld1.8 {d0[]}, [r1:8]; vld4 of a size that is none
+             0xF461E30Fu, 0xF4E1FC2Fu,                            // of d30 to d33; of d31 and d32
+         }) {
+        if (decode_arm(word).op != Op::Undefined) {
+            mctest::check(false, disassemble(decode_arm(word), 0) + " is defined");
+        }
+    }
+    for (const uint32_t word : {0xF3B00101u, 0xF3B40081u, 0xF3B00501u, 0xF3B60101u, 0xF3BA0142u, 0xF3B90701u,
+                                0xF4210A2Du, 0xF421023Du, 0xF4A10FDFu, 0xF461C30Fu}) {
+        CHECK(decode_arm(word).op != Op::Undefined);
+    }
+}
+
+// The words and the texts are LLVM's.
+TEST(the_extension_as_text) {
+    struct Text {
+        uint32_t word;
+        const char* text;
+    };
+    for (const auto& [word, text] : std::to_array<Text>({
+             {0xEEBF0A08, "vmov.f32 s0, #-1.5"},
+             {0xEEB70BC1, "vcvt.f32.f64 s0, d1"},
+             {0xEEF1FA10, "vmrs APSR_nzcv, fpscr"},
+             {0xEEF80A10, "vmrs r0, fpexc"},
+             {0xED910B02, "vldr d0, [r1, #0x8]"},
+             {0xF2210111, "vmov d0, d1"},
+             {0xF2810A12, "vmov.i16 d0, #0x1200"},
+             {0xF387003F, "vmvn.i32 d0, #0xff"},
+             {0xF2C00010, "vmov.i32 d16, #0x0"},
+             {0xF3B30C01, "vdup.8 d0, d1[1]"},
+             {0xEEA00B30, "vdup.16 q0, r0"},
+             {0xF24208E4, "vadd.i8 q8, q9, q10"},
+             {0xF34208E4, "vsub.i8 q8, q9, q10"},
+             {0xF26208E4, "vadd.i32 q8, q9, q10"},
+             {0xF2220401, "vshl.s32 d0, d1, d2"},
+             {0xF2A30511, "vshl.i32 d0, d1, #3"},
+             {0xF3A00091, "vshr.u64 d0, d1, #32"},
+             {0xF3C80A11, "vmovl.u8 q8, d1"},
+             {0xF3F60220, "vmovn.i32 d16, q8"},
+             {0xF39C0812, "vqshrun.s32 d0, q1, #4"},
+             {0xF3B10943, "vtbx.8 d0, {d1, d2}, d3"},
+             {0xF2D2024B, "vmlal.s16 q8, d2, d3[1]"},
+             {0xF3B10001, "vcgt.s8 d0, d1, #0"},
+             {0xF3FD0E72, "vcvt.f32.u32 q8, q9, #3"},
+             {0xF3BB0701, "vcvt.s32.f32 d0, d1"},
+             {0xF2B20544, "vext.8 q0, q1, q2, #5"},
+             {0xF4610AAD, "vld1.32 {d16, d17}, [r1:128]!"},
+             {0xF461038F, "vld2.32 {d16, d17, d18, d19}, [r1]"},
+             {0xF4A10342, "vld4.8 {d0[2], d1[2], d2[2], d3[2]}, [r1], r2"},
+             {0xF4A10C6F, "vld1.16 {d0[], d1[]}, [r1]"},
+             {0xF3BB0501, "vrecpe.f32 d0, d1"},
+             {0xF3B00281, "vpaddl.u8 d0, d1"},
+             {0xECB10B02, "vldmia r1!, {d0}"},
+             {0xEE200B01, "vmul.f64 d0, d0, d1"},
+             {0xEE300B02, "vadd.f64 d0, d0, d2"},
+             {0xEE200A20, "vmul.f32 s0, s0, s1"},
+             {0xEEF80AE0, "vcvt.f32.s32 s1, s1"},
+             {0xEEB40BC1, "vcmpe.f64 d0, d1"},
+             {0xBEB00B41, "vmovlt.f64 d0, d1"},
+             {0xAEB00B41, "vmovge.f64 d0, d1"},
+             {0xF2840F50, "vmov.f32 q0, #0.125"},
+             {0xEE000A90, "vmov s1, r0"},
+             {0xEEB70AC0, "vcvt.f64.f32 d0, s0"},
+             {0xED800B02, "vstr d0, [r0, #0x8]"},
+             {0xEEB10BC0, "vsqrt.f64 d0, d0"},
+             {0xED2D8B02, "vstmdb sp!, {d8}"},
+             {0xECBD8B02, "vldmia sp!, {d8}"},
+             {0xEEE80A10, "vmsr fpexc, r0"},
+         })) {
+        CHECK_EQ(disassemble(decode_arm(word), 0), std::string(text));
+    }
+}
+
+// Of the extension's instructions those that name registers of the core, or several
+bool names_its_registers(const Insn& in) {
+    const bool transfers = in.op >= Op::VLdr && in.op <= Op::VStm;
+    const bool several = in.op == Op::VLdm || in.op == Op::VStm;
+    const bool moves = in.op >= Op::VMovCoreS && in.op <= Op::VMsr;
+    const bool structures = in.op >= Op::NeonLdStMulti && in.op <= Op::NeonLdStAll;
+    const bool repeats = in.op == Op::NeonDup && NeonOp(in.sub) == NeonOp::VdupCore;
+    return (!(transfers || structures) || in.rn < 16) && (!(moves || repeats) || in.rd < 16) &&
+           (!moves || in.ra < 16) && (!structures || in.rm < 16) && (!several || in.rd + in.reglist <= 32) &&
+           (in.op != Op::VMovCore2S || in.rm < 31);
+}
+
 TEST(decoders_survive_every_kind_of_word) {
     std::mt19937_64 rng(7);
     unsigned thumb32 = 0;
@@ -702,7 +792,9 @@ TEST(decoders_survive_every_kind_of_word) {
         CHECK(a.rd < 32 && a.rn < 32 && a.rm < 32 && a.ra < 32);
         CHECK(t.rd < 32 && t.rn < 32 && t.rm < 32 && t.ra < 32);
         for (const Insn& in : {a, t}) {  // (and the core has sixteen)
-            CHECK(!has_shared_semantics(in) || (in.rd < 16 && in.rn < 16 && in.rm < 16 && in.ra < 16));
+            const bool core = in.op < Op::VLdr;
+            CHECK(!core || !has_shared_semantics(in) || (in.rd < 16 && in.rn < 16 && in.rm < 16 && in.ra < 16));
+            CHECK(core || names_its_registers(in));
         }
     }
     CHECK(thumb32 > 0);

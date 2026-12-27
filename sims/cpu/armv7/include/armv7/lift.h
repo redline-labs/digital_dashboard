@@ -4,20 +4,26 @@
 // long. N, Z, C, V, Q and GE's four are registers of their own, one byte each. A condition is a jump over the
 // instruction, and on a B the condition of the jump.
 //
-// A return is what takes LR, or the PC off a stack; another write of the PC is a jump by a table, for Ghidra to find.
-// BLX of a register calls through a pointer, and so does an SVC, through one that its number gives, for a kernel's
-// clobber what a call does. What is the machine's (the status registers, CP15, the hints, the monitors) are user
-// operations, and so is what C has no operator for: saturation, and the reversals.
+// A return is what takes LR, or the PC off a stack. BX of another register is a call at the end of a function:
+// compilers use no BX for a table. Another write of the PC is a jump by one, for Ghidra to find. BLX of a register
+// calls through a pointer, and so does an SVC, through one that its number gives, for a kernel's clobber what a call
+// does. What is the machine's (the status registers, CP15, the hints, the monitors) are user operations, and so is what
+// C has no operator for: saturation, and the reversals.
 //
-// The VFP and Advanced SIMD are not here yet.
+// The extension registers are side by side too: s0 and s1 are d0, d0 and d1 are q0. A comparison's N, Z, C and V in the
+// FPSCR are four registers more, and nothing else of the FPSCR is known here. A conversion rounds as C does, or to the
+// nearest. What Advanced SIMD does with the elements of a register is a user operation by the instruction's name, over
+// its registers, its immediate and the bits of an element: vmla(q8, q9, q10, 32) has the accumulator first.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
 
 #include "armv7/isa.h"
+#include "armv7/neon.h"
 #include "armv7/semantics.h"
 #include "common/pcode.h"
 
@@ -26,12 +32,18 @@ namespace sim::armv7 {
 // The register space.
 namespace pcode_register {
 inline constexpr uint32_t kPc = 0x3C, kN = 0x40, kZ = 0x41, kC = 0x42, kV = 0x43, kQ = 0x44, kGe = 0x48;
-inline constexpr uint32_t kEnd = 0x50;
+// N, Z, C and V of the FPSCR, and D0
+inline constexpr uint32_t kFloatN = 0x4C, kFloatZ = 0x4D, kFloatC = 0x4E, kFloatV = 0x4F, kExtension = 0x100;
+inline constexpr uint32_t kEnd = kExtension + 32 * 8;
 constexpr pcode::Varnode gpr(unsigned n) {
     return {pcode::Space::Register, 4, 4 * n};
 }
 constexpr pcode::Varnode flag(uint32_t offset) {
     return {pcode::Space::Register, 1, offset};
+}
+// The k-th so many bytes from the start of Dn
+constexpr pcode::Varnode extension(unsigned n, uint8_t bytes, unsigned k = 0) {
+    return {pcode::Space::Register, bytes, kExtension + 8 * n + bytes * k};
 }
 }  // namespace pcode_register
 
@@ -40,14 +52,25 @@ constexpr pcode::Varnode flag(uint32_t offset) {
 enum class UserOp : uint8_t {
     SaturateSigned, SaturateUnsigned, SaturatedSum, SaturatedDifference, ReverseBytes, ReverseBits, MarkExclusive,
     ClaimExclusive, ClearExclusive, ReadCp15, WriteCp15, ReadCpsr, ReadSpsr, WriteCpsr, WriteSpsr, EnableInterrupts,
-    DisableInterrupts, ChangeMode, SetBigEndian, SystemCall, SecureMonitorCall, Breakpoint, WaitForInterrupt,
-    WaitForEvent, SendEvent, RestoreStatus, SaveReturnState, LoadUserRegisters, StoreUserRegisters, Count_,
+    DisableInterrupts, ChangeMode, SetBigEndian, SystemCall, SecureMonitorCall, Breakpoint, Trap,
+    WaitForInterrupt, WaitForEvent, SendEvent, RestoreStatus, SaveReturnState, LoadUserRegisters, StoreUserRegisters,
+    // FPSCR; and FPSID, FPEXC and the MVFRs, by VMRS's number
+    ReadFpscr, WriteFpscr, ReadExtensionRegister, WriteExtensionRegister,
+    ToHalf, FromHalf,
+    // k, the bits of an element, and all the words (two in each operand but for the last of three): the k-th register
+    // that VLD2 to VLD4 makes of them, or the k-th word that VST2 to VST4 stores
+    Deinterleave2, Deinterleave3, Deinterleave4, Interleave2, Interleave3, Interleave4,
+    Count_,
 };
+// Behind them are Advanced SIMD's.
+constexpr uint32_t user_operation(NeonOp op, bool is_unsigned) {
+    return uint32_t(UserOp::Count_) + neon::kNames.number.at(2 * size_t(op) + (is_unsigned ? 1 : 0));
+}
 
 // What an instruction does not say itself.
 struct Around {
     std::optional<uint8_t> it{};        // the condition that an IT block gives it
-    std::optional<uint32_t> literal{};  // the word that a load from beside the code finds
+    std::optional<uint64_t> literal{};  // the word, or two, that a load from beside the code finds
 };
 
 struct PcodeDomain {
@@ -58,7 +81,7 @@ struct PcodeDomain {
     uint32_t at;    // the instruction's address
     uint32_t next;  // and the next one's
     bool in_it = false;
-    std::optional<uint32_t> literal{};
+    std::optional<uint64_t> literal{};
     Varnode guard{};  // the condition of a jump, if it has one
 
     static constexpr bool stopped() { return false; }
@@ -220,7 +243,7 @@ struct PcodeDomain {
     template <unsigned S>
     constexpr Varnode load(Varnode ea, bool) {
         if (S == 4 && literal) {
-            return constant(*literal);
+            return constant(uint32_t(*literal));
         }
         const Varnode v = ea.is_const() ? copy(ram(ea.offset, S)) : out.make(OpCode::Load, S, {ea});
         return S == 4 ? v : number(v);
@@ -248,6 +271,120 @@ struct PcodeDomain {
         statements();
     }
 
+    // ---------------------------------------------------------------------------------- the extension registers
+    static constexpr void uses_extension(bool) {}
+    static constexpr Varnode extension(unsigned n, uint8_t bytes, unsigned k = 0) {
+        return pcode_register::extension(n, bytes, k);
+    }
+    constexpr Varnode doubleword(unsigned n) { return copy(extension(n, 8)); }
+    constexpr void set_doubleword(unsigned n, Varnode l) { set(extension(n, 8), l); }
+    constexpr Varnode element(unsigned n, uint8_t bytes, unsigned k) {
+        return bytes == 4 ? copy(extension(n, 4, k)) : number(extension(n, bytes, k));
+    }
+    constexpr void set_element(unsigned n, uint8_t bytes, unsigned k, Varnode v) {
+        set(extension(n, bytes, k), bytes == 4 ? v : part(v, bytes, 0));
+    }
+    constexpr Varnode long_both(Varnode a, Varnode b) { return wide(OpCode::IntAnd, a, b); }
+    constexpr Varnode long_either(Varnode a, Varnode b) { return wide(OpCode::IntOr, a, b); }
+    constexpr Varnode long_one(Varnode a, Varnode b) { return wide(OpCode::IntXor, a, b); }
+    constexpr Varnode long_complement(Varnode a) { return out.make(OpCode::IntNegate, 8, {a}); }
+    constexpr Varnode twice(Varnode v) { return out.make(OpCode::Piece, uint8_t(2 * v.size), {v, v}); }
+    constexpr Varnode repeated(Varnode v, uint8_t bytes) {
+        Varnode all = bytes == 4 ? v : part(v, bytes, 0);
+        while (all.size < 8) {
+            all = twice(all);
+        }
+        return all;
+    }
+    constexpr Varnode load_elements(Varnode ea, unsigned) {
+        if (literal) {
+            return joined(constant(uint32_t(*literal >> 32)), constant(uint32_t(*literal)));
+        }
+        return load_whole(ea, 8);
+    }
+    constexpr void store_elements(Varnode ea, unsigned, Varnode l) { store_whole(ea, l); }
+    constexpr Varnode load_quadword(Varnode ea) { return load_whole(ea, 16); }
+    constexpr void store_quadword(Varnode ea, unsigned n) { store_whole(ea, copy(extension(n, 16))); }
+    constexpr void set_quadword(unsigned n, Varnode q) { set(extension(n, 16), q); }
+    constexpr Varnode load_whole(Varnode ea, uint8_t bytes) {
+        return ea.is_const() ? copy(ram(ea.offset, bytes)) : out.make(OpCode::Load, bytes, {ea});
+    }
+    constexpr void store_whole(Varnode ea, Varnode v) {
+        if (ea.is_const()) {
+            set(ram(ea.offset, v.size), v);
+        } else {
+            out.add(OpCode::Store, {}, {ea, v});
+        }
+    }
+
+    // ---------------------------------------------------------------------------------- floating point
+    static constexpr Varnode kFloatMinus = pcode_register::flag(pcode_register::kFloatN);
+    static constexpr Varnode kFloatNought = pcode_register::flag(pcode_register::kFloatZ);
+    static constexpr Varnode kFloatCarry = pcode_register::flag(pcode_register::kFloatC);
+    static constexpr Varnode kFloatOverflow = pcode_register::flag(pcode_register::kFloatV);
+
+    constexpr Varnode of_float(OpCode code, Varnode a) { return out.make(code, a.size, {a}); }
+    constexpr Varnode of_floats(OpCode code, Varnode a, Varnode b) { return out.make(code, a.size, {a, b}); }
+    constexpr Varnode float_sum(Varnode a, Varnode b) { return of_floats(OpCode::FloatAdd, a, b); }
+    constexpr Varnode float_difference(Varnode a, Varnode b) { return of_floats(OpCode::FloatSub, a, b); }
+    constexpr Varnode float_product(Varnode a, Varnode b) { return of_floats(OpCode::FloatMult, a, b); }
+    constexpr Varnode float_quotient(Varnode a, Varnode b) { return of_floats(OpCode::FloatDiv, a, b); }
+    constexpr Varnode float_negative(Varnode a) { return of_float(OpCode::FloatNeg, a); }
+    constexpr Varnode float_magnitude(Varnode a) { return of_float(OpCode::FloatAbs, a); }
+    constexpr Varnode float_root(Varnode a) { return of_float(OpCode::FloatSqrt, a); }
+    constexpr void compare(Varnode a, Varnode b, bool) {
+        const Varnode below = test(OpCode::FloatLess, a, b);
+        set(kFloatMinus, below);
+        set(kFloatNought, test(OpCode::FloatEqual, a, b));
+        set(kFloatCarry, is(below, false));  // (which one that is none is, too)
+        const Varnode first = out.make(OpCode::FloatNaN, 1, {a});
+        set(kFloatOverflow, either(first, out.make(OpCode::FloatNaN, 1, {b})));
+    }
+    constexpr void take_comparison() {
+        set(kMinus, kFloatMinus);
+        set(kNought, kFloatNought);
+        set(kCarry, kFloatCarry);
+        set(kOverflow, kFloatOverflow);
+    }
+    constexpr Varnode to_double(Varnode a) { return out.make(OpCode::FloatFloat2Float, 8, {a}); }
+    constexpr Varnode to_single(Varnode a) { return out.make(OpCode::FloatFloat2Float, 4, {a}); }
+    constexpr Varnode to_half(Varnode a) { return user(UserOp::ToHalf, 4, {a}); }
+    constexpr Varnode from_half(Varnode a) { return user(UserOp::FromHalf, 4, {a}); }
+    // Two to a power from -32 to 32
+    constexpr Varnode power(int exponent, uint8_t size) {
+        return size == 4 ? constant(uint32_t(127 + exponent) << 23)
+                         : joined(constant(uint32_t(1023 + exponent) << 20), constant(0));
+    }
+    constexpr Varnode to_integer(Varnode a, Fixed as, bool truncates) {
+        Varnode v = as.fraction == 0 ? a : float_product(a, power(int(as.fraction), a.size));
+        if (!truncates) {
+            v = of_float(OpCode::FloatRound, v);
+        }
+        return as.is_unsigned ? low(out.make(OpCode::FloatTrunc, 8, {v})) : out.make(OpCode::FloatTrunc, 4, {v});
+    }
+    template <bool kDouble>
+    constexpr Varnode from_integer(Varnode v, Fixed as) {
+        constexpr uint8_t kSize = kDouble ? 8 : 4;
+        const Varnode whole = as.bits == 32 ? v : part(v, 2, 0);
+        const Varnode number = as.is_unsigned ? out.make(OpCode::IntZext, 8, {whole}) : whole;
+        const Varnode r = out.make(OpCode::FloatInt2Float, kSize, {number});
+        return as.fraction == 0 ? r : float_product(r, power(-int(as.fraction), kSize));
+    }
+    constexpr Varnode extension_register(uint32_t n) {
+        return n == 1 ? user(UserOp::ReadFpscr, 4) : user(UserOp::ReadExtensionRegister, 4, {constant(n)});
+    }
+    constexpr void set_extension_register(uint32_t n, Varnode v) {
+        if (n != 1) {
+            tell(UserOp::WriteExtensionRegister, {constant(n), v});
+            return;
+        }
+        set(kFloatMinus, bit(v, 31));
+        set(kFloatNought, bit(v, 30));
+        set(kFloatCarry, bit(v, 29));
+        set(kFloatOverflow, bit(v, 28));
+        tell(UserOp::WriteFpscr, {v});
+    }
+
     // ---------------------------------------------------------------------------------- the machine
     static constexpr Varnode number_of(UserOp what) { return constant(uint32_t(what)); }
     constexpr void tell(UserOp what, std::initializer_list<Varnode> with = {}) { other(what, {}, with); }
@@ -257,11 +394,9 @@ struct PcodeDomain {
         return r;
     }
     constexpr void other(UserOp what, Varnode r, std::initializer_list<Varnode> with) {
-        const Varnode* const in = with.begin();
-        switch (with.size()) {
-            case 0: out.add(OpCode::CallOther, r, {number_of(what)}); return;
-            case 1: out.add(OpCode::CallOther, r, {number_of(what), in[0]}); return;
-            default: out.add(OpCode::CallOther, r, {number_of(what), in[0], in[1]}); return;
+        out.add(OpCode::CallOther, r, {number_of(what)});
+        for (const Varnode v : with) {
+            out.add_input(v);
         }
     }
 
@@ -270,6 +405,8 @@ struct PcodeDomain {
     static constexpr bool calls(const Insn& in) {
         return in.op == Op::Bl || in.op == Op::BlxImm || in.op == Op::BlxReg;
     }
+    // Whether it calls through a pointer, and returns
+    static constexpr bool ends_with_a_call(const Insn& in) { return in.op == Op::Bx && in.rm < 14; }
     // Whether it takes LR, or loads the PC from a stack: r11 is where a frame's registers may be, too.
     static constexpr bool returns(const Insn& in) {
         return (in.op == Op::Bx && in.rm == 14) || (in.op == Op::Mov && !in.has(flag::kImm) && in.rm == 14) ||
@@ -286,6 +423,11 @@ struct PcodeDomain {
             } else {
                 out.add(OpCode::Branch, {}, {there});
             }
+            return;
+        }
+        if (ends_with_a_call(in)) {
+            out.add(OpCode::CallInd, {}, {to});
+            out.add(OpCode::Return, {}, {pcode_register::gpr(14)});
             return;
         }
         // (odd for Thumb code, as it is in a table: whoever follows it takes that off)
@@ -323,7 +465,102 @@ constexpr void write_status(PcodeDomain& d, const Insn& in) {
     }
 }
 
-// An instruction that is about the machine; false for one that is not described.
+// VLD2 to VLD4 and VST2 to VST4 of whole registers: 64 bits at a time, and what goes where is a user operation's.
+constexpr void lift_structures(PcodeDomain& d, const Insn& in) {
+    using Varnode = pcode::Varnode;
+    const bool loads = NeonOp(in.sub) == NeonOp::Vld;
+    const uint32_t members = in.imm & 0xF;
+    const uint32_t groups = in.imm >> 4 & 0xF;
+    const uint32_t apart = in.imm >> 8 & 0xF;
+    const auto what = UserOp(uint32_t(loads ? UserOp::Deinterleave2 : UserOp::Interleave2) + members - 2);
+    const auto base = d.gpr(in.rn);
+    std::array<Varnode, 8> results{};
+    for (uint32_t group = 0; group < groups; ++group) {
+        const auto place = [&](uint32_t k) { return (in.rd + group + k * apart) & 31; };
+        const auto address = [&](uint32_t k) { return d.step(base, 8 * (group * members + k)); };
+        std::array<Varnode, 4> from{};
+        for (uint32_t k = 0; k < members; ++k) {
+            from.at(k) = loads ? d.load_elements(address(k), in.size) : d.doubleword(place(k));
+        }
+        const Varnode first = d.out.make(pcode::OpCode::Piece, 16, {from[1], from[0]});
+        const Varnode rest = members == 4 ? d.out.make(pcode::OpCode::Piece, 16, {from[3], from[2]}) : from[2];
+        for (uint32_t k = 0; k < members; ++k) {
+            const Varnode r = d.user(what, 8, {d.constant(k), d.constant(8u * in.size), first});
+            if (members > 2) {
+                d.out.add_input(rest);
+            }
+            results.at(group * members + k) = r;
+        }
+        for (uint32_t k = 0; !loads && k < members; ++k) {
+            d.store_elements(address(k), in.size, results.at(group * members + k));
+        }
+    }
+    for (uint32_t k = 0; loads && k < groups * members; ++k) {
+        d.set_doubleword((in.rd + k / members + k % members * apart) & 31, results.at(k));
+    }
+    if (in.rm != 15) {
+        d.set_gpr(in.rn, in.rm == 13 ? d.step(base, 8 * groups * members) : d.add(base, d.gpr(in.rm)));
+    }
+}
+
+// What Advanced SIMD does with the elements of its registers, by its name
+constexpr bool lift_elements(PcodeDomain& d, const Insn& in) {
+    using neon::Form;
+    const auto op = NeonOp(in.sub);
+    const neon::Operation what = neon::operation(op);
+    const neon::Lengths bytes = neon::lengths(in);
+    const auto rd = d.extension(in.rd, bytes.d);
+    const auto rn = d.extension(in.rn, bytes.n);
+    const auto rm = d.extension(in.rm, bytes.m);
+    const auto start = [&](pcode::Varnode to) {
+        d.out.add(pcode::OpCode::CallOther, to, {d.constant(user_operation(op, in.has(flag::kUnsigned)))});
+        if (what.keeps) {
+            d.out.add_input(rd);
+        }
+    };
+    const auto finish = [&](std::initializer_list<pcode::Varnode> with) {
+        for (const pcode::Varnode v : with) {
+            d.out.add_input(v);
+        }
+        return true;
+    };
+    const auto bits = d.constant(8u * in.size);
+    const auto number = d.constant(neon::number(in));
+    switch (what.form) {
+        case Form::Same: case Form::Long: case Form::Wide: case Form::Narrow: start(rd); return finish({rn, rm, bits});
+        case Form::Reversed: start(rd); return finish({rm, rn, bits});
+        case Form::Scalar: case Form::LongScalar:
+            start(rd);
+            return finish({rn, d.extension(in.rm, in.size, in.imm), bits});
+        case Form::Shift: case Form::LongShift: case Form::NarrowShift: start(rd); return finish({rm, number, bits});
+        case Form::Unary: case Form::LongUnary: case Form::NarrowUnary: start(rd); return finish({rm, bits});
+        case Form::WithZero: start(rd); return finish({rm, d.constant(0), bits});
+        case Form::Exchange: {
+            const auto first = d.out.temporary(bytes.d);
+            const auto second = d.out.temporary(bytes.d);
+            start(first);
+            finish({rm, bits, d.constant(0)});
+            start(second);
+            finish({rm, bits, d.constant(1)});
+            d.set(rd, first);
+            d.set(rm, second);
+            return true;
+        }
+        case Form::Extract: start(rd); return finish({rn, rm, number});
+        case Form::Table: {
+            start(rd);
+            d.out.add_input(d.extension(in.rn, bytes.n > 8 ? 16 : 8));
+            if (bytes.n > 16) {
+                d.out.add_input(d.extension(in.rn + 2u, uint8_t(bytes.n - 16)));
+            }
+            return finish({rm});
+        }
+        case Form::Immediate: case Form::Repeat: case Form::Structure: break;
+    }
+    return false;
+}
+
+// An instruction that no engine shares with another; false for one that is not described.
 constexpr bool lift_system(PcodeDomain& d, const Insn& in) {
     // (of Insn::imm: opc1, CRn, CRm and opc2 from the lowest digit)
     const uint32_t n = in.imm;
@@ -402,6 +639,10 @@ constexpr bool lift_system(PcodeDomain& d, const Insn& in) {
             return true;
         }
         case Op::It: return true;
+        case Op::NeonThreeSame: case Op::NeonThreeDiff: case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc:
+        case Op::NeonExt: case Op::NeonTbl:
+            return lift_elements(d, in);
+        case Op::NeonLdStMulti: lift_structures(d, in); return true;
         case Op::And: case Op::Eor: case Op::Sub: case Op::Rsb: case Op::Add: case Op::Adc: case Op::Sbc: case Op::Rsc:
         case Op::Tst: case Op::Teq: case Op::Cmp: case Op::Cmn: case Op::Orr: case Op::Mov: case Op::Bic: case Op::Mvn:
         case Op::Orn: case Op::Movw: case Op::Movt: case Op::Mul: case Op::Mla: case Op::Mls: case Op::Umull:
@@ -418,21 +659,28 @@ constexpr bool lift_system(PcodeDomain& d, const Insn& in) {
         case Op::Str: case Op::Strb: case Op::Strh: case Op::Strd: case Op::Ldrex: case Op::Ldrexb: case Op::Ldrexh:
         case Op::Ldrexd: case Op::Strex: case Op::Strexb: case Op::Strexh: case Op::Strexd: case Op::Swp: case Op::Swpb:
         case Op::Pld: case Op::Pli: case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Isb:
-        case Op::Undefined: case Op::Mcrr: case Op::Mrrc: case Op::Count_:
+        case Op::Undefined:
+            if (!is_udf(in)) {
+                return false;
+            }
+            // It never gets any further. (the same instruction again: Ghidra has no operation that stops)
+            d.tell(UserOp::Trap, {d.constant(udf_number(in))});
+            d.out.add(pcode::OpCode::Branch, {}, {d.ram(d.at, 1)});
+            return true;
+        case Op::Mcrr: case Op::Mrrc: case Op::Count_:
         case Op::VLdr: case Op::VStr: case Op::VLdm: case Op::VStm: case Op::VMovCoreS: case Op::VMovCoreD:
         case Op::VMovCore2S: case Op::VMovCoreScalar: case Op::VMovScalarCore: case Op::VMrs: case Op::VMsr:
         case Op::VMla: case Op::VMls: case Op::VNmla: case Op::VNmls: case Op::VNmul: case Op::VMul: case Op::VAdd:
         case Op::VSub: case Op::VDiv: case Op::VMovImm: case Op::VMovReg: case Op::VAbs: case Op::VNeg:
         case Op::VSqrt: case Op::VCmp: case Op::VCmpe: case Op::VCvtFF: case Op::VCvtToFloat: case Op::VCvtToInt:
-        case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonThreeSame: case Op::NeonThreeDiff: case Op::NeonScalar:
-        case Op::NeonShift: case Op::NeonMisc: case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl: case Op::NeonDup:
-        case Op::NeonLdStMulti: case Op::NeonLdStLane: case Op::NeonLdStAll:
+        case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonImm: case Op::NeonDup: case Op::NeonLdStLane:
+        case Op::NeonLdStAll:
             break;
     }
     return false;
 }
 
-// An instruction's P-code; nothing for one that is not defined, or not described yet.
+// An instruction's P-code; nothing for one that is not defined, or not described.
 constexpr std::optional<pcode::Block> lift(uint32_t pc, const Insn& in, const Around& around = {}) {
     pcode::Block block;
     PcodeDomain d{block, pc, pc + in.length, around.it.has_value(), around.literal};

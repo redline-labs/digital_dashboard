@@ -4,6 +4,10 @@
 // The decoded Insn: op is the family, sub the NeonOp, rd/rn/rm the D register numbers (0-31), flag::kQuad for Q
 // operations, size the element size in bytes, flag::kUnsigned for the U bit. Family-specific immediates are noted at
 // each decoder.
+#include <algorithm>
+#include <array>
+
+#include "armv7/neon.h"
 #include "decode_common.h"
 
 namespace sim::armv7::detail {
@@ -342,6 +346,18 @@ Insn shift(uint32_t w) {
     return finish(in, 5);
 }
 
+// Whether a miscellaneous operation has elements of 1 << `size` bytes: some have no other field that says so.
+bool has_size(NeonOp op, uint32_t size, bool quad) {
+    constexpr std::array kOfBytes{NeonOp::Vrev16, NeonOp::Vcnt, NeonOp::Vmvn, NeonOp::Vswp};
+    if (std::ranges::contains(kOfBytes, op)) {
+        return size == 0;
+    }
+    if (op == NeonOp::Vrev32 || ((op == NeonOp::Vuzp || op == NeonOp::Vzip) && !quad)) {
+        return size < 2;
+    }
+    return neon::operation(op).kind == neon::Kind::Float ? size == 2 : size < 3;
+}
+
 // Two registers, miscellaneous (A7.4.5).
 Insn misc(uint32_t w) {
     const uint32_t a = bits(w, 17, 16);
@@ -446,7 +462,7 @@ Insn misc(uint32_t w) {
     if (op == NeonOp::Vqmovn && bit(w, 6)) {
         in.flags |= flag::kUnsigned;
     }
-    if (size == 3) {
+    if (!has_size(op, size, bit(w, 6))) {
         return undefined(w);
     }
     if (q_allowed) {
@@ -648,11 +664,13 @@ Insn decode_neon_ldst(uint32_t w) {
         if (in.size == 8 && n != 1) {
             return undefined(w);
         }
-        if ((n == 1 && regs == 3 && (align & 2)) || (n == 1 && regs == 1 && (align & 2)) || (n == 3 && (align & 2))) {
+        // as many bytes as there are in one, two or four registers, and no more than it has
+        const uint32_t most = n * regs % 2 != 0 ? 1 : n * regs == 2 ? 2 : 3;
+        if (align > most) {
             return undefined(w);
         }
         const uint32_t align_bytes = align == 0 ? 0 : 4u << align;
-        const uint32_t last = in.rd + (n == 1 ? regs - 1 : (n - 1) * inc);
+        const uint32_t last = in.rd + (regs - 1) + (n - 1) * inc;
         if (last > 31) {
             return undefined(w);
         }
@@ -672,16 +690,16 @@ Insn decode_neon_ldst(uint32_t w) {
         const bool a = bit(w, 4);
         uint32_t esize = 1u << sz;
         uint32_t align = 0;
-        if (n == 4 && sz == 3) {
+        if (n == 4 && sz == 3 && a) {
             esize = 4;
-            align = a ? 16 : 0;
+            align = 16;
         } else {
             if (sz == 3) {
                 return undefined(w);
             }
             if (a) {
                 align = n == 1 ? esize : n == 2 ? 2 * esize : n == 3 ? 0 : (esize == 4 ? 8 : 4 * esize);
-                if (n == 3) {
+                if (n == 3 || (n == 1 && sz == 0)) {
                     return undefined(w);
                 }
             }
@@ -690,7 +708,7 @@ Insn decode_neon_ldst(uint32_t w) {
         const uint32_t regs = (n == 1 && t) ? 2 : 1;
         const uint32_t inc = (n != 1 && t) ? 2 : 1;
         in.imm = n | (regs << 4) | (inc << 8) | (align << 16);
-        if (in.rd + (n - 1) * inc > 31) {
+        if (in.rd + (regs - 1) + (n - 1) * inc > 31) {
             return undefined(w);
         }
         return in;

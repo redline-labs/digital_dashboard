@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "armv7/cpu_state.h"
+#include "armv7/fp.h"
 #include "armv7/isa.h"
 #include "armv7/semantics.h"
 #include "armv7/system.h"
@@ -205,6 +206,105 @@ struct Interp {
         if (f) {
             statements();
         }
+    }
+
+    // ---------------------------------------------------------------------------------- the extension registers
+    [[gnu::always_inline]] constexpr void uses_extension(bool system) {
+        if (!vfp_enabled(s, system)) [[unlikely]] {
+            leave(undefined_insn(s, env, at, thumb, spsr));
+        }
+    }
+    static constexpr uint64_t ones(unsigned bytes) { return ~uint64_t{0} >> (64 - 8 * bytes); }
+    [[gnu::always_inline]] constexpr uint64_t doubleword(unsigned n) const { return s.d[n]; }
+    [[gnu::always_inline]] constexpr void set_doubleword(unsigned n, uint64_t l) const { s.d[n] = l; }
+    [[gnu::always_inline]] constexpr uint32_t element(unsigned n, unsigned bytes, unsigned k) const {
+        return uint32_t(s.d[n] >> (8 * bytes * k) & ones(bytes));
+    }
+    [[gnu::always_inline]] constexpr void set_element(unsigned n, unsigned bytes, unsigned k, uint32_t v) const {
+        const unsigned up = 8 * bytes * k;
+        s.d[n] = (s.d[n] & ~(ones(bytes) << up)) | (v & ones(bytes)) << up;
+    }
+    static constexpr uint64_t long_both(uint64_t a, uint64_t b) { return a & b; }
+    static constexpr uint64_t long_either(uint64_t a, uint64_t b) { return a | b; }
+    static constexpr uint64_t long_one(uint64_t a, uint64_t b) { return a ^ b; }
+    static constexpr uint64_t long_complement(uint64_t a) { return ~a; }
+    static constexpr uint64_t repeated(uint32_t v, unsigned bytes) {
+        return (v & ones(bytes)) * (~uint64_t{0} / ones(bytes));
+    }
+    [[gnu::always_inline]] constexpr uint64_t load_elements(uint32_t ea, unsigned bytes) {
+        const unsigned each = bytes < 4 ? bytes : 4;
+        uint64_t all = 0;
+        for (unsigned k = 0; k < 8 && !left; k += each) {
+            uint32_t v = 0;
+            if (const Fault f = env.load(ea + k, each, &v, false); f) [[unlikely]] {
+                abort(f, ea + k, false);
+            }
+            all |= uint64_t{v} << (8 * k);
+        }
+        return all;
+    }
+    [[gnu::always_inline]] constexpr void store_elements(uint32_t ea, unsigned bytes, uint64_t l) {
+        const unsigned each = bytes < 4 ? bytes : 4;
+        for (unsigned k = 0; k < 8 && !left; k += each) {
+            if (const Fault f = env.store(ea + k, each, uint32_t(l >> (8 * k) & ones(each)), false); f) [[unlikely]] {
+                abort(f, ea + k, true);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------- floating point
+    [[gnu::always_inline]] fp::Env how() const { return fp::vfp_env(&s.fpscr); }
+    uint32_t float_sum(uint32_t a, uint32_t b) const { return fp::add32(how(), a, b); }
+    uint64_t float_sum(uint64_t a, uint64_t b) const { return fp::add64(how(), a, b); }
+    uint32_t float_difference(uint32_t a, uint32_t b) const { return fp::sub32(how(), a, b); }
+    uint64_t float_difference(uint64_t a, uint64_t b) const { return fp::sub64(how(), a, b); }
+    uint32_t float_product(uint32_t a, uint32_t b) const { return fp::mul32(how(), a, b); }
+    uint64_t float_product(uint64_t a, uint64_t b) const { return fp::mul64(how(), a, b); }
+    uint32_t float_quotient(uint32_t a, uint32_t b) const { return fp::div32(how(), a, b); }
+    uint64_t float_quotient(uint64_t a, uint64_t b) const { return fp::div64(how(), a, b); }
+    uint32_t float_root(uint32_t a) const { return fp::sqrt32(how(), a); }
+    uint64_t float_root(uint64_t a) const { return fp::sqrt64(how(), a); }
+    static constexpr uint32_t float_negative(uint32_t a) { return a ^ 0x80000000; }
+    static constexpr uint64_t float_negative(uint64_t a) { return a ^ uint64_t{1} << 63; }
+    static constexpr uint32_t float_magnitude(uint32_t a) { return a & ~0x80000000; }
+    static constexpr uint64_t float_magnitude(uint64_t a) { return a & ~(uint64_t{1} << 63); }
+    void put_comparison(uint32_t nzcv) const { s.fpscr = (s.fpscr & ~kFpscrNzcv) | nzcv << 28; }
+    void compare(uint32_t a, uint32_t b, bool any) const { put_comparison(fp::compare32(how(), a, b, any)); }
+    void compare(uint64_t a, uint64_t b, bool any) const { put_comparison(fp::compare64(how(), a, b, any)); }
+    constexpr void take_comparison() const { s.cpsr = (s.cpsr & ~kCpsrNzcv) | (s.fpscr & kFpscrNzcv); }
+    uint64_t to_double(uint32_t a) const { return fp::f32_to_f64(how(), a); }
+    uint32_t to_single(uint64_t a) const { return fp::f64_to_f32(how(), a); }
+    uint32_t to_half(uint32_t a) const { return fp::f32_to_f16(how(), a); }
+    uint32_t from_half(uint32_t a) const { return fp::f16_to_f32(how(), uint16_t(a)); }
+    uint32_t to_integer(uint32_t a, Fixed as, bool truncates) const {
+        return fp::f32_to_fixed(how(), a, as.fraction, as.bits, as.is_unsigned, truncates);
+    }
+    uint32_t to_integer(uint64_t a, Fixed as, bool truncates) const {
+        return fp::f64_to_fixed(how(), a, as.fraction, as.bits, as.is_unsigned, truncates);
+    }
+    template <bool kDouble>
+    auto from_integer(uint32_t v, Fixed as) const {
+        if constexpr (kDouble) {
+            return fp::fixed_to_f64(how(), v, as.fraction, as.bits, as.is_unsigned);
+        } else {
+            return fp::fixed_to_f32(how(), v, as.fraction, as.bits, as.is_unsigned);
+        }
+    }
+    constexpr uint32_t extension_register(uint32_t n) const {
+        switch (n) {
+            case 0: return kFpsid;
+            case 6: return kMvfr1;
+            case 7: return kMvfr0;
+            case 8: return s.fpexc;
+            default: return s.fpscr;
+        }
+    }
+    constexpr void set_extension_register(uint32_t n, uint32_t v) const {
+        if (n == 1) {
+            s.fpscr = v & kFpscrWritable;
+        } else if (n == 8) {
+            s.fpexc = v & 0xC0000000;  // EX, EN
+        }  // (FPSID cannot be written)
     }
 
     // ---------------------------------------------------------------------------------- control

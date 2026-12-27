@@ -164,6 +164,20 @@ struct Insn {
     }
 };
 
+// UDF, which is undefined for good: a compiler puts one where nothing may come. Of the rest nobody knows what they are.
+constexpr bool is_udf(const Insn& in) {
+    return in.op == Op::Undefined &&
+           (in.length == 2 ? (in.word & 0xFF00) == 0xDE00
+                           : (in.word & 0xFFF000F0) == 0xE7F000F0 || (in.word & 0xFFF0F000) == 0xF7F0A000);
+}
+constexpr uint32_t udf_number(const Insn& in) {
+    if (in.length == 2) {
+        return in.word & 0xFF;
+    }
+    const bool thumb = in.word >> 28 == 0xF;
+    return thumb ? (in.word >> 4 & 0xF000) | (in.word & 0xFFF) : (in.word >> 4 & 0xFFF0) | (in.word & 0xF);
+}
+
 // An ARM (A32) instruction.
 Insn decode_arm(uint32_t word);
 // A Thumb instruction from its first halfword and the one after it (used only when the first starts a 32-bit

@@ -256,264 +256,40 @@ struct Exec {
         return {};
     }
 
-    // ---- VFP
-
-    fp::Env fpenv() {
-        return fp::vfp_env(&s.fpscr);
-    }
-
-    uint64_t vd64(unsigned n) const { return s.d[n]; }
-    uint32_t vs32(unsigned n) const { return s.s(n); }
-
-    Stop vfp_load_store() {
+    // VLD2 to VLD4 and VST2 to VST4 of whole registers: member k of element e is in D[d + r + k * apart].
+    Stop structures() {
         if (!vfp_enabled(s, false)) {
             return undefined();
         }
-        const bool dbl = in.has(flag::kDouble);
-        if (in.op == Op::VLdr || in.op == Op::VStr) {
-            const uint32_t base = in.rn == 15 ? pc_read(pc, thumb) & ~3u : s.r[in.rn];
-            const uint32_t addr = in.has(flag::kU) ? base + in.imm : base - in.imm;
-            return vfp_transfer(addr, in.rd, dbl ? 2 : 1, in.op == Op::VLdr, dbl);
-        }
-        const uint32_t base = s.r[in.rn];
-        const uint32_t addr = in.has(flag::kP) ? base - in.imm : base;
-        const uint32_t words = dbl ? 2u * in.reglist : in.reglist;
-        Stop st = vfp_transfer(addr, in.rd, words, in.op == Op::VLdm, dbl);
-        if (st.kind != StopKind::None) {
-            return st;
-        }
-        if (in.has(flag::kW)) {
-            s.r[in.rn] = in.has(flag::kU) ? base + in.imm : base - in.imm;
-        }
-        return {};
-    }
-
-    // `words` consecutive words at `addr` to/from consecutive S (or D, as pairs) registers from `first`.
-    Stop vfp_transfer(uint32_t addr, unsigned first, unsigned words, bool load, bool dbl) {
-        if ((addr & 3) != 0) {
-            return abort({fs::kAlignment, 0}, addr, !load);
-        }
-        // Loads go into a buffer first, so a fault leaves the registers as they were.
-        uint32_t buf[64] = {};
-        for (unsigned i = 0; i < words; ++i) {
-            const uint32_t a = addr + 4 * i;
-            if (load) {
-                if (const Fault f = env.load(a, 4, &buf[i], false); f) {
-                    return abort(f, a, false);
-                }
-            } else {
-                const uint32_t v = dbl ? uint32_t(s.d[first + i / 2] >> (32 * (i & 1))) : s.s(first + i);
-                if (const Fault f = env.store(a, 4, v, false); f) {
-                    return abort(f, a, true);
-                }
-            }
-        }
-        if (load) {
-            for (unsigned i = 0; i < words; ++i) {
-                if (dbl) {
-                    const unsigned d = first + i / 2;
-                    const unsigned shift = 32 * (i & 1);
-                    s.d[d] = (s.d[d] & ~(uint64_t(0xFFFFFFFF) << shift)) | (uint64_t(buf[i]) << shift);
-                } else {
-                    s.set_s(first + i, buf[i]);
-                }
-            }
-        }
-        return {};
-    }
-
-    // VMRS/VMSR of FPSID, FPEXC and the MVFRs work in privileged modes with FPEXC.EN clear; FPSCR does not.
-    bool vfp_move_enabled() const {
-        const bool system_register = (in.op == Op::VMrs || in.op == Op::VMsr) && in.imm != 1;
-        return vfp_enabled(s, system_register);
-    }
-
-    Stop vmrs() {
-        uint32_t v = 0;
-        switch (in.imm) {
-            case 0: v = kFpsid; break;
-            case 1: v = s.fpscr; break;
-            case 6: v = kMvfr1; break;
-            case 7: v = kMvfr0; break;
-            case 8: v = s.fpexc; break;
-            default: return undefined();
-        }
-        if (in.rd == 15) {
-            s.cpsr = (s.cpsr & ~kCpsrNzcv) | (v & kCpsrNzcv);
-        } else {
-            s.r[in.rd] = v;
-        }
-        return {};
-    }
-
-    Stop vmsr() {
-        switch (in.imm) {
-            case 0: return {};  // FPSID: writes ignored
-            case 1: s.fpscr = s.r[in.rd] & kFpscrWritable; return {};
-            case 8: s.fpexc = s.r[in.rd] & 0xC0000000u; return {};  // EX, EN
-            default: return undefined();
-        }
-    }
-
-    // A VFP operation on rd, rn, rm (S or D by flag::kDouble): f32/f64(env, d, n, m) is the new rd.
-    template <class F32, class F64>
-    Stop vfp(F32&& f32, F64&& f64) {
-        if (!vfp_enabled(s, false)) {
-            return undefined();
-        }
-        const fp::Env e = fp::vfp_env(&s.fpscr);
-        if (in.has(flag::kDouble)) {
-            s.d[in.rd] = f64(e, s.d[in.rd], s.d[in.rn], s.d[in.rm]);
-        } else {
-            s.set_s(in.rd, f32(e, s.s(in.rd), s.s(in.rn), s.s(in.rm)));
-        }
-        return {};
-    }
-
-    Stop vcmp(bool signal_qnan) {
-        if (!vfp_enabled(s, false)) {
-            return undefined();
-        }
-        const fp::Env e = fp::vfp_env(&s.fpscr);
-        const bool zero = in.has(flag::kCompareZero);
-        const uint32_t nzcv = in.has(flag::kDouble)
-                                  ? fp::compare64(e, s.d[in.rd], zero ? 0 : s.d[in.rm], signal_qnan)
-                                  : fp::compare32(e, s.s(in.rd), zero ? 0 : s.s(in.rm), signal_qnan);
-        s.fpscr = (s.fpscr & ~kFpscrNzcv) | (nzcv << 28);
-        return {};
-    }
-
-    // The conversions name registers of two sizes, so they write their own.
-    template <class F>
-    Stop vcvt(F&& f) {
-        if (!vfp_enabled(s, false)) {
-            return undefined();
-        }
-        f(fp::vfp_env(&s.fpscr));
-        return {};
-    }
-
-    Stop vcvt_fixed() {
-        return vcvt([this](fp::Env e) {
-            const unsigned width = 8u * in.size;
-            const bool un = in.has(flag::kUnsigned);
-            const uint32_t fbits = in.imm2;
-            if (in.has(flag::kDouble)) {
-                if (in.has(flag::kToFixed)) {
-                    const uint32_t r = fp::f64_to_fixed(e, s.d[in.rd], fbits, width, un, true);
-                    // the fixed-point result fills the D register, extended (f*_to_fixed already extended it to 32)
-                    s.d[in.rd] = un ? uint64_t(r) : std::bit_cast<uint64_t>(int64_t(std::bit_cast<int32_t>(r)));
-                } else {
-                    s.d[in.rd] = fp::fixed_to_f64(e, uint32_t(s.d[in.rd]), fbits, width, un);
-                }
-            } else if (in.has(flag::kToFixed)) {
-                s.set_s(in.rd, fp::f32_to_fixed(e, s.s(in.rd), fbits, width, un, true));
-            } else {
-                s.set_s(in.rd, fp::fixed_to_f32(e, s.s(in.rd), fbits, width, un));
-            }
-        });
-    }
-
-    // ---- Advanced SIMD loads and stores (A7.7): the element/structure address pattern; the data ops are neon.h's.
-    enum class Shape : uint8_t { Multi, Lane, All };
-
-    Stop neon_load_store(Shape shape) {
-        if (!vfp_enabled(s, false)) {
-            return undefined();
-        }
-        const bool load = static_cast<NeonOp>(in.sub) == NeonOp::Vld;
-        const uint32_t n = in.imm & 0xF;
+        const bool load = NeonOp(in.sub) == NeonOp::Vld;
+        const uint32_t members = in.imm & 0xF;
         const uint32_t regs = (in.imm >> 4) & 0xF;
-        const uint32_t inc = (in.imm >> 8) & 0xF;
-        const uint32_t index = (in.imm >> 12) & 0xF;
+        const uint32_t apart = (in.imm >> 8) & 0xF;
         const uint32_t align = in.imm >> 16;
-        const unsigned esize = in.size;
+        const unsigned size = in.size;  // (1, 2 or 4: there are none of 8)
         const uint32_t base = s.r[in.rn];
         if (align != 0 && (base % align) != 0) {
             return abort({fs::kAlignment, 0}, base, !load);
         }
+        const uint64_t ones = ~uint64_t{0} >> (64 - 8 * size);
         uint32_t addr = base;
-        auto elem_get = [&](unsigned dreg, unsigned lane) -> uint64_t {
-            const unsigned bits = 8 * esize;
-            const uint64_t mask = bits == 64 ? ~uint64_t(0) : ((uint64_t(1) << bits) - 1);
-            return (s.d[dreg & 31] >> (bits * lane)) & mask;
-        };
-        auto elem_set = [&](unsigned dreg, unsigned lane, uint64_t v) {
-            const unsigned bits = 8 * esize;
-            const uint64_t mask = (bits == 64 ? ~uint64_t(0) : ((uint64_t(1) << bits) - 1)) << (bits * lane);
-            s.d[dreg & 31] = (s.d[dreg & 31] & ~mask) | ((v << (bits * lane)) & mask);
-        };
-        auto mem = [&](uint32_t a, uint64_t* v, bool write) -> Fault {
-            if (esize == 8) {
-                uint32_t lo = uint32_t(*v), hi = uint32_t(*v >> 32);
-                if (write) {
-                    if (Fault f = env.store(a, 4, lo, false); f) return f;
-                    return env.store(a + 4, 4, hi, false);
-                }
-                if (Fault f = env.load(a, 4, &lo, false); f) return f;
-                if (Fault f = env.load(a + 4, 4, &hi, false); f) return f;
-                *v = (uint64_t(hi) << 32) | lo;
-                return {};
-            }
-            uint32_t w = uint32_t(*v);
-            if (write) {
-                return env.store(a, esize, w, false);
-            }
-            const Fault f = env.load(a, esize, &w, false);
-            *v = w;
-            return f;
-        };
-        // Stage loads in a copy of the register file, so a fault in the middle changes nothing.
-        const std::array<uint64_t, 32> saved = s.d;
-        auto fail = [&](Fault f, uint32_t a) {
-            s.d = saved;
-            return abort(f, a, !load);
-        };
-        switch (shape) {
-            case Shape::Multi: {
-                // structure k of element e of register set r goes to D[d + r + k * inc]
-                const unsigned lanes = 8 / esize;
-                for (unsigned r = 0; r < regs; ++r) {
-                    for (unsigned e = 0; e < lanes; ++e) {
-                        for (unsigned k = 0; k < n; ++k) {
-                            const unsigned dreg = in.rd + r + k * inc;
-                            uint64_t v = load ? 0 : elem_get(dreg, e);
-                            if (Fault f = mem(addr, &v, !load); f) return fail(f, addr);
-                            if (load) elem_set(dreg, e, v);
-                            addr += esize;
-                        }
+        std::array<uint64_t, 32> d = s.d;  // so that a load that faults in the middle changes nothing
+        for (unsigned r = 0; r < regs; ++r) {
+            for (unsigned up = 0; up < 64; up += 8 * size) {
+                for (unsigned k = 0; k < members; ++k) {
+                    uint64_t& reg = d[(in.rd + r + k * apart) & 31];
+                    auto v = uint32_t(reg >> up & ones);
+                    if (const Fault f = load ? env.load(addr, size, &v, false) : env.store(addr, size, v, false); f) {
+                        return abort(f, addr, !load);
                     }
+                    reg = (reg & ~(ones << up)) | uint64_t{v} << up;
+                    addr += size;
                 }
-                break;
-            }
-            case Shape::Lane:
-                for (unsigned k = 0; k < n; ++k) {
-                    const unsigned dreg = in.rd + k * inc;
-                    uint64_t v = load ? 0 : elem_get(dreg, index);
-                    if (Fault f = mem(addr, &v, !load); f) return fail(f, addr);
-                    if (load) elem_set(dreg, index, v);
-                    addr += esize;
-                }
-                break;
-            case Shape::All: {  // one structure, replicated to every lane
-                const unsigned lanes = 8 / esize;
-                for (unsigned k = 0; k < n; ++k) {
-                    uint64_t v = 0;
-                    if (Fault f = mem(addr, &v, false); f) return fail(f, addr);
-                    for (unsigned r = 0; r < regs; ++r) {
-                        const unsigned dreg = in.rd + k * inc + r;
-                        for (unsigned e = 0; e < lanes; ++e) {
-                            elem_set(dreg, e, v);
-                        }
-                    }
-                    addr += esize;
-                }
-                break;
             }
         }
-        const uint32_t transferred = addr - base;
+        s.d = d;
         if (in.rm != 15) {
-            s.r[in.rn] = in.rm == 13 ? base + transferred : base + s.r[in.rm];
+            s.r[in.rn] = in.rm == 13 ? addr : base + s.r[in.rm];
         }
         return {};
     }
@@ -585,152 +361,11 @@ struct Exec {
             case Op::Mrc: return coprocessor(false);
             case Op::Mcrr: case Op::Mrrc: return undefined();
 
-            // VFP
-            case Op::VLdr: case Op::VStr: case Op::VLdm: case Op::VStm: return vfp_load_store();
-            case Op::VMovCoreS:
-                if (!vfp_move_enabled()) return undefined();
-                if (in.has(flag::kToCore)) {
-                    s.r[in.rd] = s.s(in.rn);
-                } else {
-                    s.set_s(in.rn, s.r[in.rd]);
-                }
-                return {};
-            case Op::VMovCoreD:
-                if (!vfp_move_enabled()) return undefined();
-                if (in.has(flag::kToCore)) {
-                    s.r[in.rd] = uint32_t(s.d[in.rm]);
-                    s.r[in.ra] = uint32_t(s.d[in.rm] >> 32);
-                } else {
-                    s.d[in.rm] = (uint64_t(s.r[in.ra]) << 32) | s.r[in.rd];
-                }
-                return {};
-            case Op::VMovCore2S:
-                if (!vfp_move_enabled()) return undefined();
-                if (in.has(flag::kToCore)) {
-                    s.r[in.rd] = s.s(in.rm);
-                    s.r[in.ra] = s.s(in.rm + 1u);
-                } else {
-                    s.set_s(in.rm, s.r[in.rd]);
-                    s.set_s(in.rm + 1u, s.r[in.ra]);
-                }
-                return {};
-            case Op::VMovCoreScalar: {
-                if (!vfp_move_enabled()) return undefined();
-                const unsigned bits = 8u * in.size;
-                const unsigned shift = bits * in.imm;
-                const uint64_t mask = (bits == 32 ? 0xFFFFFFFFull : ((uint64_t(1) << bits) - 1)) << shift;
-                s.d[in.rn] = (s.d[in.rn] & ~mask) | ((uint64_t(s.r[in.rd]) << shift) & mask);
-                return {};
-            }
-            case Op::VMovScalarCore: {
-                if (!vfp_move_enabled()) return undefined();
-                const unsigned bits = 8u * in.size;
-                const uint32_t raw =
-                    uint32_t(s.d[in.rn] >> (bits * in.imm)) & (bits == 32 ? 0xFFFFFFFFu : ((1u << bits) - 1));
-                s.r[in.rd] = (in.has(flag::kUnsigned) || bits == 32) ? raw : std::bit_cast<uint32_t>(sext(raw, bits));
-                return {};
-            }
-            case Op::VMrs: return vfp_move_enabled() ? vmrs() : undefined();
-            case Op::VMsr: return vfp_move_enabled() ? vmsr() : undefined();
-            case Op::VMla:
-                return vfp([](fp::Env e, uint32_t d, uint32_t n, uint32_t m) { return fp::add32(e, d, fp::mul32(e, n, m)); },
-                           [](fp::Env e, uint64_t d, uint64_t n, uint64_t m) { return fp::add64(e, d, fp::mul64(e, n, m)); });
-            case Op::VMls:
-                return vfp([](fp::Env e, uint32_t d, uint32_t n, uint32_t m) { return fp::add32(e, d, neg32(fp::mul32(e, n, m))); },
-                           [](fp::Env e, uint64_t d, uint64_t n, uint64_t m) { return fp::add64(e, d, neg64(fp::mul64(e, n, m))); });
-            case Op::VNmla:
-                return vfp([](fp::Env e, uint32_t d, uint32_t n, uint32_t m) { return fp::add32(e, neg32(d), neg32(fp::mul32(e, n, m))); },
-                           [](fp::Env e, uint64_t d, uint64_t n, uint64_t m) { return fp::add64(e, neg64(d), neg64(fp::mul64(e, n, m))); });
-            case Op::VNmls:
-                return vfp([](fp::Env e, uint32_t d, uint32_t n, uint32_t m) { return fp::add32(e, neg32(d), fp::mul32(e, n, m)); },
-                           [](fp::Env e, uint64_t d, uint64_t n, uint64_t m) { return fp::add64(e, neg64(d), fp::mul64(e, n, m)); });
-            case Op::VNmul:
-                return vfp([](fp::Env e, uint32_t, uint32_t n, uint32_t m) { return neg32(fp::mul32(e, n, m)); },
-                           [](fp::Env e, uint64_t, uint64_t n, uint64_t m) { return neg64(fp::mul64(e, n, m)); });
-            case Op::VMul:
-                return vfp([](fp::Env e, uint32_t, uint32_t n, uint32_t m) { return fp::mul32(e, n, m); },
-                           [](fp::Env e, uint64_t, uint64_t n, uint64_t m) { return fp::mul64(e, n, m); });
-            case Op::VAdd:
-                return vfp([](fp::Env e, uint32_t, uint32_t n, uint32_t m) { return fp::add32(e, n, m); },
-                           [](fp::Env e, uint64_t, uint64_t n, uint64_t m) { return fp::add64(e, n, m); });
-            case Op::VSub:
-                return vfp([](fp::Env e, uint32_t, uint32_t n, uint32_t m) { return fp::sub32(e, n, m); },
-                           [](fp::Env e, uint64_t, uint64_t n, uint64_t m) { return fp::sub64(e, n, m); });
-            case Op::VDiv:
-                return vfp([](fp::Env e, uint32_t, uint32_t n, uint32_t m) { return fp::div32(e, n, m); },
-                           [](fp::Env e, uint64_t, uint64_t n, uint64_t m) { return fp::div64(e, n, m); });
-            case Op::VMovImm: {
-                const uint32_t lo = in.imm2;
-                const uint64_t dbl = uint64_t(in.imm) << 32 | in.imm2;
-                return vfp([lo](fp::Env, uint32_t, uint32_t, uint32_t) { return lo; },
-                           [dbl](fp::Env, uint64_t, uint64_t, uint64_t) { return dbl; });
-            }
-            case Op::VMovReg:
-                return vfp([](fp::Env, uint32_t, uint32_t, uint32_t m) { return m; },
-                           [](fp::Env, uint64_t, uint64_t, uint64_t m) { return m; });
-            case Op::VAbs:
-                return vfp([](fp::Env, uint32_t, uint32_t, uint32_t m) { return m & 0x7FFFFFFFu; },
-                           [](fp::Env, uint64_t, uint64_t, uint64_t m) { return m & 0x7FFFFFFFFFFFFFFFull; });
-            case Op::VNeg:
-                return vfp([](fp::Env, uint32_t, uint32_t, uint32_t m) { return neg32(m); },
-                           [](fp::Env, uint64_t, uint64_t, uint64_t m) { return neg64(m); });
-            case Op::VSqrt:
-                return vfp([](fp::Env e, uint32_t, uint32_t, uint32_t m) { return fp::sqrt32(e, m); },
-                           [](fp::Env e, uint64_t, uint64_t, uint64_t m) { return fp::sqrt64(e, m); });
-            case Op::VCmp: return vcmp(false);
-            case Op::VCmpe: return vcmp(true);
-            case Op::VCvtFF:
-                return vcvt([this](fp::Env e) {
-                    if (in.has(flag::kDouble)) {
-                        s.set_s(in.rd, fp::f64_to_f32(e, s.d[in.rm]));
-                    } else {
-                        s.d[in.rd] = fp::f32_to_f64(e, s.s(in.rm));
-                    }
-                });
-            case Op::VCvtToFloat:
-                return vcvt([this](fp::Env e) {
-                    const bool un = in.has(flag::kUnsigned);
-                    if (in.has(flag::kDouble)) {
-                        s.d[in.rd] = fp::fixed_to_f64(e, s.s(in.rm), 0, 32, un);
-                    } else {
-                        s.set_s(in.rd, fp::fixed_to_f32(e, s.s(in.rm), 0, 32, un));
-                    }
-                });
-            case Op::VCvtToInt:
-                return vcvt([this](fp::Env e) {
-                    const bool un = in.has(flag::kUnsigned);
-                    const bool rz = in.has(flag::kRoundZero);
-                    s.set_s(in.rd, in.has(flag::kDouble) ? fp::f64_to_fixed(e, s.d[in.rm], 0, 32, un, rz)
-                                                         : fp::f32_to_fixed(e, s.s(in.rm), 0, 32, un, rz));
-                });
-            case Op::VCvtFixed: return vcvt_fixed();
-            case Op::VCvtHalf:
-                return vcvt([this](fp::Env e) {
-                    const unsigned shift = in.has(flag::kTop) ? 16 : 0;
-                    if (in.has(flag::kToHalf)) {
-                        const uint32_t h = fp::f32_to_f16(e, s.s(in.rm));
-                        s.set_s(in.rd, (s.s(in.rd) & ~(0xFFFFu << shift)) | (h << shift));
-                    } else {
-                        s.set_s(in.rd, fp::f16_to_f32(e, static_cast<uint16_t>(s.s(in.rm) >> shift)));
-                    }
-                });
-
-            // Advanced SIMD
+            // Advanced SIMD, but for what only moves things
             case Op::NeonThreeSame: case Op::NeonThreeDiff: case Op::NeonScalar: case Op::NeonShift:
-            case Op::NeonMisc: case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl:
+            case Op::NeonMisc: case Op::NeonExt: case Op::NeonTbl:
                 return neon();
-            case Op::NeonDup:
-                if (static_cast<NeonOp>(in.sub) == NeonOp::VdupCore) {
-                    if (!vfp_enabled(s, false)) {
-                        return undefined();
-                    }
-                    neon::dup_core(s, in, s.r[in.rd]);
-                    return {};
-                }
-                return neon();
-            case Op::NeonLdStMulti: return neon_load_store(Shape::Multi);
-            case Op::NeonLdStLane: return neon_load_store(Shape::Lane);
-            case Op::NeonLdStAll: return neon_load_store(Shape::All);
+            case Op::NeonLdStMulti: return structures();
 
             // semantics.h has the rest
             case Op::And: case Op::Eor: case Op::Sub: case Op::Rsb: case Op::Add: case Op::Adc: case Op::Sbc: case Op::Rsc:
@@ -748,7 +383,13 @@ struct Exec {
             case Op::Str: case Op::Strb: case Op::Strh: case Op::Strd: case Op::Ldrex: case Op::Ldrexb: case Op::Ldrexh:
             case Op::Ldrexd: case Op::Strex: case Op::Strexb: case Op::Strexh: case Op::Strexd: case Op::Swp: case Op::Swpb:
             case Op::Pld: case Op::Pli: case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Isb:
-            case Op::Count_:
+            case Op::VLdr: case Op::VStr: case Op::VLdm: case Op::VStm: case Op::VMovCoreS: case Op::VMovCoreD:
+            case Op::VMovCore2S: case Op::VMovCoreScalar: case Op::VMovScalarCore: case Op::VMrs: case Op::VMsr:
+            case Op::VMla: case Op::VMls: case Op::VNmla: case Op::VNmls: case Op::VNmul: case Op::VMul: case Op::VAdd:
+            case Op::VSub: case Op::VDiv: case Op::VMovImm: case Op::VMovReg: case Op::VAbs: case Op::VNeg:
+            case Op::VSqrt: case Op::VCmp: case Op::VCmpe: case Op::VCvtFF: case Op::VCvtToFloat: case Op::VCvtToInt:
+            case Op::VCvtFixed: case Op::VCvtHalf: case Op::NeonImm: case Op::NeonDup: case Op::NeonLdStLane:
+            case Op::NeonLdStAll: case Op::Count_:
                 break;
         }
         return undefined();

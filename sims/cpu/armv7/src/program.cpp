@@ -17,7 +17,8 @@ constexpr uint32_t word_of(const std::array<uint8_t, 4>& b) {
 }
 // Where a load from beside the code is from
 std::optional<uint32_t> literal_of(uint32_t address, const Insn& in) {
-    if (in.op != Op::Ldr || in.rn != 15 || !in.has(flag::kImm) || !in.has(flag::kP) || in.has(flag::kW)) {
+    const bool word = in.op == Op::Ldr && in.has(flag::kImm) && in.has(flag::kP) && !in.has(flag::kW);
+    if (in.rn != 15 || !(word || in.op == Op::VLdr)) {
         return std::nullopt;
     }
     const uint32_t base = pc_read(address, in.has(flag::kThumb)) & ~3u;
@@ -135,7 +136,7 @@ decompile::Program::Instruction Program::instruction(uint32_t address) {
         return {};
     }
     const Insn in = thumb ? decode_thumb(uint16_t(word_of(b)), uint16_t(word_of(b) >> 16)) : decode_arm(word_of(b));
-    if (in.op == Op::Undefined) {
+    if (in.op == Op::Undefined && !is_udf(in)) {
         return {};
     }
     const auto leads_to = [&](uint32_t to, bool there) { thumb_.emplace(to, there); };
@@ -155,9 +156,14 @@ decompile::Program::Instruction Program::instruction(uint32_t address) {
         around.it = given->second;
     }
     if (const auto from = literal_of(address, in); from && read(*from, b)) {
-        around.literal = word_of(b);
-        if (in.rd == 15) {
-            leads_to(*around.literal & ~1u, (*around.literal & 1) != 0);
+        const uint32_t low = word_of(b);
+        if (in.op == Op::Ldr && in.rd == 15) {
+            leads_to(low & ~1u, (low & 1) != 0);
+        }
+        if (in.op == Op::Ldr || !in.has(flag::kDouble)) {
+            around.literal = low;
+        } else if (read(*from + 4, b)) {
+            around.literal = uint64_t{word_of(b)} << 32 | low;
         }
     }
     const uint32_t to = pc_read(address, thumb) + in.imm;

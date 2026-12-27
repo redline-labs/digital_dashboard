@@ -66,6 +66,10 @@ TEST(registers_by_name) {
     CHECK(!b.t.registers().contains("spsr") && !b.t.read_register("spsr"));
     s.cpsr = (s.cpsr & ~0x1Fu) | 0x13;  // Supervisor
     CHECK(b.t.registers().contains("spsr") && b.t.read_register("spsr"));
+    // two of the extension's are in one
+    CHECK(b.t.write_register("d15", 0x1122334455667788) && b.t.write_register("s31", 0xFFFFFFFF99AABBCC));
+    CHECK(b.t.read_register("d15") == 0x99AABBCC55667788 && b.t.read_register("s30") == 0x55667788u);
+    CHECK(b.t.read_register("s31") == 0x99AABBCCu && !b.t.registers().contains("d0"));
 }
 
 TEST(a_core_is_selected) {

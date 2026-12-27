@@ -358,6 +358,136 @@ constexpr auto kThumbBranches = std::to_array<BranchVector>({
     {0xBD00, "pop {pc}", {0}, {0x5001}},
 });
 
+// Of the extension: D0 to D2 and what is in R0 and R1, which is 0x11223344 and 0x55667788 before
+constexpr uint32_t kR0 = 0x11223344, kR1 = 0x55667788;
+constexpr uint64_t of(double v) {
+    return std::bit_cast<uint64_t>(v);
+}
+constexpr uint64_t two(uint32_t low, uint32_t high) {
+    return uint64_t{high} << 32 | low;
+}
+constexpr uint64_t two(float low, float high) {
+    return two(std::bit_cast<uint32_t>(low), std::bit_cast<uint32_t>(high));
+}
+constexpr uint64_t two(uint32_t low, float high) {
+    return two(low, std::bit_cast<uint32_t>(high));
+}
+struct OnExtension {
+    uint32_t word;
+    const char* text;
+    std::array<uint64_t, 3> d;
+    uint64_t d0;
+    uint32_t r0 = kR0, r1 = kR1;
+    uint64_t d1 = kAsItWas;
+};
+constexpr uint64_t kPattern = 0x8877665544332211, kOther = 0xFFEEDDCCBBAA9988;
+constexpr auto kExtension = std::to_array<OnExtension>({
+    // s0 = 10, s1 = 3, s2 = 0.5; a multiplication that accumulates negates the one, the other, or both
+    {0xEE300A81, "vadd.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(3.5F, 3.F)},
+    {0xEE300AC1, "vsub.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(2.5F, 3.F)},
+    {0xEE200A81, "vmul.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(1.5F, 3.F)},
+    {0xEE200AC1, "vnmul.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(-1.5F, 3.F)},
+    {0xEE800A81, "vdiv.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(6.F, 3.F)},
+    {0xEE000A81, "vmla.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(11.5F, 3.F)},
+    {0xEE000AC1, "vmls.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(8.5F, 3.F)},
+    {0xEE100AC1, "vnmla.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(-11.5F, 3.F)},
+    {0xEE100A81, "vnmls.f32 s0, s1, s2", {two(10.F, 3.F), two(0.5F, 0.F)}, two(-8.5F, 3.F)},
+    {0xEEB00AC1, "vabs.f32 s0, s2", {two(10.F, 3.F), two(-2.F, 0.F)}, two(2.F, 3.F)},
+    {0xEEB10A41, "vneg.f32 s0, s2", {two(10.F, 3.F), two(-2.F, 0.F)}, two(2.F, 3.F)},
+    {0xEEB10AC1, "vsqrt.f32 s0, s2", {two(10.F, 3.F), two(4.F, 0.F)}, two(2.F, 3.F)},
+    {0xEEB00A41, "vmov.f32 s0, s2", {two(10.F, 3.F), two(4.F, 0.F)}, two(4.F, 3.F)},
+    {0xEEBF0A08, "vmov.f32 s0, #-1.5", {two(10.F, 3.F)}, two(-1.5F, 3.F)},
+    {0xEE010B02, "vmla.f64 d0, d1, d2", {of(10), of(3), of(0.5)}, of(11.5)},
+    {0xEE110B02, "vnmls.f64 d0, d1, d2", {of(10), of(3), of(0.5)}, of(-8.5)},
+    {0xEE310B42, "vsub.f64 d0, d1, d2", {of(10), of(3), of(0.5)}, of(2.5)},
+    {0xEEB60B00, "vmov.f64 d0, #0.5", {of(10)}, of(0.5)},
+    // to an integer towards zero, or as the FPSCR says, and no further than there are integers
+    {0xEEB70AC1, "vcvt.f64.f32 d0, s2", {0, two(1.5F, 0.F)}, of(1.5)},
+    {0xEEB70BC1, "vcvt.f32.f64 s0, d1", {two(10.F, 3.F), of(1.5)}, two(1.5F, 3.F)},
+    {0xEEBD0BC1, "vcvt.s32.f64 s0, d1", {two(10.F, 3.F), of(-2.75)}, two(uint32_t(-2), 3.F)},
+    {0xEEBD0B41, "vcvtr.s32.f64 s0, d1", {two(10.F, 3.F), of(-2.75)}, two(uint32_t(-3), 3.F)},
+    {0xEEBD0B41, "vcvtr.s32.f64 s0, d1", {two(10.F, 3.F), of(2.5)}, two(2U, 3.F)},
+    {0xEEBD0BC1, "vcvt.s32.f64 s0, d1", {two(10.F, 3.F), of(1e10)}, two(kMax, 3.F)},
+    {0xEEBC0AC1, "vcvt.u32.f32 s0, s2", {two(10.F, 3.F), two(-2.F, 0.F)}, two(0U, 3.F)},
+    {0xEEBC0AC1, "vcvt.u32.f32 s0, s2", {two(10.F, 3.F), two(3e9F, 0.F)}, two(3'000'000'000U, 3.F)},
+    {0xEEB80BC1, "vcvt.f64.s32 d0, s2", {0, two(kOnes, 0U)}, of(-1)},
+    {0xEEB80B41, "vcvt.f64.u32 d0, s2", {0, two(kOnes, 0U)}, of(4294967295.)},
+    {0xEEB80AC1, "vcvt.f32.s32 s0, s2", {two(10.F, 3.F), two(uint32_t(-7), 0U)}, two(-7.F, 3.F)},
+    {0xEEBA0B46, "vcvt.f64.s16 d0, d0, #4", {0x12345678'9ABCFFF8}, of(-0.5)},
+    {0xEEBE0ACC, "vcvt.s32.f32 s0, s0, #8", {two(-1.5F, 3.F)}, two(uint32_t(-0x180), 3.F)},
+    {0xEEBF0B67, "vcvt.u16.f64 d0, d0, #1", {of(2.5)}, 5},
+    {0xEEB20A41, "vcvtb.f32.f16 s0, s2", {two(10.F, 3.F), 0x3C00C000}, two(-2.F, 3.F)},
+    {0xEEB30AC1, "vcvtt.f16.f32 s0, s2", {0x1234, two(1.F, 0.F)}, 0x3C001234},
+    // moves
+    {0xEED10B70, "vmov.u8 r0, d1[3]", {0, kOther}, 0, 0xBB},
+    {0xEE110B70, "vmov.s16 r0, d1[1]", {0, kOther}, 0, 0xFFFFBBAA},
+    {0xEE200B10, "vmov.32 d0[1], r0", {kPattern}, 0x1122334444332211},
+    {0xEE400B50, "vmov.8 d0[2], r0", {kPattern}, 0x8877665544442211},
+    {0xEE000A90, "vmov s1, r0", {kPattern}, 0x1122334444332211},
+    {0xEE110A90, "vmov r0, s3", {0, kOther}, 0, 0xFFEEDDCC},
+    {0xEC510B11, "vmov r0, r1, d1", {0, kOther}, 0, 0xBBAA9988, 0xFFEEDDCC},
+    {0xEC410B10, "vmov d0, r0, r1", {}, 0x5566778811223344},
+    {0xEC510A11, "vmov r0, r1, s2, s3", {0, kOther}, 0, 0xBBAA9988, 0xFFEEDDCC},
+    {0xF2810A12, "vmov.i16 d0, #0x1200", {kPattern}, 0x1200120012001200},
+    {0xF387003F, "vmvn.i32 d0, #0xff", {kPattern}, 0xFFFFFF00FFFFFF00},
+    {0xF387031F, "vorr.i32 d0, #0xff00", {kPattern}, 0x8877FF554433FF11},
+    {0xF387033F, "vbic.i32 d0, #0xff00", {kPattern}, 0x8877005544330011},
+    {0xF3B30C01, "vdup.8 d0, d1[1]", {0, kOther}, 0x9999999999999999},
+    {0xEEA00B30, "vdup.16 q0, r0", {}, 0x3344334433443344, kR0, kR1, 0x3344334433443344},
+    // d0 = 1100, d1 = 1010, d2 = 0110, over and over
+    {0xF2010112, "vand d0, d1, d2", {0xCC, 0xAA, 0x66}, 0x22},
+    {0xF2110112, "vbic d0, d1, d2", {0xCC, 0xAA, 0x66}, 0x88},
+    {0xF2210112, "vorr d0, d1, d2", {0xCC, 0xAA, 0x66}, 0xEE},
+    {0xF2310112, "vorn d0, d1, d2", {0xCC, 0xAA, 0x66}, 0xFFFFFFFFFFFFFFBB},
+    {0xF3010112, "veor d0, d1, d2", {0xCC, 0xAA, 0x66}, 0xCC},
+    {0xF3110112, "vbsl d0, d1, d2", {0xCC, 0xAA, 0x66}, 0xAA},
+    {0xF3210112, "vbit d0, d1, d2", {0xCC, 0xAA, 0x66}, 0xAA},
+    {0xF3310112, "vbif d0, d1, d2", {0xF0, 0xAA, 0x66}, 0xE8},
+    {0xF3B00581, "vmvn d0, d1", {0, kOther}, 0x0011223344556677},
+    {0xF3B20001, "vswp d0, d1", {kPattern, kOther}, kOther, kR0, kR1, kPattern},
+    {0xF2310802, "vadd.i64 d0, d1, d2", {0, 0xFFFFFFFF, 1}, 0x100000000},
+    {0xF3310802, "vsub.i64 d0, d1, d2", {0, 0, 1}, ~uint64_t{0}},
+});
+// Memory is 80 81 82 ...; what is loaded is where nothing else was.
+constexpr uint64_t eight(unsigned at) {
+    uint64_t v = 0;
+    for (unsigned k = 0; k < 8; ++k) {
+        v |= uint64_t{0x80 + at + k} << (8 * k);
+    }
+    return v;
+}
+struct ExtensionLoad {
+    uint32_t word;
+    const char* text;
+    In in;
+    uint64_t d0, d1;
+    uint32_t r1;
+};
+constexpr auto kExtensionLoads = std::to_array<ExtensionLoad>({
+    {0xED910B02, "vldr d0, [r1, #8]", {4}, eight(12), 0, 4},
+    {0xED510A01, "vldr s1, [r1, #-4]", {8}, 0x8786858400000000, 0, 8},
+    {0xECB10B04, "vldmia r1!, {d0, d1}", {4}, eight(4), eight(12), 20},
+    {0xED710A02, "vldmdb r1!, {s1, s2}", {12}, 0x8786858400000000, 0x8B8A8988, 4},
+    {0xF4210A0D, "vld1.8 {d0, d1}, [r1]!", {5}, eight(5), eight(13), 21},
+    {0xF4A10442, "vld1.16 {d0[1]}, [r1], r2", {4, 100}, 0x85840000, 0, 104},
+    {0xF4A10C2F, "vld1.8 {d0[], d1[]}, [r1]", {4}, 0x8484848484848484, 0x8484848484848484, 4},
+    {0xF4A1012D, "vld2.8 {d0[1], d1[1]}, [r1]!", {4}, 0x8400, 0x8500, 6},
+});
+// d0 is 0x1716151413121110, d1 is 0x2726252423222120
+struct ExtensionStore {
+    uint32_t word;
+    const char* text;
+    In in;
+    uint64_t at_8;
+    uint32_t r1;
+};
+constexpr auto kExtensionStores = std::to_array<ExtensionStore>({
+    {0xED210B04, "vstmdb r1!, {d0, d1}", {24}, 0x1716151413121110, 8},
+    {0xED811B00, "vstr d1, [r1]", {8}, 0x2726252423222120, 8},
+    {0xF401079D, "vst1.32 {d0}, [r1:64]!", {8}, 0x1716151413121110, 16},
+    {0xF48105CF, "vst2.16 {d0[3], d1[3]}, [r1]", {8}, 0x8F8E8D8C27261716, 8},
+});
+
 struct Bytes {
     std::array<uint8_t, 64> bytes = [] {
         std::array<uint8_t, 64> all{};
@@ -423,6 +553,8 @@ CpuState state(const In& in, bool thumb) {
     s.r[15] = 0xBAD;  // the PC is not there
     s.cpsr = uint32_t(Mode::Svc) | in.flags | (thumb ? kCpsrT : 0);
     s.cp15.sctlr &= ~kSctlrA;
+    s.cp15.cpacr = 0xF << 20;
+    s.fpexc = kFpexcEn;
     return s;
 }
 Insn decoded(uint32_t word, bool thumb) {
@@ -505,12 +637,85 @@ TEST(stores) {
     }
 }
 
+TEST(the_extension_registers_are_the_manuals) {
+    for (const auto& v : kExtension) {
+        CpuState s = state({kR1, 0, 0, 0, kR0}, false);
+        std::ranges::copy(v.d, s.d.begin());
+        Bytes m;
+        hold(run(s, m, v.word), v.text, "it did not end");
+        hold(s.d[0] == v.d0, v.text, "d0");
+        hold(s.d[1] == (v.d1 == kAsItWas ? v.d[1] : v.d1) && s.d[2] == v.d[2], v.text, "d1 or d2");
+        hold(s.r[0] == v.r0 && s.r[1] == v.r1, v.text, "r0 or r1");
+        hold((s.cpsr & kFlags) == 0 && m.accesses == 0, v.text, "the flags");
+    }
+}
+
+TEST(a_comparison_of_floats_and_its_flags) {
+    constexpr float kNone = std::numeric_limits<float>::quiet_NaN();
+    struct Compared {
+        float a, b;
+        uint32_t flags;
+    };
+    for (const auto& [a, b, flags] : std::to_array<Compared>({{1, 2, kN}, {2, 2, kZ + kC}, {3, 2, kC},
+                                                              {kNone, 2, kC + kV}, {2, kNone, kC + kV}})) {
+        CpuState s = state({0, 0, 0, kQ}, false);
+        s.d = {two(a, 0.F), two(b, 0.F)};
+        Bytes m;
+        CHECK(run(s, m, 0xEEB40A41));  // vcmp.f32 s0, s2
+        CHECK_EQ(s.cpsr & kFlags, kQ);
+        CHECK(run(s, m, 0xEEF1FA10));  // vmrs APSR_nzcv, fpscr
+        CHECK_EQ(s.cpsr & kFlags, kQ + flags);
+    }
+    CpuState s = state({}, false);
+    s.d = {of(-0.)};
+    Bytes m;
+    CHECK(run(s, m, 0xEEB50B40));  // vcmp.f64 d0, #0
+    CHECK_EQ(s.fpscr, kZ + kC);
+}
+
+TEST(loads_and_stores_of_the_extension) {
+    for (const auto& v : kExtensionLoads) {
+        CpuState s = state(v.in, false);
+        Bytes m;
+        hold(run(s, m, v.word), v.text, "it did not end");
+        hold(s.d[0] == v.d0 && s.d[1] == v.d1 && s.d[2] == 0, v.text, "a register of the extension");
+        hold(s.r[1] == v.r1 && s.r[2] == v.in.r2, v.text, "r1");
+    }
+    for (const auto& v : kExtensionStores) {
+        CpuState s = state(v.in, false);
+        s.d = {0x1716151413121110, 0x2726252423222120};
+        Bytes m;
+        hold(run(s, m, v.word), v.text, "it did not end");
+        hold((uint64_t{m.word(12)} << 32 | m.word(8)) == v.at_8, v.text, "what is in memory");
+        hold(s.r[1] == v.r1 && m.word(4) == 0x87868584 && m.word(24) == 0x9B9A9998, v.text, "r1, or what is beside it");
+    }
+    CpuState s = state({4}, false);
+    Bytes m;
+    CHECK(!run(s, m, 0xF401079D) && m.accesses == 0 && s.r[1] == 4);  // it is not at a multiple of 8
+}
+
+TEST(the_extension_can_be_off) {
+    for (const uint32_t word : {0xEE300A81u, 0xED910B02u, 0xF2010112u, 0xF4210A0Du, 0xEEF1FA10u}) {
+        CpuState s = state({4}, false);
+        s.fpexc = 0;
+        Bytes m;
+        CHECK(!run(s, m, word) && s.mode() == uint32_t(Mode::Und) && m.accesses == 0);
+    }
+    CpuState s = state({}, false);
+    s.fpexc = 0;
+    s.r[0] = kFpexcEn;
+    Bytes m;
+    CHECK(run(s, m, 0xEEE80A10));  // vmsr fpexc, r0
+    CHECK_EQ(s.fpexc, kFpexcEn);
+}
+
 // Whichever of its accesses is refused, for the handler to run the instruction again.
 TEST(one_that_faults_leaves_the_registers_as_they_were) {
     unsigned tried = 0;
     const auto refuse_each = [&tried](uint32_t word, const char* text, const In& in) {
         for (unsigned access = 0;; ++access) {
             CpuState s = state(in, false);
+            s.d.fill(kPattern);
             const auto before = s.r;
             Bytes m;
             m.fails_at = access;
@@ -524,6 +729,7 @@ TEST(one_that_faults_leaves_the_registers_as_they_were) {
             for (size_t n = 0; n < 13; ++n) {
                 hold(s.r[n] == before[n], text, "a register");
             }
+            hold(std::ranges::count(s.d, kPattern) == 32, text, "a register of the extension");
         }
     };
     for (const auto& v : kLoads) {
@@ -532,7 +738,13 @@ TEST(one_that_faults_leaves_the_registers_as_they_were) {
     for (const auto& v : kStores) {
         refuse_each(v.word, v.text, v.in);
     }
-    CHECK(tried > kLoads.size() + kStores.size());
+    for (const auto& v : kExtensionLoads) {
+        refuse_each(v.word, v.text, v.in);
+    }
+    for (const auto& v : kExtensionStores) {
+        refuse_each(v.word, v.text, v.in);
+    }
+    CHECK(tried > kLoads.size() + kStores.size() + kExtensionLoads.size() + kExtensionStores.size());
 }
 
 TEST(an_alignment_that_is_asked_for) {
@@ -612,7 +824,7 @@ TEST(a_return_from_an_exception) {
 
 TEST(what_is_not_shared_is_left_alone) {
     for (const uint32_t word : {0xE8D18000u, 0xE8D10001u, 0xE8C10001u, 0xEF000000u, 0xEE010F10u, 0xE10F0000u,
-                                0xEE300A00u, 0xF2000840u}) {  // ldm r1, {pc}^; ldm and stm r1, {r0}^; svc; mcr; ...
+                                0xF2000840u, 0xF2200D00u}) {  // ldm r1, {pc}^; ldm and stm r1, {r0}^; svc; mcr; ...
         CpuState s = state({4}, false);
         Bytes m;
         CHECK(!has_shared_semantics(decode_arm(word)));
@@ -627,18 +839,26 @@ TEST(every_operation_lifts_to_what_the_interpreter_does) {
     const auto pair = std::make_unique<sim::armv7::test::Pair>(random);
     size_t failed = 0;
     std::array<unsigned, size_t(Op::Count_)> tried{};
+    std::array<unsigned, 2 * size_t(NeonOp::Count_)> tried_elements{};
     for (uint32_t round = 0; round < 3'000'000; ++round) {
         const bool thumb = round % 2 != 0;
+        // (half of the Thumb ones of 32 bits, and few of the coprocessors'; and enough of the extension's)
         const auto word = uint32_t(random());
-        // (half of the Thumb ones of 32 bits, and few of the coprocessors')
         const uint32_t first = (word >> 16) | (round % 4 == 1 ? 0xE800u : 0u);
-        const Insn in = thumb ? decode_thumb(uint16_t(first), uint16_t(word)) : decode_arm(word);
-        if (!has_shared_semantics(in) || ++tried[size_t(in.op)] > 6000) {
+        const uint32_t arm = round % 8 == 2   ? (word & 0x01FFFFFF) | 0xF2000000
+                             : round % 16 == 4 ? (word & 0xF0FFFFFF) | 0x0E000A00
+                                               : word;
+        const Insn in = thumb ? decode_thumb(uint16_t(first), uint16_t(word)) : decode_arm(arm);
+        const bool named = sim::armv7::test::is_named(in);
+        if (!(named || has_shared_semantics(in)) || ++tried[size_t(in.op)] > (named ? 60'000 : 6000)) {
             continue;
         }
         Around around;
         if (thumb && in.op != Op::B && random() % 2 == 0) {
             around.it = uint8_t(random() % 15);
+        }
+        if (in.op >= Op::NeonThreeSame) {
+            ++tried_elements[2 * in.sub + (in.has(flag::kQuad) ? 1u : 0u)];
         }
         pair->shuffle(random, thumb);
         const uint32_t pc = uint32_t(random()) & (thumb ? ~1u : ~3u);
@@ -651,8 +871,13 @@ TEST(every_operation_lifts_to_what_the_interpreter_does) {
     for (size_t op = 0; op < tried.size(); ++op) {
         Insn in;
         in.op = Op(op);
-        if (has_shared_semantics(in) && tried[op] == 0) {
+        if ((has_shared_semantics(in) || sim::armv7::test::is_named(in)) && tried[op] == 0) {
             mctest::check(false, disassemble(in, 0) + " was not tried");
+        }
+    }
+    for (size_t op = 0; op < size_t(NeonOp::Count_); ++op) {
+        if (tried_elements[2 * op] + tried_elements[2 * op + 1] == 0) {
+            mctest::check(false, std::string(neon::operation(NeonOp(op)).name) + " was not tried");
         }
     }
 }
@@ -679,7 +904,14 @@ TEST(where_control_goes_as_the_decompiler_shows_it) {
     CHECK(last(0xE8BD8010).code == OpCode::Return);            // pop {r4, pc}
     CHECK(last(0xE49DF004).code == OpCode::Return);            // pop {pc}
     CHECK(last(0xE12FFF33).code == OpCode::CallInd);           // blx r3
-    CHECK(last(0xE12FFF13).code == OpCode::BranchInd);         // bx r3
+    CHECK(last(0xE12FFF13).code == OpCode::Return);            // bx r3: a call through a pointer, and the return
+    const auto tail = lift(0x1000, decoded(0xE12FFF13, false));
+    CHECK(tail->ops()[tail->ops().size() - 2].code == OpCode::CallInd);
+    CHECK(last(0xE7F000F0).code == OpCode::Branch);            // udf #0: to itself
+    CHECK(tells(lift(0x1000, decoded(0xE7F123F4, false))->ops().front(), UserOp::Trap, 0x1234));
+    CHECK(tells(lift(0x1000, decoded(0xDE12, true))->ops().front(), UserOp::Trap, 0x12));
+    CHECK(tells(lift(0x1000, decoded(0xF7F1A234, true))->ops().front(), UserOp::Trap, 0x1234));
+    CHECK(!lift(0x1000, decoded(0xE710F110, false)));          // sdiv, which this core has not
     CHECK(last(0x979FF100).code == OpCode::BranchInd);         // ldrls pc, [pc, r0, lsl #2]
     CHECK(last(0xE8DFF000, true).code == OpCode::BranchInd);   // tbb [pc, r0]
     CHECK(last(0xEF000011).code == OpCode::CallInd);           // svc 0x11
@@ -717,7 +949,7 @@ TEST(what_is_the_machines_is_told) {
     CHECK(tells(last(0xF1010200), UserOp::SetBigEndian, 1));
     CHECK(tells(last(0xE1200070), UserOp::Breakpoint, 0));
     CHECK(tells(last(0xF96D0513), UserOp::SaveReturnState, 0x13));   // srsdb sp!, #19
-    CHECK(!lift(0x1000, decode_arm(0xE7F000F0)).has_value());        // udf #0
+    CHECK(!lift(0x1000, decode_arm(0xE710F110)).has_value());        // udf #0
     CHECK(!lift(0x1000, decode_arm(0xEC510F10)).has_value());        // mrrc
     CHECK(!lift(0x1000, decode_arm(0xEE000710)).has_value());        // mcr p7, ...
 

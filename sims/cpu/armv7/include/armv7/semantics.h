@@ -42,8 +42,28 @@
 //   exchange(in, to)                             in the one that `to`'s bit 0 names
 //   return_from_exception(in, to)                CPSR = SPSR first; may stop
 //
+//
+// The extension registers are 32 of 64 bits (Long), in elements of S bytes. A float is a Value and a double is a Long;
+// what follows takes either. Rounding, NaNs and the FPSCR's flags are the domain's.
+//
+//   uses_extension(system)                       may stop: it can be off. `system`: not so for a privileged program
+//   doubleword(n), set_doubleword(n, l), element(n, S, k), set_element(n, S, k, v)     (element: with the zeros above)
+//   long_both(a, b), long_either(a, b), long_one(a, b), long_complement(a)       and, or, xor, not
+//   repeated(v, S)                               its S low bytes, over and over: Long
+//   load_elements(ea, S), store_elements(ea, S, l)       64 bits at once, but an access for each S bytes, up to 4
+//   load_quadword(ea), store_quadword(ea, n), set_quadword(n, q)      only the decompiler's: of Dn and Dn+1
+//   float_sum, float_difference, float_product, float_quotient(a, b)
+//   float_negative(a), float_magnitude(a), float_root(a)
+//   compare(a, b, any)                           to the FPSCR's N, Z, C and V; `any`: invalid for any NaN
+//   take_comparison()                            and from there to the flags
+//   to_double(a), to_single(l), to_half(a), from_half(v)
+//   to_integer(a, {fraction, bits, is_unsigned}, truncates)      Value: the nearest there is, with its sign
+//   from_integer<kDouble>(v, {fraction, bits, is_unsigned})
+//   extension_register(n), set_extension_register(n, v)
+//
 // What is not here is not about values: the status registers, the exceptions, the hints and the coprocessors are each
-// engine's own, and so are the VFP and Advanced SIMD so far.
+// engine's own. So is what Advanced SIMD does with the elements of a register: the interpreter has that in neon.cpp,
+// and P-code only its name.
 #pragma once
 
 #include <array>
@@ -59,9 +79,28 @@ struct Sum {
     Value value;
     Flag carry;
 };
+// A number with so many bits below the point
+struct Fixed {
+    unsigned fraction = 0;
+    unsigned bits = 32;
+    bool is_unsigned = false;
+};
+
+// Of VMRS and VMSR: FPSID, FPSCR, MVFR1, MVFR0 and FPEXC
+constexpr bool is_extension_register(uint32_t n) {
+    return n == 0 || n == 1 || (n >= 6 && n <= 8);
+}
+
+// Whether an Advanced SIMD operation does the same with every bit of a register, or with 64 of them at once.
+constexpr bool is_whole(const Insn& in) {
+    const auto op = NeonOp(in.sub);
+    return (op >= NeonOp::Vand && op <= NeonOp::Vbif) || op == NeonOp::Vmvn || op == NeonOp::Vswp ||
+           ((op == NeonOp::Vadd || op == NeonOp::Vsub) && in.size == 8);
+}
+static_assert(int(NeonOp::Vbif) - int(NeonOp::Vand) == 7);
 
 // Whether perform() has the instruction. It does not have LDM and STM of another mode's registers, nor the LDM that
-// returns from an exception.
+// returns from an exception; and of Advanced SIMD only what moves things.
 constexpr bool has_shared_semantics(const Insn& in) {
     switch (in.op) {
         case Op::Ldm: case Op::Stm: return !in.has(flag::kUser | flag::kReturn);
@@ -80,18 +119,21 @@ constexpr bool has_shared_semantics(const Insn& in) {
         case Op::Str: case Op::Strb: case Op::Strh: case Op::Strd: case Op::Ldrex: case Op::Ldrexb: case Op::Ldrexh:
         case Op::Ldrexd: case Op::Strex: case Op::Strexb: case Op::Strexh: case Op::Strexd: case Op::Swp: case Op::Swpb:
         case Op::Pld: case Op::Pli: case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Isb:
-            return true;
-        case Op::Undefined: case Op::It: case Op::Clrex: case Op::Mrs: case Op::Msr: case Op::Cps: case Op::Srs:
-        case Op::Rfe: case Op::Setend: case Op::Svc: case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe:
-        case Op::Wfi: case Op::Sev: case Op::Mcr: case Op::Mrc: case Op::Mcrr: case Op::Mrrc: case Op::VLdr:
-        case Op::VStr: case Op::VLdm: case Op::VStm: case Op::VMovCoreS: case Op::VMovCoreD: case Op::VMovCore2S:
-        case Op::VMovCoreScalar: case Op::VMovScalarCore: case Op::VMrs: case Op::VMsr: case Op::VMla: case Op::VMls:
+        case Op::VLdr: case Op::VStr: case Op::VLdm: case Op::VStm: case Op::VMovCoreS: case Op::VMovCoreD:
+        case Op::VMovCore2S: case Op::VMovCoreScalar: case Op::VMovScalarCore: case Op::VMla: case Op::VMls:
         case Op::VNmla: case Op::VNmls: case Op::VNmul: case Op::VMul: case Op::VAdd: case Op::VSub: case Op::VDiv:
         case Op::VMovImm: case Op::VMovReg: case Op::VAbs: case Op::VNeg: case Op::VSqrt: case Op::VCmp: case Op::VCmpe:
         case Op::VCvtFF: case Op::VCvtToFloat: case Op::VCvtToInt: case Op::VCvtFixed: case Op::VCvtHalf:
-        case Op::NeonThreeSame: case Op::NeonThreeDiff: case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc:
-        case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl: case Op::NeonDup: case Op::NeonLdStMulti:
-        case Op::NeonLdStLane: case Op::NeonLdStAll: case Op::Count_:
+        case Op::NeonImm: case Op::NeonDup: case Op::NeonLdStLane: case Op::NeonLdStAll:
+            return true;
+        case Op::VMrs: return is_extension_register(in.imm) && (in.rd != 15 || in.imm == 1);
+        case Op::VMsr: return is_extension_register(in.imm) && in.imm != 6 && in.imm != 7;
+        case Op::NeonThreeSame: case Op::NeonMisc: return is_whole(in);
+        case Op::NeonLdStMulti: return (in.imm & 0xF) == 1;
+        case Op::Undefined: case Op::It: case Op::Clrex: case Op::Mrs: case Op::Msr: case Op::Cps: case Op::Srs:
+        case Op::Rfe: case Op::Setend: case Op::Svc: case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe:
+        case Op::Wfi: case Op::Sev: case Op::Mcr: case Op::Mrc: case Op::Mcrr: case Op::Mrrc: case Op::NeonThreeDiff:
+        case Op::NeonScalar: case Op::NeonShift: case Op::NeonExt: case Op::NeonTbl: case Op::Count_:
             return false;
     }
     return false;
@@ -716,6 +758,315 @@ template <unsigned S, class D>
     return true;
 }
 
+// --------------------------------------------------------------------------------- the extension registers
+
+// D0 to D15 are S0 to S31, two in each.
+template <class D>
+[[gnu::always_inline]] constexpr auto single(D& d, unsigned n) {
+    return d.element(n / 2, 4, n % 2);
+}
+template <class D>
+[[gnu::always_inline]] constexpr void set_single(D& d, unsigned n, const auto& v) {
+    d.set_element(n / 2, 4, n % 2, v);
+}
+template <bool kDouble, class D>
+[[gnu::always_inline]] constexpr auto float_register(D& d, unsigned n) {
+    if constexpr (kDouble) {
+        return d.doubleword(n);
+    } else {
+        return single(d, n);
+    }
+}
+
+// Does `statements` unless the extension is off.
+template <class D>
+[[gnu::always_inline]] constexpr bool extension(D& d, const auto& statements, bool system = false) {
+    d.uses_extension(system);
+    if (!d.stopped()) {
+        statements();
+    }
+    return true;
+}
+
+template <bool kDouble, class D>
+struct FloatOperands {
+    D& d;
+    const Insn& in;
+    [[gnu::always_inline]] constexpr auto old() const { return float_register<kDouble>(d, in.rd); }
+    [[gnu::always_inline]] constexpr auto n() const { return float_register<kDouble>(d, in.rn); }
+    [[gnu::always_inline]] constexpr auto m() const { return float_register<kDouble>(d, in.rm); }
+    [[gnu::always_inline]] constexpr auto product() const { return d.float_product(n(), m()); }
+};
+// Rd = f(the operands), in the instruction's precision
+template <class D>
+[[gnu::always_inline]] constexpr bool to_float_rd(D& d, const Insn& in, const auto& f) {
+    return extension(d, [&] [[gnu::always_inline]] {
+        if (in.has(flag::kDouble)) {
+            d.set_doubleword(in.rd, f(FloatOperands<true, D>{d, in}));
+        } else {
+            set_single(d, in.rd, f(FloatOperands<false, D>{d, in}));
+        }
+    });
+}
+
+template <class D>
+[[gnu::always_inline]] constexpr bool compare_floats(D& d, const Insn& in) {
+    const bool any = in.op == Op::VCmpe;
+    const bool with_zero = in.has(flag::kCompareZero);
+    return extension(d, [&] [[gnu::always_inline]] {
+        if (!in.has(flag::kDouble)) {
+            d.compare(single(d, in.rd), with_zero ? d.constant(0) : single(d, in.rm), any);
+        } else if (with_zero) {
+            d.compare(d.doubleword(in.rd), d.template widened<false>(d.constant(0)), any);
+        } else {
+            d.compare(d.doubleword(in.rd), d.doubleword(in.rm), any);
+        }
+    });
+}
+
+template <class D>
+[[gnu::always_inline]] constexpr void convert_fixed(D& d, const Insn& in) {
+    const Fixed as{in.imm2, 8u * in.size, in.has(flag::kUnsigned)};
+    if (!in.has(flag::kDouble)) {
+        const auto v = single(d, in.rd);
+        set_single(d, in.rd,
+                   in.has(flag::kToFixed) ? d.to_integer(v, as, true) : d.template from_integer<false>(v, as));
+    } else if (!in.has(flag::kToFixed)) {
+        d.set_doubleword(in.rd, d.template from_integer<true>(d.low(d.doubleword(in.rd)), as));
+    } else {
+        const auto v = d.to_integer(d.doubleword(in.rd), as, true);
+        d.set_doubleword(in.rd, as.is_unsigned ? d.template widened<false>(v) : d.template widened<true>(v));
+    }
+}
+template <class D>
+[[gnu::always_inline]] constexpr void convert_half(D& d, const Insn& in) {
+    const auto half_of = [&](unsigned n) { return n % 2 * 2 + (in.has(flag::kTop) ? 1u : 0u); };
+    if (in.has(flag::kToHalf)) {
+        d.set_element(in.rd / 2u, 2, half_of(in.rd), d.to_half(single(d, in.rm)));
+    } else {
+        set_single(d, in.rd, d.from_half(d.element(in.rm / 2u, 2, half_of(in.rm))));
+    }
+}
+
+template <class D>
+[[gnu::always_inline]] constexpr void move_two(D& d, const Insn& in) {
+    const bool one = in.op == Op::VMovCoreD;  // register of 64 bits
+    if (in.has(flag::kToCore)) {
+        const auto low = one ? d.element(in.rm, 4, 0) : single(d, in.rm);
+        const auto high = one ? d.element(in.rm, 4, 1) : single(d, in.rm + 1u);
+        d.set_gpr(in.rd, low);
+        d.set_gpr(in.ra, high);
+    } else if (one) {
+        d.set_doubleword(in.rm, d.joined(d.gpr(in.ra), d.gpr(in.rd)));
+    } else {
+        set_single(d, in.rm, d.gpr(in.rd));
+        set_single(d, in.rm + 1u, d.gpr(in.ra));
+    }
+}
+template <class D>
+[[gnu::always_inline]] constexpr auto element_with_sign(D& d, const Insn& in) {
+    const auto v = d.element(in.rn, in.size, in.imm);
+    return in.has(flag::kUnsigned) || in.size == 4 ? v
+           : in.size == 1                          ? d.template extended<1>(v)
+                                                   : d.template extended<2>(v);
+}
+
+// Registers one after the other, from `ea`. One that faults in the middle has stored what came before, or loaded
+// nothing. What is loaded is in `values` until it is all there.
+template <bool kLoad, bool kDouble, class D>
+[[gnu::always_inline]] constexpr void transfer(D& d, const Insn& in, const auto& ea, unsigned count) {
+    std::array<decltype(float_register<kDouble>(d, 0)), kDouble ? 16 : 32> values{};
+    for (unsigned k = 0; k < count; ++k) {
+        const auto at = d.step(ea, k * (kDouble ? 8 : 4));
+        if constexpr (kLoad && kDouble) {
+            values[k] = d.load_elements(at, 4);
+        } else if constexpr (kLoad) {
+            values[k] = d.template load<4>(at, false);
+        } else if constexpr (kDouble) {
+            d.store_elements(at, 4, d.doubleword(in.rd + k));
+        } else {
+            d.template store<4>(at, single(d, in.rd + k), false);
+        }
+        if (d.stopped()) {
+            return;
+        }
+    }
+    if constexpr (kLoad) {
+        for (unsigned k = 0; k < count; ++k) {
+            if constexpr (kDouble) {
+                d.set_doubleword(in.rd + k, values[k]);
+            } else {
+                set_single(d, in.rd + k, values[k]);
+            }
+        }
+    }
+}
+template <bool kLoad, class D>
+[[gnu::always_inline]] constexpr bool extension_transfer(D& d, const Insn& in) {
+    const bool one = in.op == Op::VLdr || in.op == Op::VStr;
+    return extension(d, [&] [[gnu::always_inline]] {
+        const auto base = reg(d, in, in.rn);
+        const auto moved = d.step(base, in.has(flag::kU) ? in.imm : 0u - in.imm);
+        const auto first = one || in.has(flag::kP) ? moved : base;
+        d.must_align(first, 4, !kLoad);
+        if (d.stopped()) {
+            return;
+        }
+        const unsigned count = one ? 1 : in.reglist;
+        if (in.has(flag::kDouble)) {
+            transfer<kLoad, true>(d, in, first, count);
+        } else {
+            transfer<kLoad, false>(d, in, first, count);
+        }
+        if (!d.stopped() && in.has(flag::kW)) {
+            d.set_gpr(in.rn, moved);
+        }
+    });
+}
+
+template <class D>
+[[gnu::always_inline]] constexpr auto whole_result(D& d, NeonOp op, const auto& old, const auto& n, const auto& m) {
+    const auto mixed = [&](const auto& mask, const auto& a, const auto& b) {
+        const auto first = d.long_both(a, mask);
+        return d.long_either(first, d.long_both(b, d.long_complement(mask)));
+    };
+    if (op == NeonOp::Vadd) return d.long_sum(n, m);
+    if (op == NeonOp::Vsub) return d.long_difference(n, m);
+    if (op == NeonOp::Vand) return d.long_both(n, m);
+    if (op == NeonOp::Vbic) return d.long_both(n, d.long_complement(m));
+    if (op == NeonOp::Vorr) return d.long_either(n, m);
+    if (op == NeonOp::Vorn) return d.long_either(n, d.long_complement(m));
+    if (op == NeonOp::Veor) return d.long_one(n, m);
+    if (op == NeonOp::Vbsl) return mixed(old, n, m);
+    if (op == NeonOp::Vbit) return mixed(m, n, old);
+    if (op == NeonOp::Vbif) return mixed(m, old, n);
+    return d.long_complement(m);  // Vmvn
+}
+template <class D>
+[[gnu::always_inline]] constexpr void whole(D& d, const Insn& in) {
+    const auto op = NeonOp(in.sub);
+    for (unsigned k = 0; k < (in.has(flag::kQuad) ? 2u : 1u); ++k) {
+        const auto m = d.doubleword(in.rm + k);
+        const auto old = d.doubleword(in.rd + k);
+        if (op == NeonOp::Vswp) {
+            d.set_doubleword(in.rd + k, m);
+            d.set_doubleword(in.rm + k, old);
+        } else if (op == NeonOp::Vorr && in.rn == in.rm) {
+            d.set_doubleword(in.rd + k, m);  // VMOV
+        } else {
+            d.set_doubleword(in.rd + k, whole_result(d, op, old, d.doubleword(in.rn + k), m));
+        }
+    }
+}
+template <class D>
+[[gnu::always_inline]] constexpr void with_immediate(D& d, const Insn& in) {
+    const auto op = NeonOp(in.sub);
+    const bool inverted = op == NeonOp::VmvnI || op == NeonOp::VbicI;
+    const auto v = d.joined(d.constant(inverted ? ~in.imm2 : in.imm2), d.constant(inverted ? ~in.imm : in.imm));
+    for (unsigned k = 0; k < (in.has(flag::kQuad) ? 2u : 1u); ++k) {
+        d.set_doubleword(in.rd + k, op == NeonOp::VorrI   ? d.long_either(d.doubleword(in.rd + k), v)
+                                    : op == NeonOp::VbicI ? d.long_both(d.doubleword(in.rd + k), v)
+                                                          : v);
+    }
+}
+template <class D>
+[[gnu::always_inline]] constexpr void repeat(D& d, const Insn& in) {
+    const bool from_core = NeonOp(in.sub) == NeonOp::VdupCore;  // (which has the destination in rn)
+    const auto v = d.repeated(from_core ? d.gpr(in.rd) : d.element(in.rm & 31, in.size, in.imm), in.size);
+    for (unsigned k = 0; k < (in.has(flag::kQuad) ? 2u : 1u); ++k) {
+        d.set_doubleword((from_core ? in.rn : in.rd) + k, v);
+    }
+}
+
+template <class D>
+[[gnu::always_inline]] constexpr auto load_sized(D& d, unsigned size, const auto& ea) {
+    return size == 1 ? d.template load<1>(ea, false)
+           : size == 2 ? d.template load<2>(ea, false) : d.template load<4>(ea, false);
+}
+template <class D>
+[[gnu::always_inline]] constexpr void store_sized(D& d, unsigned size, const auto& ea, const auto& v) {
+    switch (size) {
+        case 1: d.template store<1>(ea, v, false); return;
+        case 2: d.template store<2>(ea, v, false); return;
+        default: d.template store<4>(ea, v, false); return;
+    }
+}
+// VLD1 and VST1 of whole registers; and of VLD1 to VLD4 and VST1 to VST4 those of one element for each register, or for
+// all the elements of each.
+template <class D>
+[[gnu::always_inline]] constexpr bool elements_transfer(D& d, const Insn& in) {
+    const bool loads = NeonOp(in.sub) == NeonOp::Vld;
+    const bool registers = in.op == Op::NeonLdStMulti;
+    const unsigned members = in.imm & 0xF;
+    const unsigned count = in.imm >> 4 & 0xF;
+    const unsigned apart = in.imm >> 8 & 0xF;
+    const unsigned index = in.imm >> 12 & 0xF;
+    const unsigned transfers = registers ? count : members;
+    const unsigned bytes = registers ? 8 : in.size;
+    const auto place = [&](unsigned k) { return (in.rd + k * (registers ? 1 : apart)) & 31; };
+    return extension(d, [&] [[gnu::always_inline]] {
+        const auto base = d.gpr(in.rn);
+        if (const uint32_t alignment = in.imm >> 16; alignment != 0) {
+            d.must_align(base, alignment, !loads);
+            if (d.stopped()) {
+                return;
+            }
+        }
+        std::array<decltype(d.doubleword(0)), 4> whole{};
+        std::array<decltype(d.gpr(0)), 4> parts{};
+        // (two that are a Q register are that where it makes a difference: to a reader)
+        const auto pair = [&](unsigned k) { return registers && k + 1 < transfers && (place(k) & 1) == 0; };
+        for (unsigned k = 0; k < transfers; ++k) {
+            const auto at = d.step(base, k * bytes);
+            if constexpr (requires { d.load_quadword(at); }) {
+                if (pair(k)) {
+                    if (loads) {
+                        whole[k] = d.load_quadword(at);
+                    } else {
+                        d.store_quadword(at, place(k));
+                    }
+                    ++k;
+                    continue;
+                }
+            }
+            if (registers && loads) {
+                whole[k] = d.load_elements(at, in.size);
+            } else if (registers) {
+                d.store_elements(at, in.size, d.doubleword(place(k)));
+            } else if (loads) {
+                parts[k] = load_sized(d, in.size, at);
+            } else {
+                store_sized(d, in.size, at, d.element(place(k), in.size, index));
+            }
+            if (d.stopped()) {
+                return;
+            }
+        }
+        for (unsigned k = 0; loads && k < transfers; ++k) {
+            if constexpr (requires { d.set_quadword(place(k), whole[k]); }) {
+                if (pair(k)) {
+                    d.set_quadword(place(k), whole[k]);
+                    ++k;
+                    continue;
+                }
+            }
+            if (registers) {
+                d.set_doubleword(place(k), whole[k]);
+            } else if (in.op == Op::NeonLdStLane) {
+                d.set_element(place(k), in.size, index, parts[k]);
+            } else {
+                const auto all = d.repeated(parts[k], in.size);
+                for (unsigned r = 0; r < count; ++r) {
+                    d.set_doubleword((place(k) + r) & 31, all);
+                }
+            }
+        }
+        if (in.rm != 15) {
+            d.set_gpr(in.rn, in.rm == 13 ? d.step(base, transfers * bytes) : d.add(base, d.gpr(in.rm)));
+        }
+    });
+}
+
 }  // namespace semantics
 
 // For an instruction has_shared_semantics() names; false for any other, and nothing is done. One that faults is
@@ -942,17 +1293,105 @@ template <class D>
         case Op::Swpb: return swap<1>(d, in);
         case Op::Pld: case Op::Pli: case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Isb: return true;
 
+        case Op::VMla: return to_float_rd(d, in, [&](const auto& r) { return d.float_sum(r.old(), r.product()); });
+        case Op::VMls:
+            return to_float_rd(d, in, [&](const auto& r) {
+                return d.float_sum(r.old(), d.float_negative(r.product()));
+            });
+        case Op::VNmla:
+            return to_float_rd(d, in, [&](const auto& r) {
+                return d.float_sum(d.float_negative(r.old()), d.float_negative(r.product()));
+            });
+        case Op::VNmls:
+            return to_float_rd(d, in, [&](const auto& r) {
+                return d.float_sum(d.float_negative(r.old()), r.product());
+            });
+        case Op::VNmul: return to_float_rd(d, in, [&](const auto& r) { return d.float_negative(r.product()); });
+        case Op::VMul: return to_float_rd(d, in, [&](const auto& r) { return r.product(); });
+        case Op::VAdd: return to_float_rd(d, in, [&](const auto& r) { return d.float_sum(r.n(), r.m()); });
+        case Op::VSub: return to_float_rd(d, in, [&](const auto& r) { return d.float_difference(r.n(), r.m()); });
+        case Op::VDiv: return to_float_rd(d, in, [&](const auto& r) { return d.float_quotient(r.n(), r.m()); });
+        case Op::VMovReg: return to_float_rd(d, in, [&](const auto& r) { return r.m(); });
+        case Op::VAbs: return to_float_rd(d, in, [&](const auto& r) { return d.float_magnitude(r.m()); });
+        case Op::VNeg: return to_float_rd(d, in, [&](const auto& r) { return d.float_negative(r.m()); });
+        case Op::VSqrt: return to_float_rd(d, in, [&](const auto& r) { return d.float_root(r.m()); });
+        case Op::VMovImm:
+            return extension(d, [&] [[gnu::always_inline]] {
+                if (in.has(flag::kDouble)) {
+                    d.set_doubleword(in.rd, d.joined(d.constant(in.imm), d.constant(in.imm2)));
+                } else {
+                    set_single(d, in.rd, d.constant(in.imm2));
+                }
+            });
+        case Op::VCmp: case Op::VCmpe: return compare_floats(d, in);
+        case Op::VCvtFF:
+            return extension(d, [&] [[gnu::always_inline]] {
+                if (in.has(flag::kDouble)) {
+                    set_single(d, in.rd, d.to_single(d.doubleword(in.rm)));
+                } else {
+                    d.set_doubleword(in.rd, d.to_double(single(d, in.rm)));
+                }
+            });
+        case Op::VCvtToFloat:
+            return extension(d, [&] [[gnu::always_inline]] {
+                const Fixed as{.is_unsigned = in.has(flag::kUnsigned)};
+                if (in.has(flag::kDouble)) {
+                    d.set_doubleword(in.rd, d.template from_integer<true>(single(d, in.rm), as));
+                } else {
+                    set_single(d, in.rd, d.template from_integer<false>(single(d, in.rm), as));
+                }
+            });
+        case Op::VCvtToInt:
+            return extension(d, [&] [[gnu::always_inline]] {
+                const Fixed as{.is_unsigned = in.has(flag::kUnsigned)};
+                const bool truncates = in.has(flag::kRoundZero);
+                set_single(d, in.rd, in.has(flag::kDouble) ? d.to_integer(d.doubleword(in.rm), as, truncates)
+                                                           : d.to_integer(single(d, in.rm), as, truncates));
+            });
+        case Op::VCvtFixed: return extension(d, [&] [[gnu::always_inline]] { convert_fixed(d, in); });
+        case Op::VCvtHalf: return extension(d, [&] [[gnu::always_inline]] { convert_half(d, in); });
+
+        case Op::VLdr: case Op::VLdm: return extension_transfer<true>(d, in);
+        case Op::VStr: case Op::VStm: return extension_transfer<false>(d, in);
+        case Op::VMovCoreS:
+            return extension(d, [&] [[gnu::always_inline]] {
+                if (in.has(flag::kToCore)) {
+                    d.set_gpr(in.rd, single(d, in.rn));
+                } else {
+                    set_single(d, in.rn, d.gpr(in.rd));
+                }
+            });
+        case Op::VMovCoreD: case Op::VMovCore2S: return extension(d, [&] [[gnu::always_inline]] { move_two(d, in); });
+        case Op::VMovCoreScalar:
+            return extension(d, [&] [[gnu::always_inline]] { d.set_element(in.rn, in.size, in.imm, d.gpr(in.rd)); });
+        case Op::VMovScalarCore:
+            return extension(d, [&] [[gnu::always_inline]] { d.set_gpr(in.rd, element_with_sign(d, in)); });
+        case Op::VMrs: {
+            const auto read = [&] [[gnu::always_inline]] {
+                if (in.rd == 15) {
+                    d.take_comparison();
+                } else {
+                    d.set_gpr(in.rd, d.extension_register(in.imm));
+                }
+            };
+            return has_shared_semantics(in) && extension(d, read, in.imm != 1);
+        }
+        case Op::VMsr: {
+            const auto write = [&] [[gnu::always_inline]] { d.set_extension_register(in.imm, d.gpr(in.rd)); };
+            return has_shared_semantics(in) && extension(d, write, in.imm != 1);
+        }
+
+        case Op::NeonThreeSame: case Op::NeonMisc:
+            return is_whole(in) && extension(d, [&] [[gnu::always_inline]] { whole(d, in); });
+        case Op::NeonImm: return extension(d, [&] [[gnu::always_inline]] { with_immediate(d, in); });
+        case Op::NeonDup: return extension(d, [&] [[gnu::always_inline]] { repeat(d, in); });
+        case Op::NeonLdStMulti: return has_shared_semantics(in) && elements_transfer(d, in);
+        case Op::NeonLdStLane: case Op::NeonLdStAll: return elements_transfer(d, in);
+
         case Op::Undefined: case Op::It: case Op::Clrex: case Op::Mrs: case Op::Msr: case Op::Cps: case Op::Srs:
         case Op::Rfe: case Op::Setend: case Op::Svc: case Op::Bkpt: case Op::Smc: case Op::Yield: case Op::Wfe:
-        case Op::Wfi: case Op::Sev: case Op::Mcr: case Op::Mrc: case Op::Mcrr: case Op::Mrrc: case Op::VLdr:
-        case Op::VStr: case Op::VLdm: case Op::VStm: case Op::VMovCoreS: case Op::VMovCoreD: case Op::VMovCore2S:
-        case Op::VMovCoreScalar: case Op::VMovScalarCore: case Op::VMrs: case Op::VMsr: case Op::VMla: case Op::VMls:
-        case Op::VNmla: case Op::VNmls: case Op::VNmul: case Op::VMul: case Op::VAdd: case Op::VSub: case Op::VDiv:
-        case Op::VMovImm: case Op::VMovReg: case Op::VAbs: case Op::VNeg: case Op::VSqrt: case Op::VCmp: case Op::VCmpe:
-        case Op::VCvtFF: case Op::VCvtToFloat: case Op::VCvtToInt: case Op::VCvtFixed: case Op::VCvtHalf:
-        case Op::NeonThreeSame: case Op::NeonThreeDiff: case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc:
-        case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl: case Op::NeonDup: case Op::NeonLdStMulti:
-        case Op::NeonLdStLane: case Op::NeonLdStAll: case Op::Count_:
+        case Op::Wfi: case Op::Sev: case Op::Mcr: case Op::Mrc: case Op::Mcrr: case Op::Mrrc: case Op::NeonThreeDiff:
+        case Op::NeonScalar: case Op::NeonShift: case Op::NeonExt: case Op::NeonTbl: case Op::Count_:
             break;
     }
     return false;

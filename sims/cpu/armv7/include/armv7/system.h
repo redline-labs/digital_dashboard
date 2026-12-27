@@ -21,18 +21,6 @@ inline sim::model_gap::Once<4096> cp15_write;
 
 // ------------------------------------------------------------------------------------------------- helpers
 
-inline uint32_t neg32(uint32_t v) {
-    return v ^ 0x80000000u;
-}
-inline uint64_t neg64(uint64_t v) {
-    return v ^ 0x8000000000000000ull;
-}
-
-inline int32_t sext(uint32_t v, unsigned bits) {
-    const unsigned shift = 32 - bits;
-    return std::bit_cast<int32_t>(v << shift) >> shift;
-}
-
 // ITAdvance (A7.3.3 ... A2.5.2).
 inline void it_advance(CpuState& s) {
     const uint32_t it = s.itstate();

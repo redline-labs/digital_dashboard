@@ -188,6 +188,17 @@ TEST(a_switch_by_a_table_beside_the_code) {
                                  0x47702007, 0x4770200D, 0x47702000}));
 }
 
+TEST(calls_that_only_a_table_leads_to) {
+    // push {r4, lr}; cmp r0, #1; ldrls pc, [pc, r0, lsl #2]; b 3f; .word 1f, 2f; 1: bl g; pop {r4, pc}
+    // 2: mov r0, #7; bl g; 3: pop {r4, pc}
+    armv7::Program program = program_of({0xE92D4010, 0xE3500001, 0x979FF100, 0xEA000005, 0x00010018, 0x00010020,
+                                         0xEB0001F8, 0xE8BD8010, 0xE3A00007, 0xEB0001F5, 0xE8BD8010});
+    decompile::Decompiler decompiler(program);
+    const auto found = decompiler.decompile(kArm, {}, decompile::Decompiler::Extent::Calls).references;
+    const std::vector<decompile::Reference> both{{Kind::Call, kAt + 0x18, kOther}, {Kind::Call, kAt + 0x24, kOther}};
+    CHECK(found == both);
+}
+
 TEST(a_constant_beside_the_code) {
     // ldr r1, 1f; ldr r0, [r1, r0, lsl #2]; bx lr; 1: .word 0x20000100
     says(c_of(kArm, {0xE59F1004, 0xE7910100, 0xE12FFF1E, 0x20000100}, [](decompile::Decompiler& d) {
@@ -236,6 +247,10 @@ TEST(a_call_at_the_end_is_a_jump) {
     // movw r3, #0x0801; movs r0, #5; movt r3, #1; bx r3
     const decompile::Function far = function_of(kThumb, {0x0301F640, 0xF2C02005, 0x47180301}, {}, kThumbReturn);
     says(far.c, "func_0x00010800(5);return;");
+    // ldr r3, [r0]; ldr r3, [r3, #8]; bx r3: a method of an object, and no table to look for
+    const decompile::Function method = function_of(kArm, {0xE5903000, 0xE5933008, 0xE12FFF13});
+    says(method.c, "(**(code**)(*param_1+8))();return;");
+    CHECK(method.warnings.empty());
     // add r0, r0, #1; b g
     const auto known = [](decompile::Decompiler& d) {
         d.expect_functions(std::make_shared<std::set<uint32_t>>(std::set{kAt, kOther}));
@@ -247,6 +262,154 @@ TEST(a_call_at_the_end_is_a_jump) {
     armv7::Program program = program_of({0xE51FF004, 0x00010801});
     program.instruction(program.enter(kArm));
     CHECK_EQ(program.pointer_to(kOther), kOther + 1);
+}
+
+TEST(floats_and_doubles) {
+    // vcvt.f64.f32 d16, s2; vmul.f64 d16, d0, d16; vmov s0, r0; vcvt.f64.s32 d17, s0; vadd.f64 d0, d16, d17; bx lr
+    const Code line{0xEEF70AC1, 0xEE600B20, 0xEE000A10, 0xEEF81BC0, 0xEE300BA1, kArmReturn};
+    says(c_of(kArm, line, is("double f(double x, float k, int32_t n)")), "returnx*(double)k+(double)n;");
+    // vsqrt.f32 s0, s0; bx lr
+    says(c_of(kArm, {0xEEB10AC0, kArmReturn}, is("float f(float a)")), "returnSQRT(a);");
+    // vldr d0, [pc]; bx lr; .double 3.14159265358979
+    says(c_of(kArm, {0xED9F0B00, kArmReturn, 0x54442D11, 0x400921FB}, is("double f(void)")), "return3.14159265358979;");
+}
+
+TEST(comparisons_of_floats) {
+    // vmov.f64 d16, #2.5; mov r0, #3; vcmp.f64 d0, d16; vmrs APSR_nzcv, fpscr; vcmp.f64 d0, d1; movwgt r0, #2;
+    // vmrs APSR_nzcv, fpscr; movge r0, #1; bx lr
+    const Code order{0xEEF00B04, 0xE3A00003, 0xEEB40B60, 0xEEF1FA10, 0xEEB40B41, 0xC3000002, 0xEEF1FA10, 0xA3A00001,
+                     kArmReturn};
+    says(c_of(kArm, order, is("int32_t f(double a, double b)")),
+         "iVar1=3;if(2.5<a){iVar1=2;}if(b<=a){iVar1=1;}returniVar1;");
+    // vcmp.f64 d0, d1; mov r0, #0; vmrs APSR_nzcv, fpscr; movwCC r0, #1; bx lr
+    for (const auto& [condition, text] : std::to_array<std::pair<uint32_t, std::string>>(
+             {{0x4, "a<b"}, {0xB, "a<b"}, {0xA, "b<=a"}, {0xC, "b<a"}, {0x9, "a<=b"}, {0x0, "a==b"}, {0x1, "a!=b"}})) {
+        const Code compared{0xEEB40B41, 0xE3A00000, 0xEEF1FA10, condition << 28 | 0x03000001, kArmReturn};
+        says(c_of(kArm, compared, is("int32_t f(double a, double b)")), "(" + text + ");");
+    }
+}
+
+TEST(a_double_kept_over_a_call) {
+    // push {r11, lr}; vpush {d8}; vmov.f64 d8, d1; vmov.f32 s2, #1.5; bl g; vadd.f64 d0, d0, d8; vpop {d8}; pop {r11,
+    // pc}
+    const Code kept{0xE92D4800, 0xED2D8B02, 0xEEB08B41, 0xEEB71A08, 0xEB0001FA, 0xEE300B08, 0xECBD8B02, 0xE8BD8800};
+    says(c_of(kArm, kept, is("double f(double a, double b)", "double g(double a, float b)")),
+         "dVar1=g(a,1.5);returndVar1+b;");
+}
+
+TEST(neon_by_its_names) {
+    // vld1.32 {d16, d17}, [r1]; vst1.32 {d16, d17}, [r0]; bx lr
+    says(c_of(kArm, {0xF4610A8F, 0xF4400A8F, kArmReturn}), "*param_1=*param_2;");
+    // vld1.32 {d16, d17}, [r0]; vld1.32 {d18, d19}, [r1]; vadd.i32 q8, q9, q8; vst1.32 {d16, d17}, [r0]; bx lr
+    says(c_of(kArm, {0xF4600A8F, 0xF4612A8F, 0xF26208E0, 0xF4400A8F, kArmReturn}),
+         "=vadd(*param_2,*param_1,0x20);*param_1=");
+    // vld2.8 {d16, d17}, [r2]; vst1.8 {d16}, [r0]; vst1.8 {d17}, [r1]; bx lr
+    const std::string c = c_of(kArm, {0xF462080F, 0xF440070F, 0xF441170F, kArmReturn});
+    says(c, "uVar1=deinterleave2(0,8,*param_3);uVar2=deinterleave2(1,8,*param_3);*param_1=uVar1;*param_2=uVar2;");
+}
+
+const auto kKnown = [](std::set<uint32_t> functions) -> Declare {
+    return [at = std::make_shared<std::set<uint32_t>>(std::move(functions))](decompile::Decompiler& d) {
+        d.expect_functions(at);
+    };
+};
+
+TEST(a_call_that_does_not_return) {
+    // push {r4, lr}; cmp r0, #0; popne {r4, pc}; bl g; and another function: mov r0, #7; bx lr
+    const Code code{0xE92D4010, 0xE3500000, 0x18BD8010, 0xEB0001FB, 0xE3A00007, kArmReturn};
+    constexpr uint32_t kNext = kAt + 16;
+    const auto last = [](const decompile::Function& f) { return f.code.back().last; };
+    const decompile::Function into = function_of(kArm, code);
+    says(into.c, "return7;");
+    CHECK_EQ(last(into), kNext + 7);
+    CHECK(into.returns);
+
+    // It is not this one's code where it is known to be another's.
+    const decompile::Function before = function_of(kArm, code, kKnown({kAt, kNext, kOther}));
+    does_not_say(before.c, "7");
+    CHECK_EQ(last(before), kNext - 1);
+    CHECK(before.tails.empty());
+
+    // Unless the one that is called is known to return: then this one goes on in the next.
+    armv7::Program both = program_of(code);
+    decompile::Decompiler with_next(both);
+    kKnown({kAt, kNext, kOther})(with_next);
+    const decompile::Function on = with_next.decompile(kArm, {{.address = kOther, .returns = true}});
+    CHECK(on.tails == std::vector{kNext} && on.returns);
+    CHECK_EQ(last(on), kNext - 1);
+    CHECK(with_next.decompile(kArm, {{.address = kOther}}).tails.empty());  // and it is forgotten again
+    // Likewise through a pointer: push {r4, lr}; movw r3, #0x0800; movt r3, #1; blx r3; and another function: bx lr
+    armv7::Program by_pointer = program_of({0xE92D4010, 0xE3003800, 0xE3403001, 0xE12FFF33, kArmReturn});
+    decompile::Decompiler through(by_pointer);
+    kKnown({kAt, kNext, kOther})(through);
+    const decompile::Callee comes_back{.address = kOther, .returns = true, .called_from = {kAt + 12}};
+    CHECK(through.decompile(kArm, {comes_back}).tails == std::vector{kNext});
+    CHECK(through.decompile(kArm, {{.address = kOther, .called_from = {kAt + 12}}}).tails.empty());
+
+    // Nor where the one that is called is known not to return.
+    armv7::Program program = program_of(code);
+    decompile::Decompiler decompiler(program);
+    const std::string alone = decompiler.decompile(kArm).c;
+    const decompile::Function told = decompiler.decompile(kArm, {{.address = kOther, .returns = false}});
+    does_not_say(told.c, "7");
+    CHECK_EQ(last(told), kNext - 1);
+    CHECK(told.warnings.empty() && told.returns);  // (the other way through it)
+    CHECK_EQ(decompiler.decompile(kArm).c, alone);  // and it is forgotten again
+
+    // One that does nothing but call it, or go on for ever, does not return either.
+    armv7::Program stops = program_of({0xE92D4010, 0xEB0001FD, 0xE3A00007});
+    CHECK(!decompile::Decompiler(stops).decompile(kArm, {{.address = kOther, .returns = false}}).returns);
+    armv7::Program loops = program_of({0xEAFFFFFE});
+    CHECK(!decompile::Decompiler(loops).decompile(kArm).returns);
+    armv7::Program unknown = program_of({0xE3A00007, 0xFFFFFFFF});  // it may go on behind what is no instruction
+    CHECK(decompile::Decompiler(unknown).decompile(kArm).returns);
+}
+
+TEST(what_a_compiler_puts_where_nothing_may_come) {
+    // cmp r0, #0; ldrne r0, [r0]; bxne lr; udf #0
+    const decompile::Function f = function_of(kArm, {0xE3500000, 0x15900000, 0x112FFF1E, 0xE7F000F0});
+    says(f.c, "do{trap(0);}while(true);");
+    CHECK(f.warnings.empty() && f.returns);
+    CHECK(!function_of(kArm, {0xE7F000F0}).returns);
+}
+
+TEST(code_that_runs_into_another_function) {
+    // mov r0, #1; and another function: bx lr
+    const decompile::Function f = function_of(kArm, {0xE3A00001, kArmReturn}, kKnown({kAt, kAt + 4}));
+    says(f.c, "func_0x00010004(1);return;");
+    CHECK(f.tails == std::vector{kAt + 4});
+    // cmp r0, #0; bxne lr; the same
+    says(c_of(kArm, {0xE3500000, 0x112FFF1E, kArmReturn}, kKnown({kAt, kAt + 8})),
+         "if(param_1==0){func_0x00010008();return;}return;");
+}
+
+// patches/ghidra_short_call_argument.patch: without it this is a null pointer that Ghidra follows. (What is left of the
+// function that it was found in; the order in which things become known is what matters.)
+TEST(a_narrow_argument_of_a_call_that_is_known_late) {
+    // bmi 3f; 1: vcvt.f64.f32 d0, s0; vpop {d8}; pop {r4-r10, pc}; 3: movwne r8, #0x0800; movne r4, #1; movtne r8, #1;
+    // beq 5f; 4: uxtb r0, r4; add r4, r4, #1; sxth r4, r4; mov r2, #0; blx r8; cmp r4, r6; ble 4b; 5: b 1b
+    armv7::Program program = program_of({0x4A000002, 0xEEB70AC0, 0xECBD8B02, 0xE8BD87F0, 0x13008800, 0x13A04001,
+                                         0x13408001, 0x0A000006, 0xE6EF0074, 0xE2844001, 0xE6BF4074, 0xE3A02000,
+                                         0xE12FFF38, 0xE1540006, 0xDAFFFFF8, 0xEAFFFFF0});
+    decompile::Decompiler decompiler(program);
+    const std::vector<std::string> takes{"int32_t", "uint32_t", "undefined1"};
+    std::string c = decompiler.decompile(kArm, {{.address = kOther, .parameters = takes}}).c;
+    std::erase_if(c, [](char at) { return at == ' ' || at == '\n'; });
+    says(c, "func_0x00010800((uint32_t)uVar1,param_3,0);");
+}
+
+TEST(two_rules_that_undo_each_other) {
+    // push {r4, lr}; sub sp, sp, #80; mov r4, r1; cmp r3, #0; add r12, r4, #1; add r3, sp, #76; add r2, r3, r12; bne 1f
+    // ldrh r2, [sp, #12]; cmp r2, #0; mov r2, r12; add r4, r3, r4; mov r3, #0; strb r3, [r4, #-62]
+    // 1: bne 2f; add r2, sp, #12; 2: add r1, sp, #12; bl g; add sp, sp, #80; pop {r4, pc}
+    armv7::Program program = program_of({0xE92D4010, 0xE24DD050, 0xE1A04001, 0xE3530000, 0xE284C001, 0xE28D304C,
+                                         0xE083200C, 0x1A000005, 0xE1DD20BC, 0xE3520000, 0xE1A0200C, 0xE0834004,
+                                         0xE3A03000, 0xE544303E, 0x1A000000, 0xE28D200C, 0xE28D100C, 0xEB0001ED,
+                                         0xE28DD050, 0xE8BD8010});
+    decompile::Decompiler decompiler(program);
+    const std::vector<std::string> takes{"uint32_t *", "uint32_t *", "undefined4"};
+    // (it ends)
+    says(decompiler.decompile(kArm, {{.address = kOther, .parameters = takes}}).c, "func_0x00010800(param_1,");
 }
 
 TEST(a_call_through_a_pointer_and_one_of_the_system) {

@@ -195,18 +195,6 @@ struct Exec {
         return true;
     }
 
-    // 64 bits at a time (the bitwise operations, and the modified immediates with `imm`).
-    template <class F>
-    bool words(F&& f) {
-        const Vec n = read(s, in.rn, regs()), m = read(s, in.rm, regs());
-        Vec d = read(s, in.rd, regs());
-        for (unsigned i = 0; i < regs(); ++i) {
-            d.w[i] = f(n.w[i], m.w[i], d.w[i]);
-        }
-        write(s, in.rd, regs(), d);
-        return true;
-    }
-
     // Pairwise (D only): the adjacent pairs of n, then of m.
     template <class F>
     bool pairwise(F&& f) {
@@ -359,9 +347,6 @@ struct Exec {
 
     bool rev(unsigned group) {
         const unsigned es = in.size;
-        if (es >= group) {
-            return false;
-        }
         const Vec m = read(s, in.rm, regs());
         Vec r;
         const unsigned per = group / es;
@@ -456,18 +441,7 @@ struct Exec {
         return true;
     }
 
-    bool dup_scalar() {
-        const uint64_t v = Vec{{s.d[in.rm & 31], 0}}.get(in.size, in.imm);
-        Vec r;
-        for (unsigned i = 0; i < lanes(in.size); ++i) {
-            r.set(in.size, i, v);
-        }
-        write(s, in.rd, regs(), r);
-        return true;
-    }
-
     bool run() {
-        const uint64_t imm64 = (uint64_t(in.imm2) << 32) | in.imm;
         const unsigned sh = in.imm2;
         const bool un = u();
         auto fe = [this] { return fpe(); };
@@ -480,14 +454,6 @@ struct Exec {
             case NeonOp::Vhsub: return same(in.rn, [](const Lane& l) { return trunc((l.x - l.y) >> 1, l.es); });
             case NeonOp::Vqadd: return same(in.rn, [&](const Lane& l) { return q.sat(l.x + l.y, l.es, un); });
             case NeonOp::Vqsub: return same(in.rn, [&](const Lane& l) { return q.sat(l.x - l.y, l.es, un); });
-            case NeonOp::Vand: return words([](uint64_t a, uint64_t b, uint64_t) { return a & b; });
-            case NeonOp::Vbic: return words([](uint64_t a, uint64_t b, uint64_t) { return a & ~b; });
-            case NeonOp::Vorr: return words([](uint64_t a, uint64_t b, uint64_t) { return a | b; });
-            case NeonOp::Vorn: return words([](uint64_t a, uint64_t b, uint64_t) { return a | ~b; });
-            case NeonOp::Veor: return words([](uint64_t a, uint64_t b, uint64_t) { return a ^ b; });
-            case NeonOp::Vbsl: return words([](uint64_t a, uint64_t b, uint64_t c) { return (c & a) | (~c & b); });
-            case NeonOp::Vbit: return words([](uint64_t a, uint64_t b, uint64_t c) { return (a & b) | (c & ~b); });
-            case NeonOp::Vbif: return words([](uint64_t a, uint64_t b, uint64_t c) { return (c & b) | (a & ~b); });
             case NeonOp::Vcgt: return same(in.rn, [&](const Lane& l) { return mask(l.x > l.y, l); });
             case NeonOp::Vcge: return same(in.rn, [&](const Lane& l) { return mask(l.x >= l.y, l); });
             case NeonOp::Vshl: return shift_signed_op(false, false);
@@ -662,7 +628,6 @@ struct Exec {
             case NeonOp::Vcls: return unary([](const Lane& l) { return uint64_t(count_leading_sign(l.a, l.es)); });
             case NeonOp::Vclz: return unary([](const Lane& l) { return uint64_t(count_leading_zeros(l.a, l.es)); });
             case NeonOp::Vcnt: return unary([](const Lane& l) { return uint64_t(std::popcount(l.a)); });
-            case NeonOp::Vmvn: return unary([](const Lane& l) { return ~l.a & l.all; });
             case NeonOp::Vqabs: return unary([&](const Lane& l) { return q.sat(l.x < 0 ? -l.x : l.x, l.es, false); });
             case NeonOp::Vqneg: return unary([&](const Lane& l) { return q.sat(-l.x, l.es, false); });
             case NeonOp::Vcgt0: return unary([&](const Lane& l) { return mask(l.x > 0, l); });
@@ -679,12 +644,6 @@ struct Exec {
             case NeonOp::Vclt0F: return unary([&](const Lane& l) { return mask(fp::gt32(fe(), 0, l.fa()), l); });
             case NeonOp::VabsF: return unary([](const Lane& l) { return uint64_t(l.fa() & 0x7FFFFFFFu); });
             case NeonOp::VnegF: return unary([](const Lane& l) { return uint64_t(l.fa() ^ 0x80000000u); });
-            case NeonOp::Vswp: {
-                const Vec d = read(s, in.rd, regs()), m = read(s, in.rm, regs());
-                write(s, in.rd, regs(), m);
-                write(s, in.rm, regs(), d);
-                return true;
-            }
             case NeonOp::Vtrn: return permute(Permute::Trn);
             case NeonOp::Vuzp: return permute(Permute::Uzp);
             case NeonOp::Vzip: return permute(Permute::Zip);
@@ -720,21 +679,16 @@ struct Exec {
             case NeonOp::VcvtSToF: return unary([&](const Lane& l) { return uint64_t(fp::fixed_to_f32(fe(), l.fa(), 0, 32, false)); });
             case NeonOp::VcvtUToF: return unary([&](const Lane& l) { return uint64_t(fp::fixed_to_f32(fe(), l.fa(), 0, 32, true)); });
 
-            // ---- one register and a modified immediate
-            case NeonOp::VmovI: return words([&](uint64_t, uint64_t, uint64_t) { return imm64; });
-            case NeonOp::VmvnI: return words([&](uint64_t, uint64_t, uint64_t) { return ~imm64; });
-            case NeonOp::VorrI: return words([&](uint64_t, uint64_t, uint64_t c) { return c | imm64; });
-            case NeonOp::VbicI: return words([&](uint64_t, uint64_t, uint64_t c) { return c & ~imm64; });
-
             // ---- the rest
             case NeonOp::Vext: return ext();
             case NeonOp::Vtbl: return table(false);
             case NeonOp::Vtbx: return table(true);
-            case NeonOp::VdupScalar: return dup_scalar();
-            case NeonOp::VdupCore:  // cpu.h passes the core register to dup_core()
-            case NeonOp::Vld:
-            case NeonOp::Vst:
-            case NeonOp::Count_:
+
+            // (semantics.h has these)
+            case NeonOp::Vand: case NeonOp::Vbic: case NeonOp::Vorr: case NeonOp::Vorn: case NeonOp::Veor:
+            case NeonOp::Vbsl: case NeonOp::Vbit: case NeonOp::Vbif: case NeonOp::Vmvn: case NeonOp::Vswp:
+            case NeonOp::VmovI: case NeonOp::VorrI: case NeonOp::VmvnI: case NeonOp::VbicI:
+            case NeonOp::VdupScalar: case NeonOp::VdupCore: case NeonOp::Vld: case NeonOp::Vst: case NeonOp::Count_:
                 return false;
         }
         return false;
@@ -746,15 +700,6 @@ struct Exec {
 bool execute(CpuState& s, const Insn& in) {
     Exec x{s, in};
     return x.run();
-}
-
-void dup_core(CpuState& s, const Insn& in, uint32_t value) {
-    const unsigned regs = in.has(flag::kQuad) ? 2 : 1;
-    Vec r;
-    for (unsigned i = 0; i < 8 * regs / in.size; ++i) {
-        r.set(in.size, i, value);
-    }
-    write(s, in.rn, regs, r);
 }
 
 }  // namespace sim::armv7::neon

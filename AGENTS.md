@@ -150,12 +150,13 @@ discovery seeing only live traffic, and what `accepted: false` and
   outside-world model (a load, a sensor) in `plant/`, and a firmware container
   format in `firmware/` -- each when its first user arrives, generalised only as
   far as the boards that exist need.
-- **What a C166, AVR, HC08 or e200 instruction does is written once**, in the core's
+- **What an instruction does is written once**, in the core's
   `semantics.h`, over a domain: numbers (interpreter), IR nodes (JIT), P-code
   (decompiler). So the engines agreeing proves nothing about it any more; an
   operation there needs vectors from the manual in `test_semantics.cpp`. The
-  C166's JIT keeps its own JBC, JNBS and SCXT, and the e200's for AArch64 is older
-  than all this and keeps its own of everything.
+  C166's JIT keeps its own JBC, JNBS and SCXT. The ARMv7's JIT and the e200's for
+  AArch64 are older than all this and keep their own of everything, and what NEON
+  does with elements is the ARMv7 interpreter's alone (P-code has its name).
 - **No target code in the tree.** The firmware a simulator runs is the
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
@@ -550,9 +551,9 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     atmega32c1, xc2300d (XC2331D)
   peripherals/      on-die or soft IP more than one SoC carries: flexcan
                     (FlexCAN2; a part is a constexpr Variant), ns16550
-  decompile/        C from a core's code: Ghidra's decompiler (vendored
-                    unmodified, no SLEIGH), fed P-code and constexpr tables
-                    by the core. Every core but armv7 so far
+  decompile/        C from a core's code: Ghidra's decompiler (vendored,
+                    its bugs patched, no SLEIGH), fed P-code and constexpr
+                    tables by the core
   annotations/      what has been worked out about a firmware (names, types,
                     comments, with who, why and undo), in SQLite outside the
                     tree; knows no core

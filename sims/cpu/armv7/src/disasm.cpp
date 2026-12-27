@@ -1,10 +1,13 @@
 // ends_block() and the disassembler. The text follows the ARM ARM's unified syntax closely enough to read against an
 // objdump listing; it is for people (the debugger, test failures), and nothing parses it.
 #include <bit>
+#include <cstdint>
 #include <cstdio>
+#include <format>
 #include <string>
 
 #include "armv7/isa.h"
+#include "armv7/neon.h"
 
 namespace sim::armv7 {
 
@@ -23,10 +26,8 @@ std::string reg(unsigned r) {
     }
 }
 
-std::string hex(uint32_t v) {
-    char b[16];
-    std::snprintf(b, sizeof b, "0x%x", v);
-    return b;
+std::string hex(uint64_t v) {
+    return std::format("{:#x}", v);
 }
 
 std::string reglist(uint16_t list) {
@@ -147,76 +148,113 @@ const char* name(Op op) {
     return "?";
 }
 
-const char* neon_name(NeonOp op) {
-    switch (op) {
-        case NeonOp::Vhadd: return "vhadd"; case NeonOp::Vqadd: return "vqadd"; case NeonOp::Vrhadd: return "vrhadd";
-        case NeonOp::Vand: return "vand"; case NeonOp::Vbic: return "vbic"; case NeonOp::Vorr: return "vorr";
-        case NeonOp::Vorn: return "vorn"; case NeonOp::Veor: return "veor"; case NeonOp::Vbsl: return "vbsl";
-        case NeonOp::Vbit: return "vbit"; case NeonOp::Vbif: return "vbif"; case NeonOp::Vhsub: return "vhsub";
-        case NeonOp::Vqsub: return "vqsub"; case NeonOp::Vcgt: return "vcgt"; case NeonOp::Vcge: return "vcge";
-        case NeonOp::Vshl: return "vshl"; case NeonOp::Vqshl: return "vqshl"; case NeonOp::Vrshl: return "vrshl";
-        case NeonOp::Vqrshl: return "vqrshl"; case NeonOp::Vmax: return "vmax"; case NeonOp::Vmin: return "vmin";
-        case NeonOp::Vabd: return "vabd"; case NeonOp::Vaba: return "vaba"; case NeonOp::Vadd: return "vadd";
-        case NeonOp::Vsub: return "vsub"; case NeonOp::Vtst: return "vtst"; case NeonOp::Vceq: return "vceq";
-        case NeonOp::Vmla: return "vmla"; case NeonOp::Vmls: return "vmls"; case NeonOp::Vmul: return "vmul";
-        case NeonOp::Vmulp: return "vmul.p"; case NeonOp::Vpmax: return "vpmax"; case NeonOp::Vpmin: return "vpmin";
-        case NeonOp::Vqdmulh: return "vqdmulh"; case NeonOp::Vqrdmulh: return "vqrdmulh";
-        case NeonOp::Vpadd: return "vpadd"; case NeonOp::VaddF: return "vadd.f"; case NeonOp::VsubF: return "vsub.f";
-        case NeonOp::VpaddF: return "vpadd.f"; case NeonOp::VabdF: return "vabd.f"; case NeonOp::VmlaF: return "vmla.f";
-        case NeonOp::VmlsF: return "vmls.f"; case NeonOp::VmulF: return "vmul.f"; case NeonOp::VceqF: return "vceq.f";
-        case NeonOp::VcgeF: return "vcge.f"; case NeonOp::VcgtF: return "vcgt.f"; case NeonOp::VacgeF: return "vacge.f";
-        case NeonOp::VacgtF: return "vacgt.f"; case NeonOp::VmaxF: return "vmax.f"; case NeonOp::VminF: return "vmin.f";
-        case NeonOp::VpmaxF: return "vpmax.f"; case NeonOp::VpminF: return "vpmin.f";
-        case NeonOp::VrecpsF: return "vrecps.f"; case NeonOp::VrsqrtsF: return "vrsqrts.f";
-        case NeonOp::Vaddl: return "vaddl"; case NeonOp::Vaddw: return "vaddw"; case NeonOp::Vsubl: return "vsubl";
-        case NeonOp::Vsubw: return "vsubw"; case NeonOp::Vaddhn: return "vaddhn"; case NeonOp::Vraddhn: return "vraddhn";
-        case NeonOp::Vabal: return "vabal"; case NeonOp::Vsubhn: return "vsubhn"; case NeonOp::Vrsubhn: return "vrsubhn";
-        case NeonOp::Vabdl: return "vabdl"; case NeonOp::Vmlal: return "vmlal"; case NeonOp::Vmlsl: return "vmlsl";
-        case NeonOp::Vqdmlal: return "vqdmlal"; case NeonOp::Vqdmlsl: return "vqdmlsl"; case NeonOp::Vmull: return "vmull";
-        case NeonOp::Vqdmull: return "vqdmull"; case NeonOp::Vmullp: return "vmull.p";
-        case NeonOp::VmlaS: return "vmla"; case NeonOp::VmlsS: return "vmls"; case NeonOp::VmlalS: return "vmlal";
-        case NeonOp::VmlslS: return "vmlsl"; case NeonOp::VqdmlalS: return "vqdmlal"; case NeonOp::VqdmlslS: return "vqdmlsl";
-        case NeonOp::VmulS: return "vmul"; case NeonOp::VmullS: return "vmull"; case NeonOp::VqdmullS: return "vqdmull";
-        case NeonOp::VqdmulhS: return "vqdmulh"; case NeonOp::VqrdmulhS: return "vqrdmulh";
-        case NeonOp::VmlaSF: return "vmla.f"; case NeonOp::VmlsSF: return "vmls.f"; case NeonOp::VmulSF: return "vmul.f";
-        case NeonOp::Vshr: return "vshr"; case NeonOp::Vsra: return "vsra"; case NeonOp::Vrshr: return "vrshr";
-        case NeonOp::Vrsra: return "vrsra"; case NeonOp::Vsri: return "vsri"; case NeonOp::VshlI: return "vshl";
-        case NeonOp::Vsli: return "vsli"; case NeonOp::Vqshlu: return "vqshlu"; case NeonOp::VqshlI: return "vqshl";
-        case NeonOp::Vshrn: return "vshrn"; case NeonOp::Vrshrn: return "vrshrn"; case NeonOp::Vqshrn: return "vqshrn";
-        case NeonOp::Vqrshrn: return "vqrshrn"; case NeonOp::Vqshrun: return "vqshrun";
-        case NeonOp::Vqrshrun: return "vqrshrun"; case NeonOp::Vshll: return "vshll";
-        case NeonOp::VcvtFixedToF: return "vcvt.f32.x"; case NeonOp::VcvtFToFixed: return "vcvt.x.f32";
-        case NeonOp::Vrev64: return "vrev64"; case NeonOp::Vrev32: return "vrev32"; case NeonOp::Vrev16: return "vrev16";
-        case NeonOp::Vpaddl: return "vpaddl"; case NeonOp::Vcls: return "vcls"; case NeonOp::Vclz: return "vclz";
-        case NeonOp::Vcnt: return "vcnt"; case NeonOp::Vmvn: return "vmvn"; case NeonOp::Vpadal: return "vpadal";
-        case NeonOp::Vqabs: return "vqabs"; case NeonOp::Vqneg: return "vqneg"; case NeonOp::Vcgt0: return "vcgt #0";
-        case NeonOp::Vcge0: return "vcge #0"; case NeonOp::Vceq0: return "vceq #0"; case NeonOp::Vcle0: return "vcle #0";
-        case NeonOp::Vclt0: return "vclt #0"; case NeonOp::Vabs: return "vabs"; case NeonOp::Vneg: return "vneg";
-        case NeonOp::Vcgt0F: return "vcgt.f #0"; case NeonOp::Vcge0F: return "vcge.f #0";
-        case NeonOp::Vceq0F: return "vceq.f #0"; case NeonOp::Vcle0F: return "vcle.f #0";
-        case NeonOp::Vclt0F: return "vclt.f #0"; case NeonOp::VabsF: return "vabs.f"; case NeonOp::VnegF: return "vneg.f";
-        case NeonOp::Vswp: return "vswp"; case NeonOp::Vtrn: return "vtrn"; case NeonOp::Vuzp: return "vuzp";
-        case NeonOp::Vzip: return "vzip"; case NeonOp::Vmovn: return "vmovn"; case NeonOp::Vqmovun: return "vqmovun";
-        case NeonOp::Vqmovn: return "vqmovn"; case NeonOp::VshllMax: return "vshll";
-        case NeonOp::VcvtF16ToF32: return "vcvt.f32.f16"; case NeonOp::VcvtF32ToF16: return "vcvt.f16.f32";
-        case NeonOp::Vrecpe: return "vrecpe.u32"; case NeonOp::Vrsqrte: return "vrsqrte.u32";
-        case NeonOp::VrecpeF: return "vrecpe.f32"; case NeonOp::VrsqrteF: return "vrsqrte.f32";
-        case NeonOp::VcvtFToS: return "vcvt.s32.f32"; case NeonOp::VcvtFToU: return "vcvt.u32.f32";
-        case NeonOp::VcvtSToF: return "vcvt.f32.s32"; case NeonOp::VcvtUToF: return "vcvt.f32.u32";
-        case NeonOp::VmovI: return "vmov"; case NeonOp::VorrI: return "vorr"; case NeonOp::VmvnI: return "vmvn";
-        case NeonOp::VbicI: return "vbic"; case NeonOp::Vext: return "vext"; case NeonOp::Vtbl: return "vtbl";
-        case NeonOp::Vtbx: return "vtbx"; case NeonOp::VdupScalar: return "vdup"; case NeonOp::VdupCore: return "vdup";
-        case NeonOp::Vld: return "vld"; case NeonOp::Vst: return "vst"; case NeonOp::Count_: return "?";
-    }
-    return "?";
-}
-
 std::string vreg(const Insn& in, unsigned r) {
     return (in.has(flag::kDouble) ? "d" : "s") + std::to_string(r);
 }
 
-std::string simd_reg(const Insn& in, unsigned r) {
-    return in.has(flag::kQuad) ? "q" + std::to_string(r / 2) : "d" + std::to_string(r);
+// What a transfer moves, from register `first`: {d0-d3}, or {d0, d2} with others between
+std::string list_of(char kind, unsigned first, unsigned count, unsigned apart = 1, const std::string& element = "") {
+    std::string out = "{";
+    for (unsigned k = 0; k < count; ++k) {
+        out += (k == 0 ? "" : ", ") + std::string(1, kind) + std::to_string((first + k * apart) & 31) + element;
+    }
+    return out + "}";
+}
+
+std::string simd_register(unsigned n, unsigned bytes) {
+    return bytes == 16 ? "q" + std::to_string(n / 2) : "d" + std::to_string(n);
+}
+// .i32, .u8, and so on: of what is twice as long in the source than in the result, the source's
+std::string simd_type(const Insn& in, const neon::Operation& what) {
+    using neon::Form;
+    using neon::Kind;
+    const bool narrows =
+        what.form == Form::Narrow || what.form == Form::NarrowShift || what.form == Form::NarrowUnary;
+    const std::string bits = std::to_string(in.size * (narrows ? 16 : 8));
+    switch (what.kind) {
+        case Kind::Bits: return "." + bits;
+        case Kind::Integer: return ".i" + bits;
+        case Kind::Either: return (in.has(flag::kUnsigned) ? ".u" : ".s") + bits;
+        case Kind::Signed: return ".s" + bits;
+        case Kind::Float: return ".f" + bits;
+        case Kind::Polynomial: return ".p" + bits;
+        case Kind::Named: break;
+    }
+    return "";
+}
+// By the instruction's cmode, which says how long an element is, too: all of them are the same.
+std::string immediate(const Insn& in, const std::string& d) {
+    const uint32_t cmode = in.word >> 8 & 0xF;
+    const uint64_t all = uint64_t{in.imm2} << 32 | in.imm;
+    if (cmode == 0xF) {
+        return std::format(".f32 {}, #{}", d, std::bit_cast<float>(in.imm));
+    }
+    const unsigned bits = cmode == 0xE ? ((in.word & 0x20) != 0 ? 64 : 8) : (cmode & 0xC) == 8 ? 16 : 32;
+    return std::format(".i{} {}, #{:#x}", bits, d, all & (~uint64_t{0} >> (64 - bits)));
+}
+std::string simd(const Insn& in) {
+    using neon::Form;
+    const auto op = NeonOp(in.sub);
+    const neon::Operation what = neon::operation(op);
+    const neon::Lengths bytes = neon::lengths(in);
+    const std::string d = simd_register(in.rd, bytes.d);
+    const std::string n = ", " + simd_register(in.rn, bytes.n);
+    const std::string m = ", " + simd_register(in.rm, bytes.m);
+    const std::string number = ", #" + std::to_string(neon::number(in));
+    const std::string element = "[" + std::to_string(in.imm) + "]";
+    const bool bitwise = op >= NeonOp::Vand && op <= NeonOp::Vbif;
+    const std::string start = std::string(what.name) + (bitwise || op == NeonOp::Vmvn || op == NeonOp::Vswp
+                                                            ? "" : simd_type(in, what)) +
+                              (op == NeonOp::VcvtFToFixed ? ".f32 " : " ");
+    switch (what.form) {
+        case Form::Same: case Form::Long: case Form::Wide: case Form::Narrow:
+            return op == NeonOp::Vorr && in.rn == in.rm ? "vmov " + d + m : start + d + n + m;
+        case Form::Reversed: return start + d + m + n;
+        case Form::Scalar: case Form::LongScalar: return start + d + n + ", d" + std::to_string(in.rm) + element;
+        case Form::Shift: case Form::LongShift: case Form::NarrowShift:
+            return op == NeonOp::Vshll && in.imm2 == 0 ? "vmovl" + simd_type(in, what) + " " + d + m
+                                                       : start + d + m + number;
+        case Form::Unary: case Form::LongUnary: case Form::NarrowUnary: case Form::Exchange: return start + d + m;
+        case Form::WithZero: return start + d + m + ", #0";
+        case Form::Extract: return "vext.8 " + d + n + m + number;
+        case Form::Table: return std::string(what.name) + ".8 " + d + ", " + list_of('d', in.rn, in.imm) + m;
+        case Form::Immediate: return std::string(what.name) + immediate(in, d);
+        case Form::Repeat:
+            return op == NeonOp::VdupCore ? start + simd_register(in.rn, bytes.d) + ", " + reg(in.rd)
+                                          : start + d + ", d" + std::to_string(in.rm) + element;
+        case Form::Structure: break;
+    }
+    return "?";
+}
+std::string structures(const Insn& in) {
+    const unsigned members = in.imm & 0xF;
+    const unsigned count = in.imm >> 4 & 0xF;
+    const unsigned apart = in.imm >> 8 & 0xF;
+    const unsigned align = in.imm >> 16;
+    std::string list;
+    if (in.op == Op::NeonLdStMulti) {
+        // (of two registers for each member they are all side by side)
+        list = list_of('d', in.rd, members * count, count == 1 ? apart : 1);
+    } else if (in.op == Op::NeonLdStLane) {
+        list = list_of('d', in.rd, members, apart, "[" + std::to_string(in.imm >> 12 & 0xF) + "]");
+    } else {
+        list = members == 1 ? list_of('d', in.rd, count, 1, "[]") : list_of('d', in.rd, members, apart, "[]");
+    }
+    return std::string(neon::operation(NeonOp(in.sub)).name) + std::to_string(members) + "." +
+           std::to_string(in.size * 8) + " " + list + ", [" + reg(in.rn) +
+           (align != 0 ? ":" + std::to_string(8 * align) : "") + "]" +
+           (in.rm == 13 ? "!" : in.rm == 15 ? "" : ", " + reg(in.rm));
+}
+
+const char* system_register(uint32_t n) {
+    switch (n) {
+        case 0: return "fpsid";
+        case 1: return "fpscr";
+        case 6: return "mvfr1";
+        case 7: return "mvfr0";
+        case 8: return "fpexc";
+        default: return "?";
+    }
 }
 
 }  // namespace
@@ -274,7 +312,11 @@ std::string disassemble(const Insn& in, uint32_t pc) {
     switch (in.op) {
         case Op::Undefined: {
             char b[32];
-            std::snprintf(b, sizeof b, "udf (0x%08x)", in.word);
+            if (is_udf(in)) {
+                std::snprintf(b, sizeof b, "udf #%u", udf_number(in));
+            } else {
+                std::snprintf(b, sizeof b, "undefined (0x%08x)", in.word);
+            }
             return b;
         }
         case Op::And: case Op::Eor: case Op::Sub: case Op::Rsb: case Op::Add: case Op::Adc: case Op::Sbc:
@@ -349,11 +391,16 @@ std::string disassemble(const Insn& in, uint32_t pc) {
         case Op::It:
             return "it " + std::string(kCond[(in.reglist >> 4) & 0xF]);
         case Op::VLdr: case Op::VStr:
+            if (in.has(flag::kAlignPc)) {
+                const uint32_t base = pc_read & ~3u;
+                return m + c + " " + vreg(in, in.rd) + ", [pc] ; " +
+                       hex(in.has(flag::kU) ? base + in.imm : base - in.imm);
+            }
             return m + c + " " + vreg(in, in.rd) + ", [" + reg(in.rn) + ", #" + (in.has(flag::kU) ? "" : "-") +
                    hex(in.imm) + "]";
         case Op::VLdm: case Op::VStm:
             return m + (in.has(flag::kP) ? "db" : "ia") + c + " " + reg(in.rn) + (in.has(flag::kW) ? "!" : "") +
-                   ", {" + vreg(in, in.rd) + "-" + vreg(in, in.rd + in.reglist - 1u) + "}";
+                   ", {" + vreg(in, in.rd) + (in.reglist == 1 ? "" : "-" + vreg(in, in.rd + in.reglist - 1u)) + "}";
         case Op::VMla: case Op::VMls: case Op::VNmla: case Op::VNmls: case Op::VNmul: case Op::VMul: case Op::VAdd:
         case Op::VSub: case Op::VDiv:
             return m + c + (in.has(flag::kDouble) ? ".f64 " : ".f32 ") + vreg(in, in.rd) + ", " + vreg(in, in.rn) +
@@ -362,9 +409,10 @@ std::string disassemble(const Insn& in, uint32_t pc) {
             return m + c + (in.has(flag::kDouble) ? ".f64 " : ".f32 ") + vreg(in, in.rd) + ", " +
                    (in.has(flag::kCompareZero) ? "#0" : vreg(in, in.rm));
         case Op::VMrs:
-            return "vmrs" + c + " " + (in.rd == 15 ? std::string("APSR_nzcv") : reg(in.rd)) + ", fpscr";
+            return "vmrs" + c + " " + (in.rd == 15 ? std::string("APSR_nzcv") : reg(in.rd)) + ", " +
+                   system_register(in.imm);
         case Op::VMsr:
-            return "vmsr" + c + " fpscr, " + reg(in.rd);
+            return "vmsr" + c + " " + system_register(in.imm) + ", " + reg(in.rd);
         case Op::VMovCoreS: {
             const std::string sn = "s" + std::to_string(in.rn);
             return m + c + " " + (in.has(flag::kToCore) ? reg(in.rd) + ", " + sn : sn + ", " + reg(in.rd));
@@ -413,17 +461,9 @@ std::string disassemble(const Insn& in, uint32_t pc) {
             return m + (in.has(flag::kTop) ? "t" : "b") + c + (in.has(flag::kToHalf) ? ".f16.f32 s" : ".f32.f16 s") +
                    std::to_string(in.rd) + ", s" + std::to_string(in.rm);
         case Op::NeonThreeSame: case Op::NeonThreeDiff: case Op::NeonScalar: case Op::NeonShift: case Op::NeonMisc:
-        case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl: case Op::NeonDup: {
-            const auto op = static_cast<NeonOp>(in.sub);
-            return std::string(neon_name(op)) + "." + std::to_string(in.size * 8) + " " + simd_reg(in, in.rd) + ", " +
-                   simd_reg(in, in.rn) + ", " + simd_reg(in, in.rm);
-        }
-        case Op::NeonLdStMulti: case Op::NeonLdStLane: case Op::NeonLdStAll: {
-            const auto op = static_cast<NeonOp>(in.sub);
-            return std::string(neon_name(op)) + std::to_string(in.imm & 0xF) + "." + std::to_string(in.size * 8) +
-                   " {d" + std::to_string(in.rd) + "...}, [" + reg(in.rn) + "]" +
-                   (in.rm == 13 ? "!" : in.rm == 15 ? "" : ", " + reg(in.rm));
-        }
+        case Op::NeonImm: case Op::NeonExt: case Op::NeonTbl: case Op::NeonDup:
+            return simd(in);
+        case Op::NeonLdStMulti: case Op::NeonLdStLane: case Op::NeonLdStAll: return structures(in);
         // The rest read well enough as "op rd, rn, rm".
         case Op::Smulxy: case Op::Smlaxy: case Op::Smulwy: case Op::Smlawy: case Op::Smlalxy: case Op::Smuad:
         case Op::Smusd: case Op::Smlad: case Op::Smlsd: case Op::Smlald: case Op::Smlsld: case Op::Smmul:
