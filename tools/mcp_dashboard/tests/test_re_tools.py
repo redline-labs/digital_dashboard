@@ -154,26 +154,23 @@ def test_debugging_by_the_c(study, image):
         srv.supervisor.quit("blackbox_sim")
 
 
-@needs_study
-def test_a_keypad_is_debugged_by_its_c(image, tmp_path):
-    """The same on the AVR, whose variables are in registers of a byte."""
-    flash = image("--grayhill3k-flash")
-    srv.supervisor.launch("grayhill3k_study", extra_args=["--flash", flash, "--store", str(tmp_path / "k.db")])
+def debug_by_its_c(board: str, image: list[str], simulator: list[str], store: Path, register: str) -> None:
+    """Break at functions of a firmware's C and read their variables, some of which are wider than a register."""
+    srv.supervisor.launch(f"{board}_study", extra_args=[*image, "--store", str(store)])
     try:
         assert j(re.re_status())["functions"]["found"] > 50
-        assert "TIMSK0" in re.re_search("TIMSK0", in_c=True)  # the chip's own names
+        assert register in re.re_search(register, in_c=True)  # the chip's own names
         srv.supervisor.launch(
-            "grayhill3k_sim",
-            extra_args=["--stepped", "--flash", flash, "--eeprom", image("--grayhill3k-eeprom"),
-                        "-c", str(Path(__file__).with_name("grayhill3k_test.yaml"))],
+            f"{board}_sim",
+            extra_args=["--stepped", *image, *simulator, "-c", str(Path(__file__).with_name(f"{board}_test.yaml"))],
         )
         try:
             assert j(re.re_debug())["functions"] > 50
             words = 0
-            for item in j(re.re_worklist(limit=8))["items"]:
+            for item in j(re.re_worklist(limit=60))["items"]:
                 sim.sim_clear()
                 j(sim.sim_break(pc="0x" + item["at"]))
-                stop = j(sim.sim_run(seconds=0.5))
+                stop = j(sim.sim_run(seconds=0.1))
                 if stop["reason"] != "break":
                     continue
                 shown = j(sim.sim_source())
@@ -183,6 +180,20 @@ def test_a_keypad_is_debugged_by_its_c(image, tmp_path):
                 assert j(sim.sim_step(lines=True, over=True))["reason"] in ("step", "break")
             assert words > 0  # of two registers
         finally:
-            srv.supervisor.quit("grayhill3k_sim")
+            srv.supervisor.quit(f"{board}_sim")
     finally:
-        srv.supervisor.quit("grayhill3k_study")
+        srv.supervisor.quit(f"{board}_study")
+
+
+@needs_study
+def test_a_keypad_is_debugged_by_its_c(image, tmp_path):
+    """The same on the AVR, whose variables are in registers of a byte."""
+    debug_by_its_c("grayhill3k", ["--flash", image("--grayhill3k-flash")], ["--eeprom", image("--grayhill3k-eeprom")],
+                   tmp_path / "k.db", "TIMSK0")
+
+
+@needs_study
+def test_a_pdm_is_debugged_by_its_c(image, tmp_path):
+    """And on the HC08: big endian, and most variables on the stack."""
+    debug_by_its_c("pdm32", ["--firmware", image("--pdm32-firmware")],
+                   ["--scenario", "sims/boards/pdm32/scenarios/short_output.json"], tmp_path / "p.db", "T1SC")

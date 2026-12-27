@@ -60,8 +60,8 @@ target_link_libraries(pdm32_sim_core
 )
 
 # Its part of the `sim` executable (sims/app).
-add_library(pdm32_verbs STATIC verbs.cpp)
-target_link_libraries(pdm32_verbs PUBLIC pdm32_sim_core sim_host_verbs core cli)
+add_library(pdm32_verbs STATIC study.cpp verbs.cpp)
+target_link_libraries(pdm32_verbs PUBLIC pdm32_sim_core hc08_decompile sim_study sim_host_verbs core cli)
 
 # ---------------------------------------------------------------------- tests
 

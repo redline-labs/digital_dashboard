@@ -26,6 +26,9 @@ class Pdm32Target final : public hc08::Target {
     const common::Symbols& symbols() const override {
         return in_.symbols;
     }
+    std::string firmware() const override {
+        return in_.firmware_hash;
+    }
     std::optional<double> read_device_name(const std::string& name, std::string& error) override;
     std::optional<std::string> write_device_name(const std::string& name, const nlohmann::json& value) override;
 

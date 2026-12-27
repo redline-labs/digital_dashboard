@@ -77,6 +77,7 @@ Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(hc08::
     // the application image, then the flash blocks the bootloader/factory/PDM Manager would have written
     const hc08::Image app = hc08::load_srec_file(cfg.firmware_path);
     hc08::load_image(m().mem, app);
+    firmware_hash = hc08::firmware_hash(app);
     SPDLOG_INFO("firmware: {} ({}, ${:04x}-${:04x})", cfg.firmware_path, app.name, app.lowest(), app.highest());
     for (const config::FlashBlock& block : cfg.images.blocks) {
         for (size_t k = 0; k < block.bytes.size(); k++) {

@@ -1,4 +1,9 @@
 // The GZ60 modules through their registers: TIM, ADC, CGM, flash program/erase, timebase, COP, ports.
+#include <algorithm>
+#include <map>
+#include <string>
+
+#include "gz60/registers.h"
 #include "gz60/soc.h"
 #include "mctest/test.h"
 
@@ -146,4 +151,43 @@ TEST(mcu_ports_drive_and_inputs) {
     b.soc.ports->set_input(Port::B, 0xA5);
     b.soc.m.write(0x0005, 0x13);
     CHECK_EQ(b.soc.m.read(0x0001), 0xA5 & ~0x13);
+}
+
+TEST(a_register_has_one_name_and_one_address) {
+    // The decompiler's names (registers.h) against those of the modeled devices, which the debugger reads them by
+    Bench b;
+    const std::map<Module, Periph*> devices{{Module::Ports, b.soc.ports.get()}, {Module::Cgm, b.soc.cgm.get()},
+                                            {Module::Adc, b.soc.adc.get()},     {Module::Flash, b.soc.flash.get()},
+                                            {Module::Tim1, b.soc.tim1.get()},   {Module::Tim2, b.soc.tim2.get()},
+                                            {Module::Mscan, b.soc.mscan.get()}};
+    size_t compared = 0;
+    const auto compare = [&](const auto& window) {
+        const auto device = devices.find(window.module);
+        if (device == devices.end()) {
+            return;
+        }
+        for (const DeviceRegister& r : device->second->registers()) {
+            if (r.offset < window.offset || r.offset >= window.offset + window.size) {
+                continue;
+            }
+            // A timer's TMODH and TMODL are one, of timer 1 or 2
+            std::string name(r.name);
+            auto address = uint32_t(window.base + r.offset - window.offset);
+            if (window.module == Module::Tim1 || window.module == Module::Tim2) {
+                name.insert(1, window.module == Module::Tim1 ? "1" : "2");
+                if (name.ends_with('L')) {
+                    address--;
+                }
+                if (name.ends_with('L') || name.ends_with('H')) {
+                    name.pop_back();
+                }
+            }
+            const auto named = std::ranges::find(kRegisterNames, address, &NamedRegister::address);
+            mctest::check(named != kRegisterNames.end() && named->name == name, name + " is at another address");
+            compared++;
+        }
+    };
+    std::ranges::for_each(kWindows, compare);
+    std::ranges::for_each(kWindowsInFlash, compare);
+    CHECK(compared > 60);
 }

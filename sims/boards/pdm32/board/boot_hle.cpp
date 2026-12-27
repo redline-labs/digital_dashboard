@@ -5,19 +5,18 @@
 namespace sim::pdm32 {
 
 namespace {
-constexpr uint16_t kRedirectTable = 0xC33B;
-constexpr uint16_t kFirstRedirectedVector = 0xFFCC;
-constexpr uint16_t kLastRedirectedVector = 0xFFFC;  // the last of the 25 redirected vectors
-constexpr uint16_t kAppEntry = 0x8006;
 constexpr uint16_t kHardwareRevision = 0xFD80;
 }  // namespace
+
+using namespace boot;
 
 void install_boot_stand_in(Pdm32Board& board) {
     hc08::Machine& m = board.soc.m;
     auto& bytes = m.mem.bytes;
 
-    for (uint16_t v = kFirstRedirectedVector, k = 0; v <= kLastRedirectedVector; v += 2, k++) {
-        const uint16_t target = uint16_t(kRedirectTable + 3 * k);
+    for (size_t k = 0; k < kRedirectedVectors; k++) {
+        const size_t v = kFirstRedirectedVector + 2 * k;
+        const auto target = uint16_t(kRedirectTable + 3 * k);
         bytes[v] = uint8_t(target >> 8);
         bytes[v + 1] = uint8_t(target);
     }

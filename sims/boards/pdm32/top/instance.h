@@ -64,6 +64,7 @@ class Instance {
     std::shared_ptr<Stimulus> stimulus;
     ExternalCanNode can_node;
     common::Symbols symbols;
+    std::string firmware_hash;
     dbc_parser::Database dbc;
 
     hc08::Machine& m() {

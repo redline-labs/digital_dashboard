@@ -18,11 +18,15 @@ int runImages(::cli::Context& context);
 void addDisasmOptions(cxxopts::Options& options);
 int runDisasm(::cli::Context& context);
 
-inline constexpr std::array<::cli::Verb, 4> kVerbs{{
+void addStudyOptions(cxxopts::Options& options);
+int runStudy(::cli::Context& context);
+
+inline constexpr std::array<::cli::Verb, 5> kVerbs{{
     common::kBoardVerbs<kSpec>[0],
     {"run pdm32", "Run a scenario and report its expectations", addRunOptions, runRun},
     {"images pdm32", "Write a scenario's synthetic flash blocks", addImagesOptions, runImages},
     {"disasm pdm32", "Disassemble the firmware", addDisasmOptions, runDisasm},
+    {"study pdm32", "The firmware as C, and what is known about it: names, types, comments", addStudyOptions, runStudy},
 }};
 
 }  // namespace sim::pdm32::cli
