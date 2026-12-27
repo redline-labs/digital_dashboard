@@ -44,6 +44,16 @@ struct Fetched {
     std::optional<uint32_t> calls_to;
     std::vector<uint32_t> jumps;         // where it can go, if that is not through a pointer
     bool goes_on = true;                 // to the next instruction
+    bool unknown = false;                // what it does is not described
+    // Where it may go another way than to the next operation, by the operation's number
+    struct Turn {
+        enum class Kind : uint8_t { Skip, Jump, Call, CallPointer, JumpPointer, Return };
+        uint32_t at = 0;
+        Kind kind{};
+        uint32_t to = 0;     // an operation, or an address
+        bool maybe = false;  // on a condition
+    };
+    std::vector<Turn> turns;
     std::optional<int32_t> moves_stack;  // what it adds to the stack pointer; none: something that is not known here
 };
 
@@ -52,5 +62,10 @@ Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched
 
 using Code = std::map<uint32_t, Fetched>;  // by address
 using Jumps = std::set<std::pair<uint32_t, uint32_t>>;  // from, to
+
+// Of the function at `entry`. `tables`: where an instruction that jumps through a pointer goes; `through`: which
+// function one that calls through a pointer calls, if that is always the same.
+Flow flow_of(const Code& code, uint32_t entry, const std::map<uint32_t, std::vector<uint32_t>>& tables,
+             const std::map<uint32_t, uint32_t>& through);
 
 }  // namespace sim::decompile

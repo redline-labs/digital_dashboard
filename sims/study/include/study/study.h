@@ -113,6 +113,7 @@ class Study {
     std::set<uint32_t> called_from(const std::set<uint32_t>& entries) const;
     void expect_functions(const std::set<uint32_t>& functions);
     std::vector<uint32_t> from_the_bottom() const;
+    void find_those_that_never_return();
     void settle();
     bool has_prototype(uint32_t address) const;
 
@@ -164,6 +165,7 @@ class Study {
     std::shared_ptr<const std::set<uint32_t>> functions_ = std::make_shared<std::set<uint32_t>>();
     std::set<uint32_t> called_;  // of those, the ones that are more than jumped to
     std::map<uint32_t, Analysis> analyses_;
+    std::set<uint32_t> never_;  // of those, the ones that do not come back
     bool complete_ = false;  // every function that can be found is in analyses_, and settled
 
     void remember();

@@ -106,6 +106,10 @@ may point to themselves and to each other.
 Mark a word that an interrupt handler changes as `volatile`. Without it, a loop
 that waits for one is taken to be endless, and what follows it is left out.
 
+Functions that never return, such as the handler of a failed assertion, are found
+from the code of all of them together, and what stands behind a call of one is not
+part of the caller. There is nothing to annotate for that.
+
 A prototype can start with the name of a calling convention, where a compiler's
 run-time library has its own: `library float subtract(float a, float b)`.
 

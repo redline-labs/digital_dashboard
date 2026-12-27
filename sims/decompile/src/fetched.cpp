@@ -5,6 +5,28 @@
 
 namespace sim::decompile {
 
+namespace {
+std::optional<Fetched::Turn> turn_of(const pcode::Op& op, uint32_t at) {
+    using Kind = Fetched::Turn::Kind;
+    using pcode::OpCode;
+    const pcode::Varnode& to = op.in[0];
+    if (op.code == OpCode::Branch || op.code == OpCode::CBranch) {
+        const bool inside = to.space != pcode::Space::Ram;
+        return Fetched::Turn{at, inside ? Kind::Skip : Kind::Jump, inside ? at + to.offset : to.offset,
+                             op.code == OpCode::CBranch};
+    }
+    if (op.code == OpCode::Call) {
+        return Fetched::Turn{at, Kind::Call, to.offset, false};
+    }
+    if (op.code == OpCode::CallInd || op.code == OpCode::BranchInd || op.code == OpCode::Return) {
+        return Fetched::Turn{at, op.code == OpCode::CallInd     ? Kind::CallPointer
+                                 : op.code == OpCode::BranchInd ? Kind::JumpPointer
+                                                                : Kind::Return, 0, false};
+    }
+    return std::nullopt;
+}
+}  // namespace
+
 Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched::Bytes& stack, int32_t pushed_by_call) {
     using pcode::OpCode;
     using pcode::Space;
@@ -28,6 +50,9 @@ Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched
     };
     bool skips = false;  // part of itself, on a condition
     for (const pcode::Op& op : meaning.ops()) {
+        if (const auto turn = turn_of(op, uint32_t(&op - meaning.ops().data()))) {
+            out.turns.push_back(*turn);
+        }
         const bool to_a_place = op.code == OpCode::Branch || op.code == OpCode::CBranch || op.code == OpCode::Call;
         for (size_t k = to_a_place ? 1 : 0; k < op.inputs; k++) {
             if (op.in.at(k).space == Space::Ram) {
@@ -105,6 +130,141 @@ Fetched fetched_from(uint32_t length, const pcode::Block& meaning, const Fetched
         }
     }
     return out;
+}
+
+namespace {
+class FlowOf {
+   public:
+    FlowOf(const Code& code, const std::map<uint32_t, std::vector<uint32_t>>& tables,
+           const std::map<uint32_t, uint32_t>& through)
+        : code_(code), tables_(tables), through_(through) {}
+
+    Flow from(uint32_t entry) {
+        Flow out;
+        out.start = step(entry, 0);
+        while (!pending_.empty()) {
+            const auto [at, turn, k] = pending_.back();
+            pending_.pop_back();
+            const uint32_t behind = turn->at + 1;
+            switch (turn->kind) {
+                case Fetched::Turn::Kind::Skip:
+                    set(k, 0, step(at, turn->to), step(at, behind));
+                    break;
+                case Fetched::Turn::Kind::Jump:
+                    set(k, 0, step(turn->to, 0), step(at, behind));
+                    break;
+                case Fetched::Turn::Kind::Call:
+                    set(k, turn->to, step(at, behind));
+                    break;
+                case Fetched::Turn::Kind::CallPointer:
+                    set(k, through_.at(at), step(at, behind));
+                    break;
+                case Fetched::Turn::Kind::JumpPointer: {
+                    uint32_t last = k;
+                    for (const uint32_t to : tables_.at(at)) {
+                        const uint32_t more = add();
+                        set(last, 0, step(to, 0), more);
+                        last = more;
+                    }
+                    break;
+                }
+                case Fetched::Turn::Kind::Return: break;  // is no step
+            }
+        }
+        out.steps = std::move(steps_);
+        std::set<uint32_t> calls;
+        for (const Flow::Step& s : out.steps) {
+            calls.insert(s.call);
+        }
+        calls.erase(0);
+        const bool may = comes_back(out);
+        if (!may || comes_back(out, calls)) {
+            return {.start = may ? Flow::kEnd : Flow::kNowhere, .steps = {}};
+        }
+        return out;
+    }
+
+   private:
+    uint32_t add() {
+        steps_.emplace_back();
+        return uint32_t(steps_.size() - 1);
+    }
+    void set(uint32_t k, uint32_t call, uint32_t next, uint32_t other = Flow::kNowhere) {
+        steps_[k] = {call, next, other};
+    }
+    // The first that is come to from an operation of an instruction
+    uint32_t step(uint32_t at, uint32_t operation) {
+        for (size_t moves = 0; moves < 4 * code_.size() + 16; moves++) {
+            const auto in = code_.find(at);
+            if (in == code_.end() || in->second.unknown) {
+                return Flow::kEnd;  // for all that is known
+            }
+            const auto turn = std::ranges::lower_bound(in->second.turns, operation, {}, &Fetched::Turn::at);
+            if (turn == in->second.turns.end()) {
+                at += in->second.length;
+                operation = 0;
+                continue;
+            }
+            using Kind = Fetched::Turn::Kind;
+            if (turn->kind == Kind::Return || (turn->kind == Kind::JumpPointer && !tables_.contains(at))) {
+                return Flow::kEnd;
+            }
+            if (turn->kind == Kind::CallPointer && !through_.contains(at)) {
+                operation = turn->at + 1;
+            } else if (turn->kind == Kind::Skip && !turn->maybe) {
+                operation = turn->to;
+            } else if (turn->kind == Kind::Jump && !turn->maybe) {
+                at = turn->to;
+                operation = 0;
+            } else {
+                const auto [known, is_new] = by_place_.try_emplace({at, turn->at}, uint32_t(steps_.size()));
+                if (is_new) {
+                    pending_.push_back({at, &*turn, add()});
+                }
+                return known->second;
+            }
+        }
+        return Flow::kNowhere;  // round and round
+    }
+
+    struct Pending {
+        uint32_t at;
+        const Fetched::Turn* turn;
+        uint32_t step;
+    };
+    const Code& code_;
+    const std::map<uint32_t, std::vector<uint32_t>>& tables_;
+    const std::map<uint32_t, uint32_t>& through_;
+    std::vector<Flow::Step> steps_;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> by_place_;
+    std::vector<Pending> pending_;
+};
+}  // namespace
+
+Flow flow_of(const Code& code, uint32_t entry, const std::map<uint32_t, std::vector<uint32_t>>& tables,
+             const std::map<uint32_t, uint32_t>& through) {
+    return FlowOf(code, tables, through).from(entry);
+}
+
+bool comes_back(const Flow& flow, const std::set<uint32_t>& never) {
+    std::vector<char> seen(flow.steps.size());
+    std::vector<uint32_t> pending{flow.start};
+    while (!pending.empty()) {
+        const uint32_t k = pending.back();
+        pending.pop_back();
+        if (k == Flow::kEnd) {
+            return true;
+        }
+        if (k == Flow::kNowhere || std::exchange(seen[k], 1) != 0) {
+            continue;
+        }
+        const Flow::Step& s = flow.steps[k];
+        if (s.call == 0 || !never.contains(s.call)) {
+            pending.push_back(s.next);
+            pending.push_back(s.other);
+        }
+    }
+    return false;
 }
 
 }  // namespace sim::decompile

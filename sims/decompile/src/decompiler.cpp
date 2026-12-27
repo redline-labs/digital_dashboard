@@ -425,6 +425,7 @@ class Translator : public ghidra::Translate {
             Fetched& unknown = fetched[uint32_t(at.getOffset())] = {};
             unknown.length = in.length;
             unknown.goes_on = false;
+            unknown.unknown = true;
             throw ghidra::UnimplError("not described: " + in.text, ghidra::int4(in.length));
         }
         if (const auto ops = in.meaning->ops(); !ops.empty() && ops.back().code == pcode::OpCode::Branch) {
@@ -436,11 +437,13 @@ class Translator : public ghidra::Translate {
                 tails.emplace(uint32_t(at.getOffset()), uint32_t(to_there.offset));
             }
         }
+        std::optional<pcode::Block> into_next;
         if (const uint32_t next = uint32_t(at.getOffset()) + in.length;
             next != within && functions->contains(next) && goes_to(*in.meaning, next)) {
             const bool ends = ends_with_a_call(*in.meaning) && !returning.contains(uint32_t(at.getOffset())) &&
                               !returning.contains(uint32_t(in.meaning->ops().back().in[0].offset));
-            in.meaning = stopped_before(*in.meaning, next, ends);
+            into_next = stopped_before(*in.meaning, next, false);
+            in.meaning = ends ? stopped_before(*in.meaning, next, ends) : *into_next;
             if (!ends) {
                 tails.emplace(uint32_t(at.getOffset()), next);
             }
@@ -448,9 +451,14 @@ class Translator : public ghidra::Translate {
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
         ghidra::AddrSpace* const registers = getSpaceByName(kRegister);
         const ghidra::VarnodeData& stack = getRegister(str(program_.language().stack_pointer));
-        fetched[uint32_t(at.getOffset())] = fetched_from(
-            in.length, *in.meaning, {uint32_t(stack.offset), uint32_t(stack.offset) + stack.size - 1},
-            program_.language().conventions.front().pushed_by_call);
+        const auto of = [&](const pcode::Block& meaning) {
+            return fetched_from(in.length, meaning, {uint32_t(stack.offset), uint32_t(stack.offset) + stack.size - 1},
+                                program_.language().conventions.front().pushed_by_call);
+        };
+        Fetched& kept = fetched[uint32_t(at.getOffset())] = of(*in.meaning);
+        if (into_next) {
+            kept.turns = of(*into_next).turns;  // whether it ends there is for whoever knows what it calls
+        }
         emit(*in.meaning, to, at, getConstantSpace(), ram, [&](const pcode::Varnode& v) {
             switch (v.space) {
                 case pcode::Space::Const: return in_space(getConstantSpace(), v.offset, v.size);
@@ -807,6 +815,79 @@ class StartAgain : public ghidra::Action {
     int known_ = 0;
 };
 
+// Notes what memory the code goes to, before Ghidra takes away what comes to nothing: what is declared there can matter
+// all the same.
+class GoesTo : public ghidra::Action {
+   public:
+    explicit GoesTo(std::set<uint32_t>& places) : Action(0, "goesto", kGroup), places_(places) {}
+    Action* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new GoesTo(places_) : nullptr;
+    }
+    ghidra::int4 apply(ghidra::Funcdata& f) override {
+        ghidra::AddrSpace* const ram = f.getArch()->getDefaultCodeSpace();
+        for (auto it = f.beginLoc(ram); it != f.endLoc() && (*it)->getSpace() == ram; ++it) {
+            places_.insert(uint32_t((*it)->getOffset()));
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "base";
+
+    std::set<uint32_t>& places_;
+};
+
+// A call through a constant has that in a register that an argument could be in. Where nothing says what the function
+// takes, that is no reason to think that it takes its own address.
+class NotItsOwnAddress : public ghidra::Action {
+   public:
+    NotItsOwnAddress(const Code& code, Program& program)
+        : Action(0, "notitsownaddress", kGroup), code_(code), program_(program) {}
+    Action* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new NotItsOwnAddress(code_, program_) : nullptr;
+    }
+    ghidra::int4 apply(ghidra::Funcdata& f) override {
+        for (int k = 0; k < f.numCalls(); k++) {
+            ghidra::FuncCallSpecs& call = *f.getCallSpecs(k);
+            const ghidra::PcodeOp& op = *call.getOp();
+            const auto in = code_.find(uint32_t(op.getAddr().getOffset()));
+            if (!call.isInputActive() || in == code_.end() || !in->second.calls_a_pointer) {
+                continue;
+            }
+            const auto to = constant(*op.getIn(0));
+            const uint32_t entry = uint32_t(call.getEntryAddress().getOffset());
+            ghidra::ParamActive& trials = *call.getActiveInput();
+            for (int n = 0; n < trials.getNumTrials(); n++) {
+                ghidra::ParamTrial& trial = trials.getTrial(n);
+                if (trial.getSlot() >= op.numInput()) {
+                    continue;
+                }
+                const auto value = constant(*op.getIn(trial.getSlot()));
+                // (a pointer may have one bit more than the address)
+                if (value && (value == to || (op.code() == ghidra::CPUI_CALL && *value - entry < 2 &&
+                                              program_.code_at(*value) == entry))) {
+                    trial.markNoUse();
+                }
+            }
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "protorecovery";
+
+    static std::optional<uint32_t> constant(const ghidra::Varnode& v) {
+        const ghidra::Varnode* from = &v;
+        while (from->isWritten() && from->getDef()->code() == ghidra::CPUI_COPY) {
+            from = from->getDef()->getIn(0);
+        }
+        return from->isConstant() ? std::optional(uint32_t(from->getOffset())) : std::nullopt;
+    }
+
+    const Code& code_;
+    Program& program_;
+};
+
 // Two of Ghidra's rules can go on for ever: one makes a pointer into a variable of a sum, the other undoes it. After
 // many more rounds than any function takes (35, of 2,500), the one that undoes is told to stop.
 class NotForEver : public ghidra::Action {
@@ -1048,6 +1129,7 @@ class Machine : public ghidra::Architecture {
     Code& fetched() { return translator().fetched; }
     int pointer_size() const { return program_.language().pointer_size; }
     TableBases::Found unnamed_tables;
+    std::set<uint32_t> goes_to;
 
     // The analyses there are: for the C, and what Ghidra does to find where a jump goes, without prototypes and types.
     static constexpr const char* kAll = "decompile";
@@ -1119,7 +1201,9 @@ class Machine : public ghidra::Architecture {
         auto& actions = actions_of(group);
         const auto heritage = actions.insert(std::ranges::find(actions, "heritage", &ghidra::Action::getName),
                                              new UnreadPairs) + 1;
-        actions.insert(heritage + 1, new StartAgain);
+        actions.insert(actions.insert(heritage + 1, new StartAgain), new GoesTo(goes_to));
+        actions.insert(std::ranges::find(actions, "activeparam", &ghidra::Action::getName),
+                       new NotItsOwnAddress(fetched(), program_));
         allacts.resetDefaults();
         // (not under its own name: Ghidra goes through that one in the middle of this)
         allacts.cloneGroup("jumptable", kFlow);
@@ -1332,10 +1416,26 @@ bool says_nothing(std::string_view warning) {
            warning.starts_with("WARNING: Restarted to delay deadcode elimination");
 }
 
-// One that stops for another reason than that a call does not return may well.
-bool returns(const ghidra::Funcdata& f) {
-    return std::any_of(f.beginOp(ghidra::CPUI_RETURN), f.endOp(ghidra::CPUI_RETURN),
-                       [](const ghidra::PcodeOp* op) { return op->getHaltType() != ghidra::PcodeOp::noreturn; });
+Flow flow_of(ghidra::Funcdata& f, const Code& code, uint32_t entry, const std::set<Reference>& references) {
+    std::map<uint32_t, std::vector<uint32_t>> tables;
+    for (int k = 0; k < f.numJumpTables(); k++) {
+        const ghidra::JumpTable& table = *f.getJumpTable(k);
+        auto& to = tables[uint32_t(table.getOpAddress().getOffset())];
+        for (int n = 0; n < table.numEntries(); n++) {
+            to.push_back(uint32_t(table.getAddressByIndex(n).getOffset()));
+        }
+    }
+    std::map<uint32_t, uint32_t> through;
+    std::set<uint32_t> several;
+    for (const Reference& r : references) {
+        const auto in = code.find(r.from);
+        if (r.kind == Reference::Kind::Call && in != code.end() && in->second.calls_a_pointer &&
+            in->second.calls_to != r.to && !through.emplace(r.from, r.to).second) {
+            several.insert(r.from);
+        }
+    }
+    std::erase_if(through, [&](const auto& call) { return several.contains(call.first); });
+    return flow_of(code, entry, tables, through);
 }
 
 // The function's code, and what its instructions say of where it goes.
@@ -2042,6 +2142,7 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
         m.translator().tails.clear();
         m.translator().within = address;
         m.unnamed_tables.clear();
+        m.goes_to.clear();
         impl_->analyse(f, extent == Extent::Calls ? Machine::kFlow : Machine::kAll);
         std::set<Reference> references = impl_->called_through_constants(f);
         if (extent == Extent::Calls) {
@@ -2050,6 +2151,7 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
                 add_call(*f.getCallSpecs(k), references);
             }
             add_code(m.fetched(), m.translator().tails, references, out);
+            out.flow = flow_of(f, m.fetched(), address, references);
             std::erase_if(references, [](const Reference& r) { return r.kind != Reference::Kind::Call; });
             out.references.assign(references.begin(), references.end());
             if (!references.empty()) {
@@ -2072,9 +2174,8 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
         impl_->name_locals(f, address, out);
         out.parameters = impl_->parameters(f.getFuncProto());
         out.kept = impl_->kept();
-        out.returns = returns(f);
 
-        std::set<uint32_t> constants;
+        std::set<uint32_t> constants = m.goes_to;
         Places places;
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
             add_references(f, **it, m.getDefaultCodeSpace(), places, references);
@@ -2087,6 +2188,7 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
         }
         out.constants.assign(constants.begin(), constants.end());
         add_code(m.fetched(), m.translator().tails, references, out);
+        out.flow = flow_of(f, m.fetched(), address, references);
         by_instruction(m.fetched(), references);
         out.references.assign(references.begin(), references.end());
         for (auto it = m.commentdb->beginComment(f.getAddress()); it != m.commentdb->endComment(f.getAddress()); ++it) {

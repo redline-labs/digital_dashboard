@@ -60,6 +60,8 @@ constexpr uint32_t kChecks = 0xC0'1200;   // by nothing that is known; it ends w
 constexpr uint32_t kAfter = 0xC0'1204;    // likewise, and right behind it
 constexpr uint32_t kRunsOn = 0xC0'1210;   // likewise; it ends with a call that does come back
 constexpr uint32_t kInto = 0xC0'1214;     // likewise, and right behind that
+constexpr uint32_t kUpper = 0xC0'1220;    // by the next, and calls the one between
+constexpr uint32_t kUppermost = 0xC0'1230;  // by nothing that is known
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
     {kStops, {0x022D, 0xC0DA, 0x11F0, 0xFF0D}},  // JMPR cc_Z, +2; CALLS fails; JMPR to itself
     {kFails, {0xC0DA, 0x11E0, 0x00DB}},          // CALLS stops; RETS
@@ -67,6 +69,8 @@ const std::map<uint32_t, std::vector<uint16_t>> kCode{
     {kAfter, {0x54E0, 0x00DB}},                  // MOV R4, #5; RETS
     {kRunsOn, {0xC0DA, 0x11C0}},                 // CALLS twice
     {kInto, {0x54E0, 0x00DB}},
+    {kUpper, {0xC0DA, 0x1150, 0x00DB}},
+    {kUppermost, {0xC0DA, 0x1220, 0x00DB}},
     {kGives, {0xC0DA, 0x10E0, 0x00DB}},         // CALLS through; RETS
     {kBoth, {0xC0DA, 0x11C0, 0xC0FA, 0x11C0}},  // CALLS twice; JMPS twice
     {kTwice, {0xF8F6, 0x8866, 0x00DB}},         // MOV 8866h, R8; RETS
@@ -295,14 +299,23 @@ TEST(a_function_that_one_calls_and_jumps_to) {
     CHECK_EQ(s("function", {{"at", "C011C0"}})["called_by"].size(), 1U);
 }
 
-// Where one ends with a call and another starts, it goes on in that only if what it calls is known to come back. What
-// is only not known not to, as one in a circle that was looked at before the rest of it, is not enough.
+// Where one ends with a call and another starts, it goes on in that only if what it calls comes back.
 TEST(a_call_right_before_another_function) {
     const Scratch scratch;
     Session s(scratch.directory / "a.db", {kChecks, kAfter, kRunsOn, kInto});
     says(s.c("C01210"), "func_0x00c01214(");
     says(s.c("C01200"), "func_0x00c011f0(");
+    says(s.c("C01200"), "does not return");  // it is in a circle, and none of it does
+    silent(s.c("C01210"), "does not return");
     silent(s.c("C01200"), "func_0x00c01204(");
+}
+
+TEST(one_comes_back_if_all_do_that_it_leads_to) {
+    const Scratch scratch;
+    Session s(scratch.directory / "a.db", {kUppermost});
+    says(s.c("C01230"), "func_0x00c01220(");
+    silent(s.c("C01230"), "does not return");
+    silent(s.c("C01220"), "does not return");
 }
 
 TEST(what_a_register_holds_after_a_call) {

@@ -94,6 +94,24 @@ struct Local {
     std::vector<Holder> holders;
 };
 
+// The ways through a function, as far as they are calls: whether it comes back depends on whether those do.
+struct Flow {
+    static constexpr uint32_t kEnd = 0xFFFFFFFF;      // it comes back
+    static constexpr uint32_t kNowhere = 0xFFFFFFFE;  // it goes on for ever
+    struct Step {
+        uint32_t call = 0;  // none
+        // Steps, after that; either of them, where there are two
+        uint32_t next = kNowhere;
+        uint32_t other = kNowhere;
+        bool operator==(const Step&) const = default;
+    };
+    uint32_t start = kEnd;
+    std::vector<Step> steps;  // none if it does not depend on them
+    bool operator==(const Flow&) const = default;
+};
+// If those in `never` do not.
+bool comes_back(const Flow& flow, const std::set<uint32_t>& never = {});
+
 struct Function {
     std::string c;
     std::vector<Local> locals;
@@ -104,11 +122,12 @@ struct Function {
     // Registers that a call may change by the convention, and that no instruction here does (the calls' own are not looked
     // at). Empty if it calls through a pointer.
     std::vector<std::string> kept;
-    bool returns = true;                 // false: no way through it ends (not looked at for Extent::Calls)
+    Flow flow;
     std::vector<std::string> warnings;   // the decompiler's own
     std::vector<uint32_t> jumps;         // where its code jumps to, but for those to expect_functions
     std::vector<uint32_t> tails;         // what it is said to call for no more than a jump to one of expect_functions
-    // Numbers as wide as a pointer, each once: one is an address after all if something is declared there.
+    // Numbers as wide as a pointer, each once: one is an address after all if something is declared there. And where
+    // the code goes in memory, even if nothing comes of it.
     std::vector<uint32_t> constants;
     std::vector<std::string> not_found;  // places given to name_local that are not there now
 };

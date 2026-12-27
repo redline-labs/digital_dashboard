@@ -379,7 +379,9 @@ void Study::outdate(const Changes& changes, std::vector<decompile::Range> places
         // (of one that is not settled, not all that it refers to is known)
         if (a.state != Analysis::State::Settled || changes.volatiles || changes.functions.contains(address) ||
             changes.prototypes.contains(address) || std::ranges::any_of(a.constants, changed) ||
-            std::ranges::any_of(a.references, [&](const Reference& r) { return changed(r.to) || of_code(r); })) {
+            std::ranges::any_of(a.references, [&](const Reference& r) { return changed(r.to) || of_code(r); }) ||
+            // (it was told of these too, though what called them may have turned out to be unreachable)
+            std::ranges::any_of(a.calls, [&](uint32_t to) { return changes.prototypes.contains(to); })) {
             a.state = Analysis::State::Stale;
         }
     }
@@ -506,7 +508,6 @@ decompile::Callee Study::told_of(uint32_t address, const Analysis& a) const {
         }
         out.kept = a.kept;
     }
-    out.returns = a.returns;
     return out;
 }
 
@@ -528,6 +529,9 @@ std::vector<decompile::Callee> Study::known_of(const std::vector<uint32_t>& call
         const bool is_given = std::ranges::binary_search(given, to);
         out.push_back(is_given ? told_of(to, analyses_.at(to)) : decompile::Callee{.address = to});
         out.back().called_from = std::move(from[to]);
+        if (analyses_.contains(to)) {
+            out.back().returns = !never_.contains(to);
+        }
     }
     return out;
 }
@@ -566,15 +570,7 @@ Analysis Study::analysis_of(decompile::Decompiler& decompiler, const decompile::
         a.not_found = std::move(f.not_found);
         a.parameters = std::move(f.parameters);
         a.kept = std::move(f.kept);
-        // (with one that is not known yet, it may be that which never comes back)
-        if (!f.returns) {
-            a.returns = false;
-        } else if (std::ranges::all_of(a.calls, [&](uint32_t to) {
-                       const auto c = std::ranges::find(callees, to, &decompile::Callee::address);
-                       return c != callees.end() && c->returns;
-                   })) {
-            a.returns = true;
-        }
+        a.flow = std::move(f.flow);
         std::ranges::copy_if(a.references, std::back_inserter(a.calls_at),
                              [](const Reference& r) { return r.kind == Reference::Kind::Call; });
         for (const uint32_t to : a.calls) {
@@ -641,6 +637,8 @@ void Study::analyse_all() {
     if (functions_->empty()) {
         expect_functions(given);  // so that the first look already stops where another function is
     }
+    std::set<uint32_t> before;
+    std::ranges::copy(analyses_ | std::views::keys, std::inserter(before, before.end()));
     std::set<uint32_t> pending = given;
     std::set<uint32_t> seen;
     while (!pending.empty()) {
@@ -694,8 +692,11 @@ void Study::analyse_all() {
             continue;
         }
         // One that is only jumped to now is no function, and says itself that it is one: all over again.
-        if (std::ranges::any_of(called_, [&, now = called_from(given)](uint32_t at) {
-                return seen.contains(at) && !now.contains(at);
+        // So may one be that a function which is gone led to.
+        const std::set<uint32_t> now = called_from(given);
+        const auto no_function = [&](uint32_t at) { return seen.contains(at) && !now.contains(at); };
+        if (std::ranges::any_of(called_, no_function) || std::ranges::any_of(before, [&](uint32_t at) {
+                return !seen.contains(at) && std::ranges::any_of(analyses_.at(at).calls, no_function);
             })) {
             analyses_.clear();
             called_.clear();
@@ -732,11 +733,39 @@ void Study::analyse_all() {
     }
     std::erase_if(analyses_, [&](const auto& entry) { return !seen.contains(entry.first); });
     called_ = called_from(given);
+    find_those_that_never_return();
     settle();
     workers_.reset();
     complete_ = true;
     spent_ += std::chrono::steady_clock::now() - begun;
     keep();
+}
+
+// All at once: each may depend on what it calls, in circles. None returns until a way through it is found on which all
+// calls do.
+void Study::find_those_that_never_return() {
+    never_.clear();
+    std::map<uint32_t, std::vector<uint32_t>> callers;
+    std::vector<uint32_t> pending;
+    for (const auto& [address, a] : analyses_) {
+        if (a.flow.start == decompile::Flow::kEnd) {
+            continue;
+        }
+        never_.insert(address);
+        pending.push_back(address);
+        for (const decompile::Flow::Step& step : a.flow.steps) {
+            callers[step.call].push_back(address);
+        }
+    }
+    while (!pending.empty()) {
+        const uint32_t address = pending.back();
+        pending.pop_back();
+        if (never_.contains(address) && comes_back(analyses_.at(address).flow, never_)) {
+            never_.erase(address);
+            const std::vector<uint32_t>& by = callers[address];
+            pending.insert(pending.end(), by.begin(), by.end());
+        }
+    }
 }
 
 // Those that are called before those that call them. Where functions call each other in a ring, it starts at the lowest
@@ -778,6 +807,7 @@ void Study::settle() {
         analyses.push_back(&analyses_.at(address));
     }
     std::vector<std::vector<uint32_t>> given(order.size());  // of its calls, those before it
+    std::vector<std::vector<uint32_t>> never(order.size());
     std::vector<std::vector<size_t>> callers(order.size());  // that are given it
     std::set<size_t> next;
     for (size_t k = 0; k < order.size(); k++) {
@@ -787,7 +817,10 @@ void Study::settle() {
                 callers[it->second].push_back(k);
             }
         }
-        if (analyses[k]->state != Analysis::State::Settled || analyses[k]->given != given[k]) {
+        std::ranges::copy_if(analyses[k]->calls, std::back_inserter(never[k]),
+                             [this](uint32_t to) { return never_.contains(to); });
+        if (analyses[k]->state != Analysis::State::Settled || analyses[k]->given != given[k] ||
+            analyses[k]->never != never[k]) {
             next.insert(k);
         }
     }
@@ -818,6 +851,7 @@ void Study::settle() {
                 settled.leads_to = std::move(a.leads_to);
                 settled.calls_at = std::move(a.calls_at);
                 settled.jumps = std::move(a.jumps);
+                settled.flow = std::move(a.flow);  // with all its calls coming back
                 settled.whole = settled.calls.empty();
                 a = std::move(settled);
             }
@@ -825,6 +859,7 @@ void Study::settle() {
                 std::erase_if(a.kept, [&](const std::string& name) { return !std::ranges::contains(c.kept, name); });
             }
             a.given = given[round[k]];
+            a.never = never[round[k]];
             a.told.reset();
             a.state = Analysis::State::Settled;
             differs[k] = told_of(address, a) != before;

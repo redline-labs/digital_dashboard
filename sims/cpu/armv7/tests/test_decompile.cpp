@@ -243,6 +243,25 @@ TEST(a_call_through_a_constant) {
     CHECK(std::ranges::none_of(f.references, [](const auto& r) { return r.kind == Kind::Call; }));
 }
 
+TEST(a_call_through_a_constant_is_not_given_it) {
+    // push {r4, lr}; mov r0, #5; mov r1, #6; mov r2, #7; movw r3, #0x0800 (or 801); movt r3, #1; blx r3; pop {r4, pc}
+    for (const uint32_t movw : {0xE3003800u, 0xE3003801u}) {
+        const Code code{0xE92D4010, 0xE3A00005, 0xE3A01006, 0xE3A02007, movw, 0xE3403001, 0xE12FFF33, 0xE8BD8010};
+        const uint32_t there = movw == 0xE3003800 ? kArmReturn : kThumbReturn;
+        says(function_of(kArm, code, {}, there).c, "func_0x00010800(5,6,7);");
+        armv7::Program program = program_of(code, there);
+        const decompile::Callee called{.address = kOther, .called_from = {kAt + 24}};
+        says(decompile::Decompiler(program).decompile(kArm, {called}).c, "func_0x00010800(5,6,7);");
+    }
+    // One that is said to take it does: void g(int32_t, int32_t, int32_t, void *)
+    says(c_of(kArm, {0xE92D4010, 0xE3A00005, 0xE3A01006, 0xE3A02007, 0xE3003800, 0xE3403001, 0xE12FFF33, 0xE8BD8010},
+              is("void f(void)", "void g(int32_t a, int32_t b, int32_t c, void *d)")),
+         "g(5,6,7,g);");
+    // Nor is one that is given it by a call that needs no pointer mistaken: ...; movw r3, #0x0800; movt r3, #1; bl g
+    says(c_of(kArm, {0xE92D4010, 0xE3A00005, 0xE3A01006, 0xE3A02007, 0xE3003800, 0xE3403001, 0xEB0001F8, 0xE8BD8010}),
+         "func_0x00010800(5,6,7,");
+}
+
 TEST(a_call_at_the_end_is_a_jump) {
     // movw r3, #0x0801; movs r0, #5; movt r3, #1; bx r3
     const decompile::Function far = function_of(kThumb, {0x0301F640, 0xF2C02005, 0x47180301}, {}, kThumbReturn);
@@ -322,7 +341,7 @@ TEST(a_call_that_does_not_return) {
     const decompile::Function into = function_of(kArm, code);
     says(into.c, "return7;");
     CHECK_EQ(last(into), kNext + 7);
-    CHECK(into.returns);
+    CHECK(comes_back(into.flow));
 
     // It is not this one's code where it is known to be another's.
     const decompile::Function before = function_of(kArm, code, kKnown({kAt, kNext, kOther}));
@@ -335,15 +354,15 @@ TEST(a_call_that_does_not_return) {
     decompile::Decompiler with_next(both);
     kKnown({kAt, kNext, kOther})(with_next);
     const decompile::Function on = with_next.decompile(kArm, {{.address = kOther, .returns = true}});
-    CHECK(on.tails == std::vector{kNext} && on.returns);
+    CHECK(on.tails == std::vector{kNext} && comes_back(on.flow));
     CHECK_EQ(last(on), kNext - 1);
     CHECK(with_next.decompile(kArm, {{.address = kOther}}).tails.empty());  // and it is forgotten again
     // Likewise through a pointer: push {r4, lr}; movw r3, #0x0800; movt r3, #1; blx r3; and another function: bx lr
     armv7::Program by_pointer = program_of({0xE92D4010, 0xE3003800, 0xE3403001, 0xE12FFF33, kArmReturn});
     decompile::Decompiler through(by_pointer);
     kKnown({kAt, kNext, kOther})(through);
-    const decompile::Callee comes_back{.address = kOther, .returns = true, .called_from = {kAt + 12}};
-    CHECK(through.decompile(kArm, {comes_back}).tails == std::vector{kNext});
+    const decompile::Callee known{.address = kOther, .returns = true, .called_from = {kAt + 12}};
+    CHECK(through.decompile(kArm, {known}).tails == std::vector{kNext});
     CHECK(through.decompile(kArm, {{.address = kOther, .called_from = {kAt + 12}}}).tails.empty());
 
     // Nor where the one that is called is known not to return.
@@ -353,24 +372,66 @@ TEST(a_call_that_does_not_return) {
     const decompile::Function told = decompiler.decompile(kArm, {{.address = kOther, .returns = false}});
     does_not_say(told.c, "7");
     CHECK_EQ(last(told), kNext - 1);
-    CHECK(told.warnings.empty() && told.returns);  // (the other way through it)
+    CHECK(told.warnings.empty() && comes_back(told.flow, {kOther}));  // (the other way through it)
     CHECK_EQ(decompiler.decompile(kArm).c, alone);  // and it is forgotten again
 
     // One that does nothing but call it, or go on for ever, does not return either.
     armv7::Program stops = program_of({0xE92D4010, 0xEB0001FD, 0xE3A00007});
-    CHECK(!decompile::Decompiler(stops).decompile(kArm, {{.address = kOther, .returns = false}}).returns);
+    const decompile::Flow flow = decompile::Decompiler(stops).decompile(kArm).flow;
+    CHECK(!comes_back(flow, {kOther}) && comes_back(flow));
     armv7::Program loops = program_of({0xEAFFFFFE});
-    CHECK(!decompile::Decompiler(loops).decompile(kArm).returns);
+    CHECK(!comes_back(decompile::Decompiler(loops).decompile(kArm).flow));
     armv7::Program unknown = program_of({0xE3A00007, 0xFFFFFFFF});  // it may go on behind what is no instruction
-    CHECK(decompile::Decompiler(unknown).decompile(kArm).returns);
+    CHECK(comes_back(decompile::Decompiler(unknown).decompile(kArm).flow));
+}
+
+TEST(whether_it_comes_back) {
+    const auto back = [](const Code& code, const std::set<uint32_t>& never, const Declare& setup = {}) {
+        armv7::Program program = program_of(code);
+        decompile::Decompiler decompiler(program);
+        if (setup) {
+            setup(decompiler);
+        }
+        for (const auto extent : {decompile::Decompiler::Extent::Calls, decompile::Decompiler::Extent::All}) {
+            const decompile::Flow flow = decompiler.decompile(kArm, {}, extent).flow;
+            CHECK(comes_back(flow));
+            CHECK_EQ(comes_back(flow, never), comes_back(decompiler.decompile(kArm).flow, never));
+        }
+        return comes_back(decompiler.decompile(kArm).flow, never);
+    };
+    // push {r4, lr}; bl g (or blne g); pop {r4, pc}
+    CHECK(!back({0xE92D4010, 0xEB0001FD, 0xE8BD8010}, {kOther}));
+    CHECK(back({0xE92D4010, 0xEB0001FD, 0xE8BD8010}, {kOther + 4}));
+    CHECK(back({0xE92D4010, 0x1B0001FD, 0xE8BD8010}, {kOther}));
+    CHECK(back({0xE92D4010, 0x0B0001FD, 0xE8BD8010}, {kOther}));
+    // the same through a pointer: movw r3, #0x0800; movt r3, #1; blx r3
+    CHECK(!back({0xE92D4010, 0xE3003800, 0xE3403001, 0xE12FFF33, 0xE8BD8010}, {kOther}));
+    // through one that is g or h (cmp r0, #0; movw r3, #0x0800; movweq r3, #0x0804; movt r3, #1): it may be either
+    CHECK(back({0xE92D4010, 0xE3500000, 0xE3003800, 0x03003804, 0xE3403001, 0xE12FFF33, 0xE8BD8010}, {kOther}));
+    // one of two in a row: cmp r0, #0; beq 1f; bl g; 1: bl h; pop {r4, pc}
+    const Code two{0xE92D4010, 0xE3500000, 0x0A000000, 0xEB0001FB, 0xEB0001FB, 0xE8BD8010};
+    CHECK(back(two, {kOther}));
+    CHECK(!back(two, {kOther + 4}));
+    // a call at the end, of another function or into the next: mov r0, #1; b g; and push {r4, lr}; bl g; and another
+    CHECK(!back({0xE3A00001, 0xEA0001FD}, {kOther}, kKnown({kAt, kOther})));
+    const Declare next = kKnown({kAt, kAt + 8, kOther});
+    CHECK(!back({0xE92D4010, 0xEB0001FD, kArmReturn}, {kOther}, next));
+    CHECK(!back({0xE92D4010, 0xEB0001FD, kArmReturn}, {kAt + 8}, next));
+    CHECK(back({0xE92D4010, 0xEB0001FD, kArmReturn}, {}, next));
+    // calls_that_only_a_table_leads_to, both ways of it that have none (3f) gone: b 3f is b itself
+    const Code table{0xE92D4010, 0xE3500001, 0x979FF100, 0xEAFFFFFE, 0x00010018, 0x00010020,
+                     0xEB0001F8, 0xE8BD8010, 0xE3A00007, 0xEB0001F6, 0xE8BD8010};
+    CHECK(!back(table, {kOther, kOther + 4}));
+    CHECK(back(table, {kOther}));
+    CHECK(back(table, {kOther + 4}));
 }
 
 TEST(what_a_compiler_puts_where_nothing_may_come) {
     // cmp r0, #0; ldrne r0, [r0]; bxne lr; udf #0
     const decompile::Function f = function_of(kArm, {0xE3500000, 0x15900000, 0x112FFF1E, 0xE7F000F0});
     says(f.c, "do{trap(0);}while(true);");
-    CHECK(f.warnings.empty() && f.returns);
-    CHECK(!function_of(kArm, {0xE7F000F0}).returns);
+    CHECK(f.warnings.empty() && comes_back(f.flow));
+    CHECK(!comes_back(function_of(kArm, {0xE7F000F0}).flow));
 }
 
 TEST(code_that_runs_into_another_function) {

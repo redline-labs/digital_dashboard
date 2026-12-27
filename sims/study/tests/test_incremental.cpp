@@ -99,7 +99,8 @@ std::vector<uint8_t> random_program(Dice& dice) {
                 case 2: put(0xE5900000 | r << 16 | r << 12 | 4 * dice.below(3)); break;  // ldr r, [r, #]
                 case 3: set(r, dice.one_in(2) ? dice.of(kPlaces) : function_at(dice.below(kFunctions))); break;
                 case 4: put(0xE1A04000 | r); break;  // mov r4, r
-                default: branch(0xEB000000, function_at(dice.below(kFunctions))); break;
+                // bl, or bleq: those that always call each other in a circle never come back, and leave little
+                default: branch(dice.one_in(6) ? 0xEB000000 : 0x0B000000, function_at(dice.below(kFunctions))); break;
             }
         }
         if (leaf) {
@@ -242,9 +243,8 @@ TEST(what_a_change_of_the_annotations_can_matter_to) {
 }
 
 TEST(a_study_is_as_good_as_a_new_one_after_any_edits) {
-    const uint32_t programs = 8;
     size_t applied = 0;
-    for (uint32_t seed = 1; seed <= programs; seed++) {
+    const auto run = [&applied](uint32_t seed) {
         const Scratch s;
         Dice dice(seed);
         const std::vector<uint8_t> bytes = random_program(dice);
@@ -282,6 +282,13 @@ TEST(a_study_is_as_good_as_a_new_one_after_any_edits) {
                 break;
             }
         }
+    };
+    const uint32_t programs = 4;
+    for (uint32_t seed = 1; seed <= programs; seed++) {
+        run(seed);
+    }
+    for (const uint32_t seed : {207U, 296U, 418U, 731U}) {  // were wrong once
+        run(seed);
     }
     CHECK(applied > 100);
 }
@@ -318,6 +325,14 @@ TEST(only_what_an_edit_touches_is_looked_at_again) {
     Session second(bytes, file, always);
     CHECK_EQ(second.all(s), all);
     CHECK_EQ(second.study.looked_at(), 0U);
+    size_t stop = 0;
+    for (uint32_t k = 0; k < kFunctions; k++) {  // shown one at a time, with what is known of those it calls
+        const json which{{"at", std::format("{:X}", function_at(k))}};
+        const std::string c = first.study.function(which).value("c", "");
+        CHECK_EQ(second.study.function(which).value("c", ""), c);
+        stop += c.contains("does not return") ? 1U : 0U;
+    }
+    CHECK(stop > 0);
     const json untyped{{"kind", "data"}, {"at", "20000"}, {"type", nullptr}};
     first.study.annotate({{"author", "tester"}, {"edits", json::array({untyped})}});
     Session third(bytes, file, always);

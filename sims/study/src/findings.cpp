@@ -34,14 +34,20 @@ void members(auto& f, F&& use) {
     } else if constexpr (std::same_as<T, decompile::Callee>) {
         auto& [address, parameters, kept, returns, called_from] = f;
         use(address, parameters, kept, returns, called_from);
+    } else if constexpr (std::same_as<T, decompile::Flow::Step>) {
+        auto& [call, next, other] = f;
+        use(call, next, other);
+    } else if constexpr (std::same_as<T, decompile::Flow>) {
+        auto& [start, steps] = f;
+        use(start, steps);
     } else if constexpr (std::same_as<T, annotations::Annotation>) {
         auto& [kind, key, field, value, status, evidence, change] = f;
         use(kind, key, field, value, status, evidence, change);
     } else if constexpr (std::same_as<T, Analysis>) {
-        auto& [state, calls, tails, leads_to, calls_at, jumps, references, constants, code, warnings, not_found,
-               parameters, kept, returns, error, given, whole, told] = f;
-        use(state, calls, tails, leads_to, calls_at, jumps, references, constants, code, warnings, not_found,
-            parameters, kept, returns, error, given, whole, told);
+        auto& [state, calls, tails, leads_to, calls_at, jumps, flow, references, constants, code, warnings,
+               not_found, parameters, kept, error, given, never, whole, told] = f;
+        use(state, calls, tails, leads_to, calls_at, jumps, flow, references, constants, code, warnings,
+            not_found, parameters, kept, error, given, never, whole, told);
     } else {
         static_assert(std::same_as<T, Findings>);
         auto& [annotations, functions, called, analyses] = f;
