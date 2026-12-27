@@ -36,6 +36,10 @@ add_executable(armv7_test_core tests/test_core.cpp)
 target_link_libraries(armv7_test_core PRIVATE armv7 mctest)
 add_project_test(TARGET armv7_test_core LABELS armv7 unit)
 
+add_executable(armv7_test_semantics tests/test_semantics.cpp)
+target_link_libraries(armv7_test_semantics PRIVATE armv7 mctest)
+add_project_test(TARGET armv7_test_semantics LABELS armv7 unit)
+
 add_executable(armv7_test_machine tests/test_machine.cpp)
 target_link_libraries(armv7_test_machine PRIVATE armv7 mctest)
 add_project_test(TARGET armv7_test_machine LABELS armv7 unit)

@@ -1,5 +1,5 @@
-// The Cortex-A9 core: the semantics of every instruction (execute_insn), exceptions, CP15, and the run loop every
-// engine shares (run_core).
+// The Cortex-A9 core: one instruction (execute_insn: what it does is in semantics.h, or here where it is about the
+// machine itself, or floating point) and the run loop every engine shares (run_core).
 //
 // The environment is a template parameter, so memory accesses inline and the loop has no virtual calls. It provides
 // (duck-typed):
@@ -33,506 +33,24 @@
 // (UNPREDICTABLE), this does what the A9 is documented or observed to do, and otherwise the obvious thing.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cstdint>
 
 #include "armv7/cpu_state.h"
 #include "armv7/fp.h"
+#include "armv7/interp.h"
 #include "armv7/isa.h"
-#include "armv7/mmu.h"
 #include "armv7/neon.h"
+#include "armv7/semantics.h"
+#include "armv7/system.h"
 #include "common/model_gap.h"
 
 namespace sim::armv7 {
 
-// The model gaps the core can report, each once per run.
-namespace detail_gap {
-inline sim::model_gap::Once<1> big_endian;
-inline sim::model_gap::Once<1> big_endian_exceptions;
-inline sim::model_gap::Once<4096> cp15_read;
-inline sim::model_gap::Once<4096> cp15_write;
-}  // namespace detail_gap
-
-// ------------------------------------------------------------------------------------------------- helpers
-
-inline bool condition_passed(uint32_t cpsr, uint32_t cond) {
-    const bool n = (cpsr & kCpsrN) != 0;
-    const bool z = (cpsr & kCpsrZ) != 0;
-    const bool c = (cpsr & kCpsrC) != 0;
-    const bool v = (cpsr & kCpsrV) != 0;
-    bool r = true;
-    switch (cond >> 1) {
-        case 0: r = z; break;
-        case 1: r = c; break;
-        case 2: r = n; break;
-        case 3: r = v; break;
-        case 4: r = c && !z; break;
-        case 5: r = n == v; break;
-        case 6: r = !z && n == v; break;
-        default: return true;  // AL, and the unconditional space
-    }
-    return (cond & 1) ? !r : r;
-}
-
-struct ShiftResult {
-    uint32_t value;
-    bool carry;
-};
-
-// Shift_C (A8.4.3). `amount` is the shift amount after decoding (0-255 for a register shift).
-inline ShiftResult shift_c(uint32_t v, unsigned type, uint32_t amount, bool carry_in) {
-    if (amount == 0 && type != kRrx) {
-        return {v, carry_in};
-    }
-    switch (type) {
-        case kLsl:
-            if (amount < 32) return {v << amount, ((v >> (32 - amount)) & 1) != 0};
-            if (amount == 32) return {0, (v & 1) != 0};
-            return {0, false};
-        case kLsr:
-            if (amount < 32) return {v >> amount, ((v >> (amount - 1)) & 1) != 0};
-            if (amount == 32) return {0, (v >> 31) != 0};
-            return {0, false};
-        case kAsr: {
-            const auto sv = std::bit_cast<int32_t>(v);
-            if (amount < 32) {
-                return {std::bit_cast<uint32_t>(sv >> amount), ((v >> (amount - 1)) & 1) != 0};
-            }
-            const bool sign = (v >> 31) != 0;
-            return {sign ? 0xFFFFFFFFu : 0u, sign};
-        }
-        case kRor: {
-            const unsigned n = amount & 31;
-            const uint32_t r = n == 0 ? v : (v >> n) | (v << (32 - n));
-            return {r, (r >> 31) != 0};
-        }
-        default:  // RRX
-            return {(v >> 1) | (carry_in ? 0x80000000u : 0u), (v & 1) != 0};
-    }
-}
-
-struct AddResult {
-    uint32_t value;
-    bool carry;
-    bool overflow;
-};
-
-inline AddResult add_with_carry(uint32_t x, uint32_t y, bool carry_in) {
-    const uint64_t unsigned_sum = uint64_t(x) + uint64_t(y) + (carry_in ? 1 : 0);
-    const int64_t signed_sum = int64_t(std::bit_cast<int32_t>(x)) + int64_t(std::bit_cast<int32_t>(y)) + (carry_in ? 1 : 0);
-    const auto result = static_cast<uint32_t>(unsigned_sum);
-    return {result, (unsigned_sum >> 32) != 0, int64_t(std::bit_cast<int32_t>(result)) != signed_sum};
-}
-
-inline uint32_t neg32(uint32_t v) {
-    return v ^ 0x80000000u;
-}
-inline uint64_t neg64(uint64_t v) {
-    return v ^ 0x8000000000000000ull;
-}
-
-inline uint32_t nzcv_of(uint32_t result, bool c, bool v) {
-    return (result & kCpsrN) | (result == 0 ? kCpsrZ : 0) | (c ? kCpsrC : 0) | (v ? kCpsrV : 0);
-}
-
-// SignedSatQ / UnsignedSatQ to `bits` bits.
-inline uint32_t signed_sat(int64_t v, unsigned bits, bool* saturated) {
-    const int64_t hi = (int64_t(1) << (bits - 1)) - 1;
-    const int64_t lo = -(int64_t(1) << (bits - 1));
-    if (v > hi) {
-        *saturated = true;
-        return static_cast<uint32_t>(hi);
-    }
-    if (v < lo) {
-        *saturated = true;
-        return static_cast<uint32_t>(lo);
-    }
-    return static_cast<uint32_t>(v);
-}
-inline uint32_t unsigned_sat(int64_t v, unsigned bits, bool* saturated) {
-    const int64_t hi = bits >= 32 ? int64_t(0xFFFFFFFF) : (int64_t(1) << bits) - 1;
-    if (v > hi) {
-        *saturated = true;
-        return static_cast<uint32_t>(hi);
-    }
-    if (v < 0) {
-        *saturated = true;
-        return 0;
-    }
-    return static_cast<uint32_t>(v);
-}
-
-inline int32_t sext(uint32_t v, unsigned bits) {
-    const unsigned shift = 32 - bits;
-    return std::bit_cast<int32_t>(v << shift) >> shift;
-}
-
-inline uint32_t popcount(uint32_t v) {
-    return static_cast<uint32_t>(std::popcount(v));
-}
-
-// ITAdvance (A7.3.3 ... A2.5.2).
-inline void it_advance(CpuState& s) {
-    const uint32_t it = s.itstate();
-    s.set_itstate((it & 7) == 0 ? 0 : (it & 0xE0) | ((it << 1) & 0x1F));
-}
-
-// The PC's value as an operand: the instruction + 8 (ARM) or + 4 (Thumb).
-inline uint32_t pc_read(uint32_t pc, bool thumb) {
-    return pc + (thumb ? 4 : 8);
-}
-
-// ---------------------------------------------------------------------------------------- PC and the CPSR
-
-inline void branch_write_pc(CpuState& s, uint32_t addr) {
-    s.pc = s.thumb() ? addr & ~1u : addr & ~3u;
-}
-
-// BXWritePC: bit 0 selects the instruction set.
-inline void bx_write_pc(CpuState& s, uint32_t addr) {
-    if (addr & 1) {
-        s.cpsr |= kCpsrT;
-        s.pc = addr & ~1u;
-    } else {
-        s.cpsr &= ~kCpsrT;
-        s.pc = addr & ~3u;  // bit 1 set is UNPREDICTABLE: the A9 ignores it
-    }
-}
-
-// Changes the mode field, moving the banked registers.
-template <class Env>
-inline void set_mode(CpuState& s, Env& env, uint32_t mode) {
-    const uint32_t old = s.mode();
-    if (old == mode) {
-        return;
-    }
-    switch_bank(s, old, mode);
-    s.cpsr = (s.cpsr & ~kCpsrMode) | mode;
-    env.privilege_changed();
-}
-
-// CPSRWriteByInstr (B1.3.3): what MSR and the exception returns may write. `exception_return` lets the execution
-// state bits (IT, T) through, as only an exception return may.
-template <class Env>
-inline void write_cpsr(CpuState& s, Env& env, uint32_t value, uint32_t mask, bool exception_return) {
-    const bool privileged = s.privileged();
-    uint32_t keep = 0xFFFFFFFF;
-    uint32_t next = s.cpsr;
-    if (mask & 8) {  // f: N Z C V Q, and IT[1:0]/J only on an exception return
-        const uint32_t m = exception_return ? 0xFF000000u : 0xF8000000u;
-        next = (next & ~m) | (value & m);
-    }
-    if (mask & 4) {  // s: GE
-        next = (next & ~0x000F0000u) | (value & 0x000F0000u);
-    }
-    if ((mask & 2) && (privileged || exception_return)) {  // x: E, A (and IT[7:2] on a return)
-        uint32_t m = 0x00000300u;
-        if (exception_return) {
-            m |= 0x0000FC00u;
-        }
-        next = (next & ~m) | (value & m);
-    } else if (mask & 2) {
-        next = (next & ~kCpsrE) | (value & kCpsrE);  // SETEND-equivalent: E is writable from User
-    }
-    if ((mask & 1) && (privileged || exception_return)) {  // c: I F (T on a return), mode
-        uint32_t m = kCpsrI | kCpsrF;
-        if (exception_return) {
-            m |= kCpsrT;
-        }
-        next = (next & ~m) | (value & m);
-        const uint32_t mode = value & kCpsrMode;
-        if (valid_mode(mode) && mode != s.mode()) {
-            keep = next;
-            switch_bank(s, s.mode(), mode);
-            next = (keep & ~kCpsrMode) | mode;
-            s.cpsr = next;
-            env.privilege_changed();
-            return;
-        }
-    }
-    s.cpsr = next;
-}
-
-// ---------------------------------------------------------------------------------------------- exceptions
-
-// TakeException: enters `v` with LR = `lr` and SPSR = `spsr`.
-template <class Env>
-inline Stop take_exception(CpuState& s, Env& env, Vector v, uint32_t lr, uint32_t spsr) {
-    uint32_t mode = uint32_t(Mode::Svc);
-    uint32_t mask = kCpsrI;
-    switch (v) {
-        case Vector::Reset: mode = uint32_t(Mode::Svc); mask = kCpsrI | kCpsrF | kCpsrA; break;
-        case Vector::Undefined: mode = uint32_t(Mode::Und); break;
-        case Vector::Svc: mode = uint32_t(Mode::Svc); break;
-        case Vector::PrefetchAbort: mode = uint32_t(Mode::Abt); mask = kCpsrI | kCpsrA; break;
-        case Vector::DataAbort: mode = uint32_t(Mode::Abt); mask = kCpsrI | kCpsrA; break;
-        case Vector::Irq: mode = uint32_t(Mode::Irq); mask = kCpsrI | kCpsrA; break;
-        case Vector::Fiq: mode = uint32_t(Mode::Fiq); mask = kCpsrI | kCpsrF | kCpsrA; break;
-    }
-    const uint32_t from = s.pc;
-    switch_bank(s, s.mode(), mode);
-    uint32_t cpsr = (spsr & ~(kCpsrMode | kCpsrIt | kCpsrT | kCpsrE)) | mode | mask;
-    if (s.cp15.sctlr & kSctlrTe) {
-        cpsr |= kCpsrT;
-    }
-    s.cpsr = cpsr;
-    s.spsr[size_t(bank_of(mode))] = spsr;
-    s.r[14] = lr;
-    const uint32_t base = (s.cp15.sctlr & kSctlrV) ? 0xFFFF0000u : (s.cp15.vbar & 0xFFFFFFE0u);
-    s.pc = base + uint32_t(v);
-    env.privilege_changed();
-    return env.on_exception(v, from);
-}
-
-// The SMC instruction: Monitor mode at MVBAR + 8.
-template <class Env>
-inline Stop take_smc(CpuState& s, Env& env, uint32_t lr, uint32_t spsr) {
-    const uint32_t mode = uint32_t(Mode::Mon);
-    const uint32_t from = s.pc;
-    switch_bank(s, s.mode(), mode);
-    uint32_t cpsr = (spsr & ~(kCpsrMode | kCpsrIt | kCpsrT | kCpsrE)) | mode | kCpsrI | kCpsrF | kCpsrA;
-    if (s.cp15.sctlr & kSctlrTe) {
-        cpsr |= kCpsrT;
-    }
-    s.cpsr = cpsr;
-    s.spsr[size_t(Bank::Mon)] = spsr;
-    s.r[14] = lr;
-    s.pc = (s.cp15.mvbar & 0xFFFFFFE0u) + 0x08;
-    env.privilege_changed();
-    return env.on_exception(Vector::Svc, from);
-}
-
-// The DFSR/IFSR value of a fault: FS[3:0] in 3:0, FS[4] in bit 10, the domain in 7:4, WnR in 11.
-inline uint32_t fault_status(Fault f, bool write) {
-    return (uint32_t(f.status) & 0xF) | ((uint32_t(f.status) & 0x10) << 6) | (uint32_t(f.domain) << 4) |
-           (write ? 0x800u : 0u);
-}
-
-template <class Env>
-inline Stop data_abort(CpuState& s, Env& env, Fault f, uint32_t va, bool write, uint32_t insn_pc, uint32_t spsr) {
-    s.cp15.dfsr = fault_status(f, write);
-    s.cp15.dfar = va;
-    return take_exception(s, env, Vector::DataAbort, insn_pc + 8, spsr);
-}
-
-template <class Env>
-inline Stop prefetch_abort(CpuState& s, Env& env, Fault f, uint32_t va, uint32_t insn_pc, uint32_t spsr) {
-    s.cp15.ifsr = fault_status(f, false);
-    s.cp15.ifar = va;
-    return take_exception(s, env, Vector::PrefetchAbort, insn_pc + 4, spsr);
-}
-
-template <class Env>
-inline Stop undefined_insn(CpuState& s, Env& env, uint32_t insn_pc, bool thumb, uint32_t spsr) {
-    return take_exception(s, env, Vector::Undefined, insn_pc + (thumb ? 2 : 4), spsr);
-}
-
-// ---------------------------------------------------------------------------------------------------- CP15
-
-// The CP15 register a coprocessor instruction names: opc1 | crn << 4 | crm << 8 | opc2 << 12 (Insn::imm, low 16 bits).
-constexpr uint32_t cp15(uint32_t opc1, uint32_t crn, uint32_t crm, uint32_t opc2) {
-    return opc1 | (crn << 4) | (crm << 8) | (opc2 << 12);
-}
-
-inline uint32_t ccsidr(const CpuState& s) {
-    return (s.cp15.csselr & 1) ? kCcsidrInsn : kCcsidrData;
-}
-
-// MRC p15. False: UNDEFINED (only what User mode may not read; an unknown register is a model gap that reads 0).
-template <class Env>
-inline bool cp15_read(CpuState& s, Env& env, uint32_t reg, uint32_t* v) {
-    (void)env;
-    const bool user = !s.privileged();
-    if (user) {
-        switch (reg) {
-            case cp15(0, 13, 0, 2): *v = s.cp15.tpidrurw; return true;
-            case cp15(0, 13, 0, 3): *v = s.cp15.tpidruro; return true;
-            default: return false;
-        }
-    }
-    switch (reg) {
-        case cp15(0, 0, 0, 0): *v = kMidr; return true;
-        case cp15(0, 0, 0, 1): *v = kCtr; return true;
-        case cp15(0, 0, 0, 2): *v = 0; return true;        // TCMTR
-        case cp15(0, 0, 0, 3): *v = 0; return true;        // TLBTR: unified
-        case cp15(0, 0, 0, 5): *v = s.mpidr; return true;
-        case cp15(0, 0, 1, 0): *v = 0x00001031; return true;  // ID_PFR0
-        case cp15(0, 0, 1, 1): *v = 0x00000011; return true;  // ID_PFR1
-        case cp15(0, 0, 1, 2): *v = 0x00010444; return true;  // ID_DFR0
-        case cp15(0, 0, 1, 3): *v = 0; return true;
-        case cp15(0, 0, 1, 4): *v = 0x00100103; return true;  // ID_MMFR0
-        case cp15(0, 0, 1, 5): *v = 0x20000000; return true;
-        case cp15(0, 0, 1, 6): *v = 0x01230000; return true;
-        case cp15(0, 0, 1, 7): *v = 0x00102111; return true;
-        case cp15(0, 0, 2, 0): *v = 0x00101111; return true;  // ID_ISAR0 (no divide)
-        case cp15(0, 0, 2, 1): *v = 0x13112111; return true;
-        case cp15(0, 0, 2, 2): *v = 0x21232041; return true;
-        case cp15(0, 0, 2, 3): *v = 0x11112131; return true;
-        case cp15(0, 0, 2, 4): *v = 0x00011142; return true;
-        case cp15(0, 0, 2, 5): *v = 0; return true;
-        case cp15(1, 0, 0, 0): *v = ccsidr(s); return true;
-        case cp15(1, 0, 0, 1): *v = kClidr; return true;
-        case cp15(1, 0, 0, 7): *v = 0; return true;           // AIDR
-        case cp15(2, 0, 0, 0): *v = s.cp15.csselr; return true;
-        case cp15(0, 1, 0, 0): *v = s.cp15.sctlr; return true;
-        case cp15(0, 1, 0, 1): *v = s.cp15.actlr; return true;
-        case cp15(0, 1, 0, 2): *v = s.cp15.cpacr; return true;
-        case cp15(0, 1, 1, 0): *v = s.cp15.scr; return true;
-        case cp15(0, 1, 1, 1): *v = 0; return true;            // SDER
-        case cp15(0, 1, 1, 2): *v = s.cp15.nsacr; return true;
-        case cp15(0, 2, 0, 0): *v = s.cp15.ttbr0; return true;
-        case cp15(0, 2, 0, 1): *v = s.cp15.ttbr1; return true;
-        case cp15(0, 2, 0, 2): *v = s.cp15.ttbcr; return true;
-        case cp15(0, 3, 0, 0): *v = s.cp15.dacr; return true;
-        case cp15(0, 5, 0, 0): *v = s.cp15.dfsr; return true;
-        case cp15(0, 5, 0, 1): *v = s.cp15.ifsr; return true;
-        case cp15(0, 5, 1, 0): *v = s.cp15.adfsr; return true;
-        case cp15(0, 5, 1, 1): *v = s.cp15.aifsr; return true;
-        case cp15(0, 6, 0, 0): *v = s.cp15.dfar; return true;
-        case cp15(0, 6, 0, 2): *v = s.cp15.ifar; return true;
-        case cp15(0, 7, 4, 0): *v = s.cp15.par; return true;
-        case cp15(0, 9, 12, 0): case cp15(0, 9, 12, 1): case cp15(0, 9, 12, 2): case cp15(0, 9, 12, 3):
-        case cp15(0, 9, 12, 5): case cp15(0, 9, 13, 0): case cp15(0, 9, 13, 1): case cp15(0, 9, 13, 2):
-        case cp15(0, 9, 14, 0): case cp15(0, 9, 14, 1): case cp15(0, 9, 14, 2):
-            *v = 0;  // the performance monitors: not counting
-            return true;
-        case cp15(0, 10, 0, 0): *v = s.cp15.tlb_lockdown; return true;
-        case cp15(0, 10, 2, 0): *v = s.cp15.prrr; return true;
-        case cp15(0, 10, 2, 1): *v = s.cp15.nmrr; return true;
-        case cp15(0, 12, 0, 0): *v = s.cp15.vbar; return true;
-        case cp15(0, 12, 0, 1): *v = s.cp15.mvbar; return true;
-        case cp15(0, 12, 1, 0): *v = 0; return true;            // ISR (filled by the run loop's view; reads idle)
-        case cp15(0, 13, 0, 0): *v = 0; return true;            // FCSEIDR
-        case cp15(0, 13, 0, 1): *v = s.cp15.contextidr; return true;
-        case cp15(0, 13, 0, 2): *v = s.cp15.tpidrurw; return true;
-        case cp15(0, 13, 0, 3): *v = s.cp15.tpidruro; return true;
-        case cp15(0, 13, 0, 4): *v = s.cp15.tpidrprw; return true;
-        case cp15(0, 15, 0, 0): *v = s.cp15.power; return true;
-        case cp15(0, 15, 0, 1): *v = s.cp15.diag; return true;
-        case cp15(4, 15, 0, 0): *v = s.cbar; return true;
-        default:
-            sim::model_gap::warn(detail_gap::cp15_read, reg % 4096, "armv7: MRC p15, {}, c{}, c{}, {} is not modelled; reads 0",
-                                 reg & 0xF, (reg >> 4) & 0xF, (reg >> 8) & 0xF, (reg >> 12) & 0xF);
-            *v = 0;
-            return true;
-    }
-}
-
-// ATS1C**: the address translation operations, into PAR.
-template <class Env>
-inline void cp15_translate(CpuState& s, Env& env, uint32_t va, Access access, bool user) {
-    Translation t;
-    const Fault f = translate(s, va, access, user, [&env](uint32_t pa, uint32_t* v) { return env.read_phys(pa, v); }, &t);
-    if (f) {
-        s.cp15.par = 1 | ((uint32_t(f.status) & 0x1F) << 1);
-    } else {
-        s.cp15.par = (t.pa & 0xFFFFF000u);
-    }
-}
-
-// MCR p15. False: UNDEFINED.
-template <class Env>
-inline bool cp15_write(CpuState& s, Env& env, uint32_t reg, uint32_t v) {
-    if (!s.privileged()) {
-        switch (reg) {
-            case cp15(0, 13, 0, 2): s.cp15.tpidrurw = v; return true;
-            case cp15(0, 7, 5, 4): case cp15(0, 7, 10, 4): case cp15(0, 7, 10, 5): return true;  // barriers
-            default: return false;
-        }
-    }
-    switch (reg) {
-        case cp15(2, 0, 0, 0): s.cp15.csselr = v & 0xF; return true;
-        case cp15(0, 1, 0, 0): {
-            const uint32_t old = s.cp15.sctlr;
-            s.cp15.sctlr = v;
-            if (((old ^ v) & (kSctlrM | kSctlrAfe | kSctlrTre)) != 0) {
-                env.translation_changed(false);
-            }
-            if (v & kSctlrEe) {
-                sim::model_gap::warn(detail_gap::big_endian_exceptions, "armv7: SCTLR.EE (big-endian exceptions) is not modelled");
-            }
-            return true;
-        }
-        case cp15(0, 1, 0, 1): s.cp15.actlr = v; return true;
-        case cp15(0, 1, 0, 2): s.cp15.cpacr = v & 0x00F00000u; return true;  // cp10/cp11 access only
-        case cp15(0, 1, 1, 0): s.cp15.scr = v; return true;
-        case cp15(0, 1, 1, 1): return true;
-        case cp15(0, 1, 1, 2): s.cp15.nsacr = v; return true;
-        case cp15(0, 2, 0, 0): s.cp15.ttbr0 = v; env.translation_changed(false); return true;
-        case cp15(0, 2, 0, 1): s.cp15.ttbr1 = v; env.translation_changed(false); return true;
-        case cp15(0, 2, 0, 2): s.cp15.ttbcr = v & 0x37; env.translation_changed(false); return true;
-        case cp15(0, 3, 0, 0): s.cp15.dacr = v; env.translation_changed(false); return true;
-        case cp15(0, 5, 0, 0): s.cp15.dfsr = v; return true;
-        case cp15(0, 5, 0, 1): s.cp15.ifsr = v; return true;
-        case cp15(0, 5, 1, 0): s.cp15.adfsr = v; return true;
-        case cp15(0, 5, 1, 1): s.cp15.aifsr = v; return true;
-        case cp15(0, 6, 0, 0): s.cp15.dfar = v; return true;
-        case cp15(0, 6, 0, 2): s.cp15.ifar = v; return true;
-        case cp15(0, 7, 4, 0): s.cp15.par = v; return true;
-        // instruction cache and branch predictor maintenance: decoded code may be stale
-        case cp15(0, 7, 1, 0): case cp15(0, 7, 5, 0): case cp15(0, 7, 5, 1):
-            env.code_changed();
-            return true;
-        case cp15(0, 7, 1, 6): case cp15(0, 7, 5, 6): case cp15(0, 7, 5, 7):
-        // data cache maintenance and the CP15 barriers: there is no cache, so nothing to do
-        case cp15(0, 7, 6, 1): case cp15(0, 7, 6, 2): case cp15(0, 7, 10, 1): case cp15(0, 7, 10, 2):
-        case cp15(0, 7, 11, 1): case cp15(0, 7, 14, 1): case cp15(0, 7, 14, 2): case cp15(0, 7, 5, 4):
-        case cp15(0, 7, 10, 4): case cp15(0, 7, 10, 5):
-            return true;
-        case cp15(0, 7, 8, 0): cp15_translate(s, env, v, Access::Read, false); return true;
-        case cp15(0, 7, 8, 1): cp15_translate(s, env, v, Access::Write, false); return true;
-        case cp15(0, 7, 8, 2): cp15_translate(s, env, v, Access::Read, true); return true;
-        case cp15(0, 7, 8, 3): cp15_translate(s, env, v, Access::Write, true); return true;
-        // TLB maintenance: the inner-shareable forms reach every core
-        case cp15(0, 8, 3, 0): case cp15(0, 8, 3, 1): case cp15(0, 8, 3, 2): case cp15(0, 8, 3, 3):
-            env.translation_changed(true);
-            return true;
-        case cp15(0, 8, 5, 0): case cp15(0, 8, 5, 1): case cp15(0, 8, 5, 2): case cp15(0, 8, 6, 0):
-        case cp15(0, 8, 6, 1): case cp15(0, 8, 6, 2): case cp15(0, 8, 7, 0): case cp15(0, 8, 7, 1):
-        case cp15(0, 8, 7, 2): case cp15(0, 8, 7, 3):
-            env.translation_changed(false);
-            return true;
-        case cp15(0, 9, 12, 0): case cp15(0, 9, 12, 1): case cp15(0, 9, 12, 2): case cp15(0, 9, 12, 3):
-        case cp15(0, 9, 12, 5): case cp15(0, 9, 13, 0): case cp15(0, 9, 13, 1): case cp15(0, 9, 13, 2):
-        case cp15(0, 9, 14, 0): case cp15(0, 9, 14, 1): case cp15(0, 9, 14, 2):
-            return true;  // the performance monitors
-        case cp15(0, 10, 0, 0): s.cp15.tlb_lockdown = v; return true;
-        case cp15(0, 10, 2, 0): s.cp15.prrr = v; env.translation_changed(false); return true;
-        case cp15(0, 10, 2, 1): s.cp15.nmrr = v; env.translation_changed(false); return true;
-        case cp15(0, 12, 0, 0): s.cp15.vbar = v & 0xFFFFFFE0u; return true;
-        case cp15(0, 12, 0, 1): s.cp15.mvbar = v & 0xFFFFFFE0u; return true;
-        case cp15(0, 13, 0, 0): return true;
-        case cp15(0, 13, 0, 1): s.cp15.contextidr = v; env.translation_changed(false); return true;
-        case cp15(0, 13, 0, 2): s.cp15.tpidrurw = v; return true;
-        case cp15(0, 13, 0, 3): s.cp15.tpidruro = v; return true;
-        case cp15(0, 13, 0, 4): s.cp15.tpidrprw = v; return true;
-        case cp15(0, 15, 0, 0): s.cp15.power = v; return true;
-        case cp15(0, 15, 0, 1): s.cp15.diag = v; return true;
-        default:
-            sim::model_gap::warn(detail_gap::cp15_write, reg % 4096, "armv7: MCR p15, {}, c{}, c{}, {} is not modelled; ignored",
-                                 reg & 0xF, (reg >> 4) & 0xF, (reg >> 8) & 0xF, (reg >> 12) & 0xF);
-            return true;
-    }
-}
-
-// --------------------------------------------------------------------------------------------- the VFP gate
-
-// Whether a VFP/NEON instruction may execute now: CPACR grants cp10/cp11 to this privilege and FPEXC.EN is set.
-// `system_register`: VMRS/VMSR of FPSID/FPEXC/MVFR*, which privileged code reaches with EN clear.
-inline bool vfp_enabled(const CpuState& s, bool system_register) {
-    const uint32_t access = (s.cp15.cpacr >> 20) & 3;
-    const bool granted = access == 3 || (access == 1 && s.privileged());
-    if (!granted) {
-        return false;
-    }
-    if (system_register && s.privileged()) {
-        return true;
-    }
-    return (s.fpexc & kFpexcEn) != 0;
-}
-
 // ------------------------------------------------------------------------------------------- execute_insn
 
+// What semantics.h does not have: the instructions about the machine itself, and the VFP and Advanced SIMD.
 namespace detail {
 
 template <class Env>
@@ -542,36 +60,7 @@ struct Exec {
     const Insn& in;
     uint32_t pc;        // this instruction's address
     bool thumb;
-    bool in_it;         // it executes inside an IT block (flag-setting 16-bit forms do not set flags there)
     uint32_t spsr_now;  // the CPSR as an exception taken by this instruction saves it
-
-    uint32_t reg(unsigned n) const {
-        if (n == 15) {
-            const uint32_t v = pc_read(pc, thumb);
-            return in.has(flag::kAlignPc) ? v & ~3u : v;
-        }
-        return s.r[n];
-    }
-
-    bool set_flags() const {
-        return in.has(flag::kS) || (in.has(flag::kSOutsideIt) && !in_it);
-    }
-
-    // operand 2 and its carry out
-    ShiftResult operand2() const {
-        const bool c = (s.cpsr & kCpsrC) != 0;
-        if (in.has(flag::kImm)) {
-            return {in.imm, in.has(flag::kImmCarry) ? (in.imm >> 31) != 0 : c};
-        }
-        if (in.has(flag::kRegShift)) {
-            return shift_c(reg(in.rm), in.shift_type, s.r[in.ra] & 0xFF, c);
-        }
-        return shift_c(reg(in.rm), in.shift_type, in.shift_n, c);
-    }
-
-    void set_nzcv(uint32_t nzcv) {
-        s.cpsr = (s.cpsr & ~kCpsrNzcv) | nzcv;
-    }
 
     Stop undefined() {
         return undefined_insn(s, env, pc, thumb, spsr_now);
@@ -580,179 +69,9 @@ struct Exec {
         return data_abort(s, env, f, va, write, pc, spsr_now);
     }
 
-    // The result of a data-processing instruction, to Rd (and the PC rules when Rd is the PC).
-    Stop write_result(uint32_t value, uint32_t nzcv, bool flags) {
-        if (in.rd == 15) {
-            if (flags || in.has(flag::kReturn)) {
-                return exception_return(value);
-            }
-            if (thumb) {
-                branch_write_pc(s, value);
-            } else {
-                bx_write_pc(s, value);
-            }
-            return {};
-        }
-        s.r[in.rd] = value;
-        if (flags) {
-            set_nzcv(nzcv);
-        }
-        return {};
-    }
-
-    // SUBS PC, LR and friends: CPSR = SPSR, then the branch in the restored state.
-    Stop exception_return(uint32_t target) {
-        if (!s.has_spsr()) {
-            return undefined();  // UNPREDICTABLE in User/System: refuse
-        }
-        const uint32_t spsr = s.current_spsr();
-        write_cpsr(s, env, spsr, 0xF, true);
-        env.exclusive_clear();
-        branch_write_pc(s, target);
-        return {};
-    }
-
-    // ---- data processing
-
-    struct Out {
-        uint32_t value;
-        uint32_t nzcv;
-    };
-
-    bool carry() const {
-        return (s.cpsr & kCpsrC) != 0;
-    }
-    Out logical(uint32_t r, ShiftResult op2) const {
-        return {r, nzcv_of(r, op2.carry, (s.cpsr & kCpsrV) != 0)};
-    }
-    static Out arith(AddResult x) {
-        return {x.value, nzcv_of(x.value, x.carry, x.overflow)};
-    }
-
-    // f(Rn, operand 2) gives the result and the flags it would set. `test`: TST/TEQ/CMP/CMN, which only set flags.
-    template <class F>
-    Stop dp(bool test, F&& f) {
-        const ShiftResult op2 = operand2();
-        const Out o = f(reg(in.rn), op2);
-        if (test) {
-            set_nzcv(o.nzcv);
-            return {};
-        }
-        return write_result(o.value, o.nzcv, set_flags());
-    }
-
-    // ---- loads and stores
-
-    uint32_t offset() const {
-        if (in.has(flag::kImm)) {
-            return in.imm;
-        }
-        return shift_c(s.r[in.rm], in.shift_type, in.shift_n, (s.cpsr & kCpsrC) != 0).value;
-    }
-
-    struct Address {
-        uint32_t address;
-        uint32_t offset_address;
-        bool writeback;
-    };
-
-    Address address() const {
-        const uint32_t base = reg(in.rn);
-        const uint32_t off = offset();
-        const uint32_t offset_address = in.has(flag::kU) ? base + off : base - off;
-        const bool p = in.has(flag::kP);
-        return {p ? offset_address : base, offset_address, in.has(flag::kW) && in.rn != 15};
-    }
-
-    // Loads into Rt with the LDR family's PC rule.
-    Stop load_to(unsigned rt, uint32_t value) {
-        if (rt == 15) {
-            bx_write_pc(s, value);
-        } else {
-            s.r[rt] = value;
-        }
-        return {};
-    }
-
-    Stop load_single(unsigned size, bool sign) {
-        const Address a = address();
-        const bool user = in.has(flag::kUser);
-        if ((s.cp15.sctlr & kSctlrA) && (a.address & (size - 1)) != 0) {
-            return abort({fs::kAlignment, 0}, a.address, false);
-        }
-        uint32_t v = 0;
-        if (const Fault f = env.load(a.address, size, &v, user); f) {
-            return abort(f, a.address, false);
-        }
-        if (sign) {
-            v = std::bit_cast<uint32_t>(sext(v, 8 * size));
-        }
-        if (a.writeback) {
-            s.r[in.rn] = a.offset_address;
-        }
-        return load_to(in.rd, v);
-    }
-
-    Stop store_single(unsigned size) {
-        const Address a = address();
-        const bool user = in.has(flag::kUser);
-        if ((s.cp15.sctlr & kSctlrA) && (a.address & (size - 1)) != 0) {
-            return abort({fs::kAlignment, 0}, a.address, true);
-        }
-        uint32_t v = reg(in.rd);
-        if (in.rd == 15 && !thumb) {
-            v = pc + 8;  // STR PC stores the instruction + 8 on the A9
-        }
-        if (const Fault f = env.store(a.address, size, v, user); f) {
-            return abort(f, a.address, true);
-        }
-        if (a.writeback) {
-            s.r[in.rn] = a.offset_address;
-        }
-        return {};
-    }
-
-    Stop load_dual() {
-        const Address a = address();
-        if ((a.address & 3) != 0) {
-            return abort({fs::kAlignment, 0}, a.address, false);
-        }
-        uint32_t lo = 0;
-        uint32_t hi = 0;
-        if (const Fault f = env.load(a.address, 4, &lo, false); f) {
-            return abort(f, a.address, false);
-        }
-        if (const Fault f = env.load(a.address + 4, 4, &hi, false); f) {
-            return abort(f, a.address + 4, false);
-        }
-        if (a.writeback) {
-            s.r[in.rn] = a.offset_address;
-        }
-        s.r[in.rd] = lo;
-        s.r[in.ra] = hi;
-        return {};
-    }
-
-    Stop store_dual() {
-        const Address a = address();
-        if ((a.address & 3) != 0) {
-            return abort({fs::kAlignment, 0}, a.address, true);
-        }
-        if (const Fault f = env.store(a.address, 4, reg(in.rd), false); f) {
-            return abort(f, a.address, true);
-        }
-        if (const Fault f = env.store(a.address + 4, 4, reg(in.ra), false); f) {
-            return abort(f, a.address + 4, true);
-        }
-        if (a.writeback) {
-            s.r[in.rn] = a.offset_address;
-        }
-        return {};
-    }
-
-    // LDM/STM and their user-bank and exception-return forms.
+    // LDM and STM of the User mode's registers, and the LDM that returns from an exception (^).
     Stop block_transfer(bool load) {
-        const uint32_t count = popcount(in.reglist);
+        const auto count = uint32_t(std::popcount(in.reglist));
         const uint32_t base = s.r[in.rn];
         const bool p = in.has(flag::kP);
         const bool u = in.has(flag::kU);
@@ -762,45 +81,31 @@ struct Exec {
             return abort({fs::kAlignment, 0}, addr, !load);
         }
         const bool user_bank = in.has(flag::kUser);
-        const bool ret = in.has(flag::kReturn);
-        if ((user_bank || ret) && !s.has_spsr() && ret) {
+        if (in.has(flag::kReturn) && !s.has_spsr()) {
             return undefined();
-        }
-        if (!load) {
-            for (unsigned i = 0; i < 16; ++i) {
-                if ((in.reglist & (1u << i)) == 0) {
-                    continue;
-                }
-                uint32_t v = 0;
-                if (i == 15) {
-                    v = pc + (thumb ? 4 : 8);
-                } else if (user_bank) {
-                    v = user_reg(s, i);
-                } else {
-                    v = s.r[i];
-                }
-                if (const Fault f = env.store(addr, 4, v, false); f) {
-                    return abort(f, addr, true);
-                }
-                addr += 4;
-            }
-            if (in.has(flag::kW)) {
-                s.r[in.rn] = new_base;
-            }
-            return {};
         }
         uint32_t values[16] = {};
         for (unsigned i = 0; i < 16; ++i) {
             if ((in.reglist & (1u << i)) == 0) {
                 continue;
             }
-            if (const Fault f = env.load(addr, 4, &values[i], false); f) {
-                return abort(f, addr, false);
+            if (load) {
+                if (const Fault f = env.load(addr, 4, &values[i], false); f) {
+                    return abort(f, addr, false);
+                }
+            } else {
+                const uint32_t v = i == 15 ? pc_read(pc, thumb) : user_bank ? user_reg(s, i) : s.r[i];
+                if (const Fault f = env.store(addr, 4, v, false); f) {
+                    return abort(f, addr, true);
+                }
             }
             addr += 4;
         }
-        if (in.has(flag::kW) && (in.reglist & (1u << in.rn)) == 0) {
+        if (in.has(flag::kW) && !(load && (in.reglist & (1u << in.rn)) != 0)) {
             s.r[in.rn] = new_base;
+        }
+        if (!load) {
+            return {};
         }
         for (unsigned i = 0; i < 15; ++i) {
             if ((in.reglist & (1u << i)) == 0) {
@@ -812,251 +117,12 @@ struct Exec {
                 s.r[i] = values[i];
             }
         }
-        if (in.reglist & 0x8000) {
-            if (ret) {
-                write_cpsr(s, env, s.current_spsr(), 0xF, true);
-                env.exclusive_clear();
-                branch_write_pc(s, values[15]);
-            } else {
-                bx_write_pc(s, values[15]);
+        if ((in.reglist & 0x8000) != 0) {
+            if (in.has(flag::kReturn)) {
+                return exception_return(s, env, values[15]) ? Stop{} : undefined();
             }
+            bx_write_pc(s, values[15]);
         }
-        return {};
-    }
-
-    Stop load_exclusive(unsigned size) {
-        const uint32_t a = s.r[in.rn] + in.imm;
-        if ((a & (size - 1)) != 0) {
-            return abort({fs::kAlignment, 0}, a, false);
-        }
-        uint32_t v = 0;
-        if (const Fault f = env.load(a, size == 8 ? 4 : size, &v, false); f) {
-            return abort(f, a, false);
-        }
-        uint32_t hi = 0;
-        if (size == 8) {
-            if (const Fault f = env.load(a + 4, 4, &hi, false); f) {
-                return abort(f, a + 4, false);
-            }
-        }
-        if (const Fault f = env.exclusive_mark(a, size); f) {
-            return abort(f, a, false);
-        }
-        s.r[in.rd] = v;
-        if (size == 8) {
-            s.r[in.ra] = hi;
-        }
-        return {};
-    }
-
-    Stop store_exclusive(unsigned size) {
-        const uint32_t a = s.r[in.rn] + in.imm;
-        if ((a & (size - 1)) != 0) {
-            return abort({fs::kAlignment, 0}, a, true);
-        }
-        bool pass = false;
-        if (const Fault f = env.exclusive_check(a, size, &pass); f) {
-            return abort(f, a, true);
-        }
-        if (pass) {
-            if (const Fault f = env.store(a, size == 8 ? 4 : size, s.r[in.rm], false); f) {
-                return abort(f, a, true);
-            }
-            if (size == 8) {
-                if (const Fault f = env.store(a + 4, 4, s.r[in.ra], false); f) {
-                    return abort(f, a + 4, true);
-                }
-            }
-        }
-        s.r[in.rd] = pass ? 0 : 1;
-        if (!pass) {
-            return Stop{StopKind::Yield, s.pc, 0};  // let the other core make the progress this one waits on
-        }
-        return {};
-    }
-
-    // ---- multiplies
-
-    void set_nz(uint32_t r) {
-        if (set_flags()) {
-            s.cpsr = (s.cpsr & ~(kCpsrN | kCpsrZ)) | (r & kCpsrN) | (r == 0 ? kCpsrZ : 0);
-        }
-    }
-    void set_nz64(uint64_t r) {
-        if (set_flags()) {
-            s.cpsr = (s.cpsr & ~(kCpsrN | kCpsrZ)) | (uint32_t(r >> 32) & kCpsrN) | (r == 0 ? kCpsrZ : 0);
-        }
-    }
-    static int32_t half(uint32_t v, bool top) {
-        return top ? sext(v >> 16, 16) : sext(v & 0xFFFF, 16);
-    }
-    // Rd = the low word of `r`; Q if it did not fit.
-    void write_q(int64_t r) {
-        s.r[in.rd] = static_cast<uint32_t>(r);
-        if (r != int64_t(std::bit_cast<int32_t>(static_cast<uint32_t>(r)))) {
-            s.cpsr |= kCpsrQ;
-        }
-    }
-    // RdLo = ra, RdHi = rd
-    void write64(uint64_t r) {
-        s.r[in.ra] = uint32_t(r);
-        s.r[in.rd] = uint32_t(r >> 32);
-    }
-    uint64_t acc64() const {
-        return (uint64_t(s.r[in.rd]) << 32) | s.r[in.ra];
-    }
-    int32_t sn() const { return std::bit_cast<int32_t>(s.r[in.rn]); }
-    int32_t sm() const { return std::bit_cast<int32_t>(s.r[in.rm]); }
-    // The two 16x16 products of the dual multiplies (rm's halves swapped with X).
-    int64_t dual(bool subtract) const {
-        const uint32_t m = s.r[in.rm];
-        const uint32_t mm = (in.sub & 1) ? (m >> 16) | (m << 16) : m;
-        const int64_t p1 = int64_t(half(s.r[in.rn], false)) * half(mm, false);
-        const int64_t p2 = int64_t(half(s.r[in.rn], true)) * half(mm, true);
-        return subtract ? p1 - p2 : p1 + p2;
-    }
-    Stop most_significant(int64_t acc_hi, int sign) {
-        int64_t r = int64_t(sn()) * sm();
-        r = sign == 0 ? r : (acc_hi << 32) + sign * r;
-        if (in.sub & 1) {
-            r += 0x80000000;
-        }
-        s.r[in.rd] = static_cast<uint32_t>(std::bit_cast<uint64_t>(r) >> 32);
-        return {};
-    }
-
-    // ---- saturating
-
-    Stop saturated(uint32_t r, bool sat) {
-        s.r[in.rd] = r;
-        if (sat) {
-            s.cpsr |= kCpsrQ;
-        }
-        return {};
-    }
-    uint32_t shifted_rm() const {
-        return shift_c(s.r[in.rm], in.shift_type, in.shift_n, false).value;
-    }
-    // SSAT16/USAT16: each halfword of Rm to imm2 bits.
-    template <class Sat>
-    Stop saturate16(Sat&& sat) {
-        bool q = false;
-        const uint32_t v = s.r[in.rm];
-        const uint32_t lo = sat(sext(v & 0xFFFF, 16), &q) & 0xFFFF;
-        const uint32_t hi = sat(sext(v >> 16, 16), &q) & 0xFFFF;
-        return saturated(lo | (hi << 16), q);
-    }
-
-    Stop parallel() {
-        const uint32_t prefix = in.sub / 6;
-        const uint32_t op = in.sub % 6;
-        const uint32_t n = s.r[in.rn];
-        const uint32_t m = s.r[in.rm];
-        const bool is_unsigned = prefix >= 3;
-        const uint32_t kind = prefix % 3;  // 0 modular (sets GE), 1 saturating, 2 halving
-        const bool bytes = op >= 4;
-        const unsigned lanes = bytes ? 4 : 2;
-        const unsigned width = bytes ? 8 : 16;
-        const uint32_t mask = bytes ? 0xFF : 0xFFFF;
-        uint32_t result = 0;
-        uint32_t ge = 0;
-        for (unsigned i = 0; i < lanes; ++i) {
-            // ASX: lane 0 = n.lo - m.hi, lane 1 = n.hi + m.lo; SAX: lane 0 = n.lo + m.hi, lane 1 = n.hi - m.lo
-            unsigned mi = i;
-            bool subtract = op == 3 || op == 5;
-            if (op == 1 || op == 2) {
-                mi = 1 - i;
-                subtract = (op == 1) ? i == 0 : i == 1;
-            }
-            const uint32_t a = (n >> (width * i)) & mask;
-            const uint32_t b = (m >> (width * mi)) & mask;
-            const int64_t x = is_unsigned ? int64_t(a) : int64_t(sext(a, width));
-            const int64_t y = is_unsigned ? int64_t(b) : int64_t(sext(b, width));
-            const int64_t r = subtract ? x - y : x + y;
-            uint32_t lane = 0;
-            bool unused = false;
-            switch (kind) {
-                case 0:
-                    lane = static_cast<uint32_t>(r) & mask;
-                    if (is_unsigned ? (subtract ? r >= 0 : r >= int64_t(mask) + 1) : r >= 0) {
-                        ge |= bytes ? (1u << i) : (3u << (2 * i));
-                    }
-                    break;
-                case 1:
-                    lane = (is_unsigned ? unsigned_sat(r, width, &unused) : signed_sat(r, width, &unused)) & mask;
-                    break;
-                default:
-                    lane = static_cast<uint32_t>(r >> 1) & mask;
-                    break;
-            }
-            result |= lane << (width * i);
-        }
-        s.r[in.rd] = result;
-        if (kind == 0) {
-            s.cpsr = (s.cpsr & ~kCpsrGe) | (ge << 16);
-        }
-        return {};
-    }
-
-    // ---- the other media instructions
-
-    // SXTB and friends: f(Rm rotated, the addend (0 without one)).
-    template <class F>
-    Stop extend(F&& f) {
-        const uint32_t m = s.r[in.rm];
-        const uint32_t rot = in.shift_n == 0 ? m : (m >> in.shift_n) | (m << (32 - in.shift_n));
-        s.r[in.rd] = f(rot, in.rn == 15 ? 0u : s.r[in.rn]);
-        return {};
-    }
-    static uint32_t add_halves(uint32_t add, uint32_t lo, uint32_t hi) {
-        return ((add + lo) & 0xFFFF) | (((add >> 16) + hi) << 16);
-    }
-
-    Stop bitfield_insert(bool clear) {
-        const uint32_t lsb = in.imm2 & 0xFF;
-        const uint32_t width = in.imm2 >> 8;
-        const uint32_t field = width >= 32 ? 0xFFFFFFFFu : ((1u << width) - 1);
-        const uint32_t mask = field << lsb;
-        const uint32_t src = clear ? 0 : (s.r[in.rn] << lsb);
-        s.r[in.rd] = (s.r[in.rd] & ~mask) | (src & mask);
-        return {};
-    }
-
-    Stop bitfield_extract(bool sign) {
-        const uint32_t lsb = in.imm2 & 0xFF;
-        uint32_t width = in.imm2 >> 8;
-        if (lsb + width > 32) {
-            width = 32 - lsb;  // UNPREDICTABLE: take what is there
-        }
-        const uint32_t v = s.r[in.rn] >> lsb;
-        const uint32_t field = width >= 32 ? v : v & ((1u << width) - 1);
-        s.r[in.rd] = sign ? std::bit_cast<uint32_t>(sext(field, width)) : field;
-        return {};
-    }
-
-    Stop sum_abs_diff(bool accumulate) {
-        const uint32_t n = s.r[in.rn];
-        const uint32_t m = s.r[in.rm];
-        uint32_t sum = accumulate ? s.r[in.ra] : 0;
-        for (unsigned i = 0; i < 4; ++i) {
-            const int32_t a = int32_t((n >> (8 * i)) & 0xFF);
-            const int32_t b = int32_t((m >> (8 * i)) & 0xFF);
-            sum += static_cast<uint32_t>(a > b ? a - b : b - a);
-        }
-        s.r[in.rd] = sum;
-        return {};
-    }
-
-    // ---- branches
-
-    Stop table_branch(unsigned size) {
-        const uint32_t base = reg(in.rn);
-        const uint32_t addr = base + size * s.r[in.rm];
-        uint32_t v = 0;
-        if (const Fault f = env.load(addr, size, &v, false); f) {
-            return abort(f, addr, false);
-        }
-        s.pc = pc_read(pc, true) + 2 * v;
         return {};
     }
 
@@ -1459,258 +525,16 @@ struct Exec {
         return neon::execute(s, in) ? Stop{} : undefined();
     }
 
-    // ---- the dispatch: every Op, once
+    // ---- the dispatch
 
     Stop run() {
         switch (in.op) {
             case Op::Undefined: return undefined();
 
-            // data processing
-            case Op::And: return dp(false, [this](uint32_t a, ShiftResult o) { return logical(a & o.value, o); });
-            case Op::Eor: return dp(false, [this](uint32_t a, ShiftResult o) { return logical(a ^ o.value, o); });
-            case Op::Orr: return dp(false, [this](uint32_t a, ShiftResult o) { return logical(a | o.value, o); });
-            case Op::Orn: return dp(false, [this](uint32_t a, ShiftResult o) { return logical(a | ~o.value, o); });
-            case Op::Bic: return dp(false, [this](uint32_t a, ShiftResult o) { return logical(a & ~o.value, o); });
-            case Op::Mov: return dp(false, [this](uint32_t, ShiftResult o) { return logical(o.value, o); });
-            case Op::Mvn: return dp(false, [this](uint32_t, ShiftResult o) { return logical(~o.value, o); });
-            case Op::Tst: return dp(true, [this](uint32_t a, ShiftResult o) { return logical(a & o.value, o); });
-            case Op::Teq: return dp(true, [this](uint32_t a, ShiftResult o) { return logical(a ^ o.value, o); });
-            case Op::Add: return dp(false, [](uint32_t a, ShiftResult o) { return arith(add_with_carry(a, o.value, false)); });
-            case Op::Cmn: return dp(true, [](uint32_t a, ShiftResult o) { return arith(add_with_carry(a, o.value, false)); });
-            case Op::Adc:
-                return dp(false, [this](uint32_t a, ShiftResult o) { return arith(add_with_carry(a, o.value, carry())); });
-            case Op::Sub: return dp(false, [](uint32_t a, ShiftResult o) { return arith(add_with_carry(a, ~o.value, true)); });
-            case Op::Cmp: return dp(true, [](uint32_t a, ShiftResult o) { return arith(add_with_carry(a, ~o.value, true)); });
-            case Op::Sbc:
-                return dp(false, [this](uint32_t a, ShiftResult o) { return arith(add_with_carry(a, ~o.value, carry())); });
-            case Op::Rsb: return dp(false, [](uint32_t a, ShiftResult o) { return arith(add_with_carry(~a, o.value, true)); });
-            case Op::Rsc:
-                return dp(false, [this](uint32_t a, ShiftResult o) { return arith(add_with_carry(~a, o.value, carry())); });
-            case Op::Movw: s.r[in.rd] = in.imm; return {};
-            case Op::Movt: s.r[in.rd] = (s.r[in.rd] & 0xFFFF) | (in.imm << 16); return {};
-
-            // multiplies
-            case Op::Mul: {
-                const uint32_t r = s.r[in.rn] * s.r[in.rm];
-                s.r[in.rd] = r;
-                set_nz(r);
-                return {};
-            }
-            case Op::Mla: {
-                const uint32_t r = s.r[in.rn] * s.r[in.rm] + s.r[in.ra];
-                s.r[in.rd] = r;
-                set_nz(r);
-                return {};
-            }
-            case Op::Mls: s.r[in.rd] = s.r[in.ra] - s.r[in.rn] * s.r[in.rm]; return {};
-            case Op::Umull: {
-                const uint64_t r = uint64_t(s.r[in.rn]) * s.r[in.rm];
-                write64(r);
-                set_nz64(r);
-                return {};
-            }
-            case Op::Umlal: {
-                const uint64_t r = uint64_t(s.r[in.rn]) * s.r[in.rm] + acc64();
-                write64(r);
-                set_nz64(r);
-                return {};
-            }
-            case Op::Smull: {
-                const auto r = std::bit_cast<uint64_t>(int64_t(sn()) * sm());
-                write64(r);
-                set_nz64(r);
-                return {};
-            }
-            case Op::Smlal: {
-                const uint64_t r = std::bit_cast<uint64_t>(int64_t(sn()) * sm()) + acc64();
-                write64(r);
-                set_nz64(r);
-                return {};
-            }
-            case Op::Umaal: write64(uint64_t(s.r[in.rn]) * s.r[in.rm] + s.r[in.ra] + s.r[in.rd]); return {};
-            case Op::Smulxy:
-                s.r[in.rd] = std::bit_cast<uint32_t>(half(s.r[in.rn], in.sub & 1) * half(s.r[in.rm], (in.sub & 2) != 0));
-                return {};
-            case Op::Smlaxy:
-                write_q(int64_t(half(s.r[in.rn], in.sub & 1)) * half(s.r[in.rm], (in.sub & 2) != 0) +
-                        std::bit_cast<int32_t>(s.r[in.ra]));
-                return {};
-            case Op::Smulwy:
-                s.r[in.rd] = static_cast<uint32_t>((int64_t(sn()) * half(s.r[in.rm], (in.sub & 2) != 0)) >> 16);
-                return {};
-            case Op::Smlawy:
-                write_q(((int64_t(sn()) * half(s.r[in.rm], (in.sub & 2) != 0)) >> 16) + std::bit_cast<int32_t>(s.r[in.ra]));
-                return {};
-            case Op::Smlalxy:
-                write64(acc64() +
-                        std::bit_cast<uint64_t>(int64_t(half(s.r[in.rn], in.sub & 1)) * half(s.r[in.rm], (in.sub & 2) != 0)));
-                return {};
-            case Op::Smuad: write_q(dual(false)); return {};
-            case Op::Smusd: write_q(dual(true)); return {};
-            case Op::Smlad: write_q(dual(false) + std::bit_cast<int32_t>(s.r[in.ra])); return {};
-            case Op::Smlsd: write_q(dual(true) + std::bit_cast<int32_t>(s.r[in.ra])); return {};
-            case Op::Smlald: write64(acc64() + std::bit_cast<uint64_t>(dual(false))); return {};
-            case Op::Smlsld: write64(acc64() + std::bit_cast<uint64_t>(dual(true))); return {};
-            case Op::Smmul: return most_significant(0, 0);
-            case Op::Smmla: return most_significant(std::bit_cast<int32_t>(s.r[in.ra]), 1);
-            case Op::Smmls: return most_significant(std::bit_cast<int32_t>(s.r[in.ra]), -1);
-
-            // saturating
-            case Op::Qadd: {
-                bool q = false;
-                return saturated(signed_sat(int64_t(sm()) + sn(), 32, &q), q);
-            }
-            case Op::Qsub: {
-                bool q = false;
-                return saturated(signed_sat(int64_t(sm()) - sn(), 32, &q), q);
-            }
-            case Op::Qdadd: {
-                bool q = false;
-                const int64_t d = std::bit_cast<int32_t>(signed_sat(2 * int64_t(sn()), 32, &q));
-                return saturated(signed_sat(sm() + d, 32, &q), q);
-            }
-            case Op::Qdsub: {
-                bool q = false;
-                const int64_t d = std::bit_cast<int32_t>(signed_sat(2 * int64_t(sn()), 32, &q));
-                return saturated(signed_sat(sm() - d, 32, &q), q);
-            }
-            case Op::Ssat: {
-                bool q = false;
-                return saturated(signed_sat(std::bit_cast<int32_t>(shifted_rm()), in.imm2, &q), q);
-            }
-            case Op::Usat: {
-                bool q = false;
-                return saturated(unsigned_sat(std::bit_cast<int32_t>(shifted_rm()), in.imm2, &q), q);
-            }
-            case Op::Ssat16: return saturate16([this](int64_t x, bool* q) { return signed_sat(x, in.imm2, q); });
-            case Op::Usat16: return saturate16([this](int64_t x, bool* q) { return unsigned_sat(x, in.imm2, q); });
-            case Op::Parallel: return parallel();
-
-            // other data processing
-            case Op::Clz: s.r[in.rd] = static_cast<uint32_t>(std::countl_zero(s.r[in.rm])); return {};
-            case Op::Rev: s.r[in.rd] = std::byteswap(s.r[in.rm]); return {};
-            case Op::Rev16: {
-                const uint32_t m = s.r[in.rm];
-                s.r[in.rd] = ((m & 0x00FF00FF) << 8) | ((m >> 8) & 0x00FF00FF);
-                return {};
-            }
-            case Op::Revsh: {
-                const uint32_t m = s.r[in.rm];
-                s.r[in.rd] = std::bit_cast<uint32_t>(sext(((m & 0xFF) << 8) | ((m >> 8) & 0xFF), 16));
-                return {};
-            }
-            case Op::Rbit: {
-                const uint32_t m = s.r[in.rm];
-                uint32_t r = 0;
-                for (unsigned i = 0; i < 32; ++i) {
-                    r |= ((m >> i) & 1) << (31 - i);
-                }
-                s.r[in.rd] = r;
-                return {};
-            }
-            case Op::Sel: {
-                const uint32_t ge = (s.cpsr >> 16) & 0xF;
-                uint32_t r = 0;
-                for (unsigned i = 0; i < 4; ++i) {
-                    const uint32_t byte_mask = 0xFFu << (8 * i);
-                    r |= ((ge >> i) & 1) ? (s.r[in.rn] & byte_mask) : (s.r[in.rm] & byte_mask);
-                }
-                s.r[in.rd] = r;
-                return {};
-            }
-            case Op::Usad8: return sum_abs_diff(false);
-            case Op::Usada8: return sum_abs_diff(true);
-            case Op::Pkhbt: s.r[in.rd] = (shifted_rm() & 0xFFFF0000u) | (s.r[in.rn] & 0xFFFF); return {};
-            case Op::Pkhtb: s.r[in.rd] = (s.r[in.rn] & 0xFFFF0000u) | (shifted_rm() & 0xFFFF); return {};
-            case Op::Sxtb:
-                return extend([](uint32_t r, uint32_t a) { return a + std::bit_cast<uint32_t>(sext(r & 0xFF, 8)); });
-            case Op::Sxth:
-                return extend([](uint32_t r, uint32_t a) { return a + std::bit_cast<uint32_t>(sext(r & 0xFFFF, 16)); });
-            case Op::Uxtb: return extend([](uint32_t r, uint32_t a) { return a + (r & 0xFF); });
-            case Op::Uxth: return extend([](uint32_t r, uint32_t a) { return a + (r & 0xFFFF); });
-            case Op::Sxtb16:
-                return extend([](uint32_t r, uint32_t a) {
-                    return add_halves(a, std::bit_cast<uint32_t>(sext(r & 0xFF, 8)),
-                                      std::bit_cast<uint32_t>(sext((r >> 16) & 0xFF, 8)));
-                });
-            case Op::Uxtb16:
-                return extend([](uint32_t r, uint32_t a) { return add_halves(a, r & 0xFF, (r >> 16) & 0xFF); });
-            case Op::Bfc: return bitfield_insert(true);
-            case Op::Bfi: return bitfield_insert(false);
-            case Op::Sbfx: return bitfield_extract(true);
-            case Op::Ubfx: return bitfield_extract(false);
-
-            // branches
-            case Op::B: branch_write_pc(s, pc_read(pc, thumb) + in.imm); return {};
-            case Op::Bl:
-                s.r[14] = thumb ? (pc + in.length) | 1 : pc + 4;
-                branch_write_pc(s, pc_read(pc, thumb) + in.imm);
-                return {};
-            case Op::BlxImm:
-                if (thumb) {
-                    s.r[14] = (pc + 4) | 1;
-                    s.cpsr &= ~kCpsrT;
-                    s.pc = ((pc_read(pc, true) & ~3u) + in.imm) & ~3u;
-                } else {
-                    s.r[14] = pc + 4;
-                    s.cpsr |= kCpsrT;
-                    s.pc = (pc_read(pc, false) + in.imm) & ~1u;
-                }
-                return {};
-            case Op::Bx: bx_write_pc(s, reg(in.rm)); return {};
-            case Op::BlxReg: {
-                const uint32_t target = reg(in.rm);
-                s.r[14] = thumb ? (pc + 2) | 1 : pc + 4;
-                bx_write_pc(s, target);
-                return {};
-            }
-            case Op::Cbz:
-            case Op::Cbnz:
-                if ((s.r[in.rn] == 0) == (in.op == Op::Cbz)) {
-                    s.pc = pc_read(pc, true) + in.imm;
-                }
-                return {};
-            case Op::Tbb: return table_branch(1);
-            case Op::Tbh: return table_branch(2);
             case Op::It: s.set_itstate(in.reglist); return {};
-
-            // loads and stores
-            case Op::Ldr: return load_single(4, false);
-            case Op::Ldrb: return load_single(1, false);
-            case Op::Ldrh: return load_single(2, false);
-            case Op::Ldrsb: return load_single(1, true);
-            case Op::Ldrsh: return load_single(2, true);
-            case Op::Str: return store_single(4);
-            case Op::Strb: return store_single(1);
-            case Op::Strh: return store_single(2);
-            case Op::Ldrd: return load_dual();
-            case Op::Strd: return store_dual();
             case Op::Ldm: return block_transfer(true);
             case Op::Stm: return block_transfer(false);
-            case Op::Ldrex: return load_exclusive(4);
-            case Op::Ldrexb: return load_exclusive(1);
-            case Op::Ldrexh: return load_exclusive(2);
-            case Op::Ldrexd: return load_exclusive(8);
-            case Op::Strex: return store_exclusive(4);
-            case Op::Strexb: return store_exclusive(1);
-            case Op::Strexh: return store_exclusive(2);
-            case Op::Strexd: return store_exclusive(8);
             case Op::Clrex: env.exclusive_clear(); return {};
-            case Op::Swp:
-            case Op::Swpb: {
-                const unsigned size = in.op == Op::Swp ? 4 : 1;
-                const uint32_t a = s.r[in.rn];
-                uint32_t old = 0;
-                if (const Fault f = env.load(a, size, &old, false); f) {
-                    return abort(f, a, false);
-                }
-                if (const Fault f = env.store(a, size, s.r[in.rm], false); f) {
-                    return abort(f, a, true);
-                }
-                s.r[in.rd] = old;
-                return {};
-            }
-            case Op::Pld: case Op::Pli: return {};
 
             // status, exceptions, hints, barriers
             case Op::Mrs:
@@ -1746,7 +570,6 @@ struct Exec {
                     return undefined();
                 }
                 return take_smc(s, env, s.pc, s.cpsr);
-            case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Isb: return {};
             case Op::Yield: return Stop{StopKind::Yield, s.pc, 0};
             case Op::Wfi: return Stop{StopKind::Sleep, s.pc, 0};
             case Op::Wfe:
@@ -1908,7 +731,25 @@ struct Exec {
             case Op::NeonLdStMulti: return neon_load_store(Shape::Multi);
             case Op::NeonLdStLane: return neon_load_store(Shape::Lane);
             case Op::NeonLdStAll: return neon_load_store(Shape::All);
-            case Op::Count_: return undefined();
+
+            // semantics.h has the rest
+            case Op::And: case Op::Eor: case Op::Sub: case Op::Rsb: case Op::Add: case Op::Adc: case Op::Sbc: case Op::Rsc:
+            case Op::Tst: case Op::Teq: case Op::Cmp: case Op::Cmn: case Op::Orr: case Op::Mov: case Op::Bic: case Op::Mvn:
+            case Op::Orn: case Op::Movw: case Op::Movt: case Op::Mul: case Op::Mla: case Op::Mls: case Op::Umull:
+            case Op::Umlal: case Op::Smull: case Op::Smlal: case Op::Umaal: case Op::Smulxy: case Op::Smlaxy:
+            case Op::Smulwy: case Op::Smlawy: case Op::Smlalxy: case Op::Smuad: case Op::Smusd: case Op::Smlad:
+            case Op::Smlsd: case Op::Smlald: case Op::Smlsld: case Op::Smmul: case Op::Smmla: case Op::Smmls: case Op::Qadd:
+            case Op::Qsub: case Op::Qdadd: case Op::Qdsub: case Op::Ssat: case Op::Usat: case Op::Ssat16: case Op::Usat16:
+            case Op::Parallel: case Op::Clz: case Op::Rev: case Op::Rev16: case Op::Revsh: case Op::Rbit: case Op::Sel:
+            case Op::Usad8: case Op::Usada8: case Op::Pkhbt: case Op::Pkhtb: case Op::Sxtb: case Op::Sxth: case Op::Sxtb16:
+            case Op::Uxtb: case Op::Uxth: case Op::Uxtb16: case Op::Bfc: case Op::Bfi: case Op::Sbfx: case Op::Ubfx:
+            case Op::B: case Op::Bl: case Op::BlxImm: case Op::Bx: case Op::BlxReg: case Op::Cbz: case Op::Cbnz:
+            case Op::Tbb: case Op::Tbh: case Op::Ldr: case Op::Ldrb: case Op::Ldrh: case Op::Ldrsb: case Op::Ldrsh: case Op::Ldrd:
+            case Op::Str: case Op::Strb: case Op::Strh: case Op::Strd: case Op::Ldrex: case Op::Ldrexb: case Op::Ldrexh:
+            case Op::Ldrexd: case Op::Strex: case Op::Strexb: case Op::Strexh: case Op::Strexd: case Op::Swp: case Op::Swpb:
+            case Op::Pld: case Op::Pli: case Op::Nop: case Op::Dmb: case Op::Dsb: case Op::Isb:
+            case Op::Count_:
+                break;
         }
         return undefined();
     }
@@ -1934,8 +775,11 @@ inline Stop execute_insn(CpuState& s, Env& env, const Insn& in) {
     if (!condition_passed(s.cpsr, cond)) {
         return {};
     }
-    detail::Exec<Env> x{s, env, in, pc, thumb, in_it, spsr_now};
-    return x.run();
+    Interp<Env> numbers{s, env, pc, thumb, in_it, spsr_now};
+    if (perform(numbers, in)) {
+        return numbers.stop;
+    }
+    return detail::Exec<Env>{s, env, in, pc, thumb, spsr_now}.run();
 }
 
 // ---------------------------------------------------------------------------------------------- run_core

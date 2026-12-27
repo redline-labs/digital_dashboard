@@ -159,7 +159,7 @@ struct Insn {
     uint32_t imm2 = 0;
     uint32_t word = 0;     // the encoding (Thumb 32-bit: first halfword in the high half)
 
-    bool has(uint32_t f) const {
+    constexpr bool has(uint32_t f) const {
         return (flags & f) != 0;
     }
 };
