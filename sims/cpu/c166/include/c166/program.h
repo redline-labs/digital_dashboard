@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <vector>
 
 #include "c166/lift.h"
@@ -24,6 +25,7 @@ class Program final : public decompile::Program {
     }
     bool read(uint32_t address, std::span<uint8_t> out) const override;
     Instruction instruction(uint32_t address) override;
+    std::unique_ptr<decompile::Program> clone() const override { return std::make_unique<Program>(*this); }
 
    private:
     const decompile::Language& language_;

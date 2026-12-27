@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -18,6 +19,7 @@ class Program final : public decompile::Program {
     const decompile::Language& language() const override { return language_; }
     bool read(uint32_t address, std::span<uint8_t> out) const override;
     Instruction instruction(uint32_t address) override;
+    std::unique_ptr<decompile::Program> clone() const override { return std::make_unique<Program>(*this); }
 
    private:
     const decompile::Language& language_;

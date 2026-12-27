@@ -334,7 +334,7 @@ TEST(a_jump_to_a_function_is_a_call) {
     const auto with = [](const std::string& f, const std::string& g, std::set<uint32_t> functions) {
         return [=](decompile::Decompiler& d) {
             is(f, g)(d);
-            d.expect_functions(functions);
+            d.expect_functions(std::make_shared<std::set<uint32_t>>(functions));
         };
     };
     const Code jumps{0x38600005, 0x480007FC};  // li 3,5; b g

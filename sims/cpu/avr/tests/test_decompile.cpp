@@ -25,7 +25,8 @@ constexpr decompile::Language kLanguage = gcc_language("test", kChip);
 using Declare = std::function<void(decompile::Decompiler&)>;
 
 // The function that `write` assembles at kAt, with what `declare` says first; its C without spaces.
-decompile::Function function_of(const std::function<void(Assembler&)>& write, const Declare& declare = {}) {
+decompile::Function function_of(const std::function<void(Assembler&)>& write, const Declare& declare = {},
+                                const std::vector<decompile::Callee>& callees = {}) {
     Assembler a;
     a.org(kStart);
     write(a);
@@ -37,9 +38,8 @@ decompile::Function function_of(const std::function<void(Assembler&)>& write, co
     if (declare) {
         declare(decompiler);
     }
-    decompile::Function f = decompiler.decompile(kAt);
-    CHECK_EQ(decompiler.decompile(kAt).c, f.c);  // it leaves nothing behind
-if (getenv("SHOW")) printf("%s\n", f.c.c_str());
+    decompile::Function f = decompiler.decompile(kAt, callees);
+    CHECK_EQ(decompiler.decompile(kAt, callees).c, f.c);  // it leaves nothing behind
     std::erase_if(f.c, [](char c) { return c == ' ' || c == '\n'; });
     return f;
 }
@@ -318,8 +318,9 @@ TEST(what_a_call_leaves_alone) {
             a.op(Op::Ret);
         };
         says(c_of(write), "extraout_");
-        says(c_of(write, [](decompile::Decompiler& d) { d.expect_kept(kAt + 16, d.decompile(kAt + 16).kept); }),
-             "returnparam_1;");
+        std::vector<decompile::Callee> known{{.address = kAt + 16}};
+        function_of(write, [&](decompile::Decompiler& d) { known.front().kept = d.decompile(kAt + 16).kept; });
+        says(function_of(write, {}, known).c, "returnparam_1;");
     }
 }
 

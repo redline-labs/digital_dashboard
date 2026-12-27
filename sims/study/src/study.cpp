@@ -14,6 +14,7 @@
 
 #include "common/files.h"
 #include "host/control.h"
+#include "workers.h"
 
 namespace sim::study {
 
@@ -28,6 +29,7 @@ using annotations::parse_address;
 using annotations::Status;
 using common::ControlError;
 using decompile::Reference;
+using Extent = decompile::Decompiler::Extent;
 
 [[noreturn]] void bad(const std::string& what) {
     throw ControlError(common::ControlErrorReason::BadParams, what);
@@ -49,6 +51,8 @@ bool flag(const json& params, const char* name) {
     }
     return it->get<bool>();
 }
+
+constexpr size_t kWorthSaying = 1000;  // functions, of which many take a minute
 
 std::string lower(std::string s) {
     std::ranges::transform(s, s.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; });
@@ -137,15 +141,24 @@ json change_json(const Change& c, std::optional<Kind> kind, const std::string& k
 
 // ---------------------------------------------------------------------------------- what the store says
 
-Study::Study(decompile::Program& program, std::vector<uint32_t> roots, annotations::Store& store)
-    : program_(program), roots_(std::move(roots)), store_(store), runs_(store.path(), store.firmware()) {
+Study::Study(decompile::Program& program, const Entries& entries, annotations::Store& store)
+    : program_(program), store_(store), runs_(store.path(), store.firmware()) {
+    for (const uint32_t pointer : entries.roots) {
+        roots_.insert(program_.enter(pointer));
+    }
+    for (const std::vector<uint32_t>* const pointers : {&entries.roots, &entries.pointed_to}) {
+        for (const uint32_t pointer : *pointers) {
+            entries_.try_emplace(program_.enter(pointer), pointer);
+        }
+    }
+    pointers_ = entries_;
     runs_.refresh();
     version_ = store_.version();
     adopt(store_.all());
 }
 Study::~Study() = default;
 
-std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all) const {
+std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all, decompile::Program& program) const {
     std::map<Place, std::map<std::string, std::string, std::less<>>> things;
     for (const Annotation& a : all) {
         things[{a.kind, a.key}][a.field] = a.value;
@@ -167,7 +180,7 @@ std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all) co
         }
     };
 
-    auto d = std::make_unique<decompile::Decompiler>(program_);
+    auto d = std::make_unique<decompile::Decompiler>(program);
     std::vector<std::pair<std::string, std::string>> definitions;
     each(Kind::Type, [&](const std::string& key, const auto& fields) {
         const std::string definition = field(fields, "definition");
@@ -239,7 +252,7 @@ std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all) co
 
 std::string Study::check(const Annotations& all) {
     try {
-        checked_ = declare(all);
+        checked_ = declare(all, program_);
     } catch (const std::runtime_error& e) {
         return e.what();
     }
@@ -257,12 +270,14 @@ void Study::adopt(Annotations all) {
         return keys;
     };
     if (!std::ranges::includes(functions(all), functions(all_))) {
-        functions_.clear();  // one that only an annotation knew is part of what jumps to it again
+        // (one that only an annotation knew is part of what jumps to it again)
+        functions_ = std::make_shared<std::set<uint32_t>>();
         analyses_.clear();
         complete_ = false;
     }
-    decompiler_ = checked_ ? std::move(checked_) : declare(all);
+    decompiler_ = checked_ ? std::move(checked_) : declare(all, program_);
     decompiler_->expect_functions(functions_);
+    workers_.reset();
     all_ = std::move(all);
     index_.clear();
     things_.clear();
@@ -295,25 +310,10 @@ void Study::adopt(Annotations all) {
             by_name_.try_emplace(std::string(r.name), r.address);
         }
     }
-    for (const auto& [address, a] : analyses_) {
-        if (a.settled) {
-            expect(address, a);
-        }
-    }
 }
 
 bool Study::has_prototype(uint32_t address) const {
-    return !value_of(Kind::Function, address_key(address), "prototype").empty() || std::ranges::contains(roots_, address);
-}
-
-void Study::expect(uint32_t address, const Analysis& a) {
-    if (!a.error.empty() || !a.warnings.empty()) {
-        return;  // it may not have been seen whole
-    }
-    if (!has_prototype(address)) {
-        decompiler_->expect_parameters(address, a.parameters);
-    }
-    decompiler_->expect_kept(address, a.kept);
+    return !value_of(Kind::Function, address_key(address), "prototype").empty() || roots_.contains(address);
 }
 
 void Study::forget(const Change& change) {
@@ -428,75 +428,161 @@ uint32_t Study::address_param(const json& params, const char* name) const {
 
 // ---------------------------------------------------------------------------------- analysis
 
+uint32_t Study::pointer_of(uint32_t address) const {
+    const auto it = pointers_.find(address);
+    return it != pointers_.end() ? it->second : address;
+}
+
+decompile::Program& Study::program_in(uint32_t function) const {
+    program_.enter(pointer_of(function));
+    return program_;
+}
+bool Study::is_code(uint32_t address) const {
+    return program_in(address).instruction(address).length != 0;
+}
+
+std::vector<uint32_t> Study::Analysis::calls() const {
+    std::set<uint32_t> out;
+    for (const Reference& r : references) {
+        if (r.kind == Reference::Kind::Call) {
+            out.insert(r.to);
+        }
+    }
+    return {out.begin(), out.end()};
+}
+
+// Those that a function calls, with what is known of them: nothing of one that may not have been seen whole.
+std::vector<decompile::Callee> Study::known_of(const std::vector<uint32_t>& calls,
+                                               const std::function<bool(uint32_t)>& is_settled) const {
+    std::vector<decompile::Callee> out;
+    for (const uint32_t to : calls) {
+        out.push_back({.address = to});
+        const auto it = analyses_.find(to);
+        if (it != analyses_.end() && is_settled(to) && it->second.error.empty() && it->second.warnings.empty()) {
+            if (!has_prototype(to)) {
+                out.back().parameters = it->second.parameters;
+            }
+            out.back().kept = it->second.kept;
+        }
+    }
+    return out;
+}
+
 decompile::Function Study::decompile(uint32_t address) {
-    if (program_.instruction(address).length == 0) {
+    if (!is_code(address)) {
         bad("there is no instruction at " + address_key(address));
     }
-    return decompiler_->decompile(address);
+    return decompile(*decompiler_, address);
+}
+decompile::Function Study::decompile(decompile::Decompiler& decompiler, uint32_t address) const {
+    const auto it = analyses_.find(address);
+    const auto calls = it != analyses_.end() ? it->second.calls() : std::vector<uint32_t>();
+    return decompiler.decompile(pointer_of(address), known_of(calls, [this](uint32_t to) {
+                                    return analyses_.at(to).settled;
+                                }));
 }
 
 const Study::Analysis& Study::analyse(uint32_t address) {
     if (const auto it = analyses_.find(address); it != analyses_.end()) {
         return it->second;
     }
-    return analyses_[address] = analysis_of(address);
+    return analyses_[address] = analysis_of(*decompiler_, program_, address, {}, Extent::NoText);
 }
 
-Study::Analysis Study::analysis_of(uint32_t address) {
+Study::Analysis Study::analysis_of(decompile::Decompiler& decompiler, const decompile::Program& program,
+                                   uint32_t address, const std::vector<decompile::Callee>& callees,
+                                   decompile::Decompiler::Extent extent) const {
     Analysis a;
     try {
-        decompile::Function f = decompile(address);
-        a = {std::move(f.references), std::move(f.code), std::move(f.warnings), std::move(f.not_found),
+        decompile::Function f = decompiler.decompile(pointer_of(address), callees, extent);
+        a = {std::move(f.references), {}, std::move(f.code), std::move(f.warnings), std::move(f.not_found),
              std::move(f.parameters), std::move(f.jumps), std::move(f.kept), "", false};
+        for (const uint32_t to : a.calls()) {
+            a.leads_to.push_back(program.pointer_to(to));
+        }
     } catch (const std::runtime_error& e) {
         a.error = e.what();
     }
     return a;
 }
 
+Workers& Study::workers() {
+    if (!workers_) {
+        workers_ = std::make_unique<Workers>(program_, [this](decompile::Program& program) {
+            return declare(all_, program);
+        });
+    }
+    return *workers_;
+}
+
+// In waves, each what the one before led to: what is found does not depend on which was looked at first.
 void Study::analyse_all() {
     if (complete_) {
         return;
     }
-    std::deque<uint32_t> pending(roots_.begin(), roots_.end());
+    std::set<uint32_t> pending;
+    pointers_ = entries_;
+    for (const auto& entry : entries_) {
+        pending.insert(entry.first);
+    }
     for (const auto& [address, thing] : things_) {
         if (thing.kind == Kind::Function) {
-            pending.push_back(address);
+            pending.insert(address);
         }
     }
     for (const Runs::Branch& b : runs_.branches()) {
         if (b.way == Runs::Way::Call) {
-            pending.push_back(b.to);
+            pending.insert(b.to);
         }
     }
     std::set<uint32_t> seen;
     while (!pending.empty()) {
-        for (; !pending.empty(); pending.pop_front()) {
-            const uint32_t address = pending.front();
-            if (!seen.insert(address).second || program_.instruction(address).length == 0) {
-                continue;
-            }
-            for (const Reference& r : analyse(address).references) {
-                if (r.kind == Reference::Kind::Call) {
-                    pending.push_back(r.to);
+        while (!pending.empty()) {
+            std::vector<uint32_t> wave;
+            std::vector<uint32_t> unknown;
+            for (const uint32_t address : pending) {
+                if (seen.insert(address).second && is_code(address)) {
+                    wave.push_back(address);
+                    if (!analyses_.contains(address)) {
+                        unknown.push_back(address);
+                    }
                 }
+            }
+            std::vector<Analysis> found(unknown.size());
+            workers().each(unknown.size(), [&](Worker& worker, size_t k) {
+                worker.decompiler->expect_functions(functions_);
+                found[k] = analysis_of(*worker.decompiler, *worker.program, unknown[k], {}, Extent::Calls);
+            });
+            for (size_t k = 0; k < unknown.size(); k++) {
+                analyses_[unknown[k]] = std::move(found[k]);
+            }
+            pending.clear();
+            for (const uint32_t address : wave) {
+                for (const uint32_t pointer : analyses_.at(address).leads_to) {
+                    const uint32_t to = program_.enter(pointer);
+                    pointers_.try_emplace(to, pointer);
+                    pending.insert(to);
+                }
+            }
+            if (wave.size() > kWorthSaying) {
+                SPDLOG_INFO("{} functions", analyses_.size());
             }
         }
         // An address that was pushed and returned to is a function's, unless it is inside of one.
         const Owners known = owners();
         for (const Runs::Branch& b : runs_.branches()) {
             if (b.way == Runs::Way::Return && !seen.contains(b.to) && !owner(known, b.to)) {
-                pending.push_back(b.to);
+                pending.insert(b.to);
             }
         }
         // To jump to a function is to call it. Those that did before it was known to be one are looked at again.
-        if (pending.empty() && functions_ != seen) {
-            const std::set<uint32_t> before = std::exchange(functions_, seen);
+        if (pending.empty() && *functions_ != seen) {
+            const auto before = std::exchange(functions_, std::make_shared<std::set<uint32_t>>(seen));
             decompiler_->expect_functions(functions_);
-            const auto is_new = [&](uint32_t to) { return seen.contains(to) && !before.contains(to); };
+            const auto is_new = [&](uint32_t to) { return seen.contains(to) && !before->contains(to); };
             for (const auto& [address, a] : analyses_) {
                 if (std::ranges::any_of(a.jumps, [&](uint32_t to) { return to != address && is_new(to); })) {
-                    pending.push_back(address);
+                    pending.insert(address);
                 }
             }
             for (const uint32_t address : pending) {
@@ -507,12 +593,14 @@ void Study::analyse_all() {
     }
     std::erase_if(analyses_, [&](const auto& entry) { return !seen.contains(entry.first); });
     settle();
+    workers_.reset();
     complete_ = true;
 }
 
-// Once more, those that are called before those that call them, so that a caller knows what a function without a
-// prototype takes, and which registers any function leaves alone. Where functions call each other in a ring, it starts at the lowest address.
-void Study::settle() {
+// Those that are called before those that call them. Where functions call each other in a ring, it starts at the lowest
+// address.
+std::vector<uint32_t> Study::from_the_bottom() const {
+    std::vector<uint32_t> out;
     std::vector<std::pair<uint32_t, bool>> stack;  // a function, and whether what it calls is done
     std::set<uint32_t> seen;
     for (const auto& entry : analyses_) {
@@ -521,38 +609,60 @@ void Study::settle() {
             const auto [address, called_done] = stack.back();
             stack.pop_back();
             const auto it = analyses_.find(address);
-            if (it == analyses_.end() || it->second.settled || (!called_done && !seen.insert(address).second)) {
+            if (it == analyses_.end() || it->second.settled) {
                 continue;
             }
-            std::set<uint32_t> calls;
-            for (const Reference& r : it->second.references) {
-                if (r.kind == Reference::Kind::Call) {
-                    calls.insert(r.to);
-                }
-            }
-            if (!called_done) {
+            if (called_done) {
+                out.push_back(address);
+            } else if (seen.insert(address).second) {
                 stack.emplace_back(address, true);
-                for (const uint32_t to : calls | std::views::reverse) {
+                for (const uint32_t to : it->second.calls() | std::views::reverse) {
                     stack.emplace_back(to, false);
                 }
-                continue;
             }
-            Analysis& a = it->second;
-            if (!calls.empty()) {
-                a = analysis_of(address);  // in its place: the outer loop is in this map
-            }
-            for (const uint32_t to : calls) {
-                const auto called = analyses_.find(to);
-                const bool known = called != analyses_.end() && called->second.settled && called->second.error.empty() &&
-                                   called->second.warnings.empty();
-                std::erase_if(a.kept, [&](const std::string& name) {
-                    return !known || !std::ranges::contains(called->second.kept, name);
-                });
-            }
-            a.settled = true;
-            expect(address, a);
         }
     }
+    return out;
+}
+
+// Once more, so that a caller knows what a function without a prototype takes, and which registers any function leaves
+// alone.
+void Study::settle() {
+    const std::vector<uint32_t> order = from_the_bottom();
+    std::map<uint32_t, size_t> place;
+    for (size_t k = 0; k < order.size(); k++) {
+        place[order[k]] = k;
+    }
+    std::vector<std::vector<uint32_t>> calls(order.size());
+    std::vector<std::vector<size_t>> after(order.size());
+    for (size_t k = 0; k < order.size(); k++) {
+        calls[k] = analyses_.at(order[k]).calls();
+        for (const uint32_t to : calls[k]) {
+            if (const auto it = place.find(to); it != place.end() && it->second < k) {
+                after[k].push_back(it->second);
+            }
+        }
+    }
+    workers().in_order(after, [&](Worker& worker, size_t k) {
+        // (one that is not in the order was settled before; `settled` of one that is may be being written)
+        const auto is_settled = [&](uint32_t to) {
+            const auto it = place.find(to);
+            return it != place.end() ? it->second < k : analyses_.contains(to);
+        };
+        Analysis& a = analyses_.at(order[k]);
+        const std::vector<decompile::Callee> known = known_of(calls[k], is_settled);
+        if (!calls[k].empty()) {
+            worker.decompiler->expect_functions(functions_);
+            a = analysis_of(*worker.decompiler, *worker.program, order[k], known, Extent::NoText);
+        }
+        for (const uint32_t to : calls[k]) {
+            const auto called = std::ranges::find(known, to, &decompile::Callee::address);
+            std::erase_if(a.kept, [&](const std::string& name) {
+                return !std::ranges::contains(called->kept, name);
+            });
+        }
+        a.settled = true;
+    });
 }
 
 json Study::status(const json&) {
@@ -662,10 +772,11 @@ json Study::seen_of(uint32_t address, const std::vector<decompile::Range>& code)
     std::vector<uint32_t> never_taken;
     size_t total = 0;
     size_t ran = 0;
+    decompile::Program& program = program_in(address);
     for (const decompile::Range& r : code) {
         bool gap = false;
         for (uint32_t at = r.first; at <= r.last;) {
-            const uint32_t length = program_.instruction(at).length;
+            const uint32_t length = program.instruction(at).length;
             if (length == 0) {
                 break;
             }
@@ -883,9 +994,10 @@ json Study::function(const json& params) {
     }
     if (flag(params, "disassembly")) {
         std::string text;
+        decompile::Program& program = program_in(address);
         for (const decompile::Range& r : f.code) {
             for (uint32_t at = r.first; at <= r.last;) {
-                const decompile::Program::Instruction in = program_.instruction(at);
+                const decompile::Program::Instruction in = program.instruction(at);
                 if (in.length == 0) {
                     break;
                 }
@@ -918,7 +1030,7 @@ std::vector<Edit> Study::parse_edit(const json& edit) {
     std::string key;
     const auto function = [&] {
         const uint32_t address = address_param(edit, "function");
-        if (program_.instruction(address).length == 0) {
+        if (!is_code(address)) {
             bad("there is no function at " + address_key(address));
         }
         return address;
@@ -926,7 +1038,7 @@ std::vector<Edit> Study::parse_edit(const json& edit) {
     switch (*kind) {
         case Kind::Function:
             key = address_key(address_param(edit, "at"));
-            if (program_.instruction(address_of(key)).length == 0) {
+            if (!is_code(address_of(key))) {
                 bad("there is no instruction at " + key);
             }
             break;
@@ -1199,17 +1311,20 @@ json Study::search(const json& params) {
     };
     if (flag(params, "in_c")) {
         analyse_all();
-        for (const auto& [address, a] : analyses_) {
-            if (!a.error.empty()) {
-                continue;
-            }
-            std::istringstream c(decompile(address).c);
+        std::vector<std::vector<std::string>> lines(analyses_.size());
+        const std::vector<uint32_t> all = each_function([&](size_t k, const decompile::Function& f) {
+            std::istringstream c(f.c);
             for (std::string line; std::getline(c, line);) {
                 if (lower(line).contains(query)) {
-                    json entry = describe(address);
-                    entry["line"] = line.substr(std::min(line.find_first_not_of(' '), line.size()));
-                    add(std::move(entry));
+                    lines[k].push_back(line.substr(std::min(line.find_first_not_of(' '), line.size())));
                 }
+            }
+        });
+        for (size_t k = 0; k < all.size(); k++) {
+            for (std::string& line : lines[k]) {
+                json entry = describe(all[k]);
+                entry["line"] = std::move(line);
+                add(std::move(entry));
             }
         }
     } else {
@@ -1369,7 +1484,22 @@ json Study::import_text(const json& params) {
                                 [this](const Annotations& a) { return check(a); }));
 }
 
-json Study::source() const {
+std::vector<uint32_t> Study::each_function(const std::function<void(size_t, const decompile::Function&)>& f) {
+    std::vector<uint32_t> all;
+    for (const auto& [address, a] : analyses_) {
+        if (a.error.empty()) {
+            all.push_back(address);
+        }
+    }
+    workers().each(all.size(), [&](Worker& worker, size_t k) {
+        worker.decompiler->expect_functions(functions_);
+        f(k, decompile(*worker.decompiler, all[k]));
+    });
+    workers_.reset();
+    return all;
+}
+
+json Study::source() {
     const auto range = [](const decompile::Range& r) { return json::array({r.first, r.last}); };
     std::vector<std::string> wanted;  // types, and then what those are made of
 
@@ -1390,12 +1520,9 @@ json Study::source() const {
         wanted.push_back(type);
     }
 
-    json functions = json::array();
-    for (const auto& [address, a] : analyses_) {
-        if (!a.error.empty()) {
-            continue;
-        }
-        const decompile::Function f = decompiler_->decompile(address);
+    std::vector<json> functions(analyses_.size());
+    std::vector<std::vector<std::string>> types_of(analyses_.size());
+    const std::vector<uint32_t> all = each_function([&](size_t k, const decompile::Function& f) {
         // It starts with empty lines, and its lines count from there.
         const size_t skipped = std::min(f.c.find_first_not_of('\n'), f.c.size());
         json statements = json::array();
@@ -1417,15 +1544,22 @@ json Study::source() const {
                 holders.push_back(std::move(holder));
             }
             variables.push_back({{"name", l.name}, {"type", l.type}, {"parameter", l.parameter}, {"holders", std::move(holders)}});
-            wanted.push_back(l.type);
+            types_of[k].push_back(l.type);
         }
         json code = json::array();
         std::ranges::transform(f.code, std::back_inserter(code), range);
-        const std::string name = value_of(Kind::Function, address_key(address), "name");
+        functions[k] = {{"code", std::move(code)},
+                        {"statements", std::move(statements)}, {"variables", std::move(variables)}};
         std::string c = f.c.substr(skipped);
         c.resize(c.find_last_not_of('\n') + 1);
-        functions.push_back({{"address", address}, {"name", name.empty() ? std::format("func_0x{:08x}", address) : name},
-                             {"c", std::move(c)}, {"code", std::move(code)}, {"statements", std::move(statements)}, {"variables", std::move(variables)}});
+        functions[k]["c"] = std::move(c);
+    });
+    functions.resize(all.size());
+    for (size_t k = 0; k < all.size(); k++) {
+        const std::string name = value_of(Kind::Function, address_key(all[k]), "name");
+        functions[k]["address"] = all[k];
+        functions[k]["name"] = name.empty() ? std::format("func_0x{:08x}", all[k]) : name;
+        wanted.insert(wanted.end(), types_of[k].begin(), types_of[k].end());
     }
 
     json types = json::object();

@@ -9,6 +9,7 @@
 #include "annotations/store.h"
 #include "cli/program.h"
 #include "decompile/decompiler.h"
+#include "study/study.h"
 
 namespace sim::study {
 
@@ -16,7 +17,7 @@ struct Subject {
     std::string app;  // as an agent knows it: "blackbox_study"
     annotations::Firmware firmware;
     decompile::Program& program;
-    std::vector<uint32_t> roots;
+    Entries entries;
 };
 
 // A board adds its own options, for where its firmware is, to these.

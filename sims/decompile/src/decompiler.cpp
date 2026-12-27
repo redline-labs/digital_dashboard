@@ -252,6 +252,14 @@ void sort_effects(std::vector<ghidra::EffectRecord>& effects) {
     });
 }
 
+// An action of ours can be put behind Ghidra's, and with this between them.
+template <auto kMember>
+struct ReachActions {
+    friend std::vector<ghidra::Action*>& actions_of(ghidra::ActionGroup& group) { return group.*kMember; }
+};
+template struct ReachActions<&ghidra::ActionGroup::list>;
+std::vector<ghidra::Action*>& actions_of(ghidra::ActionGroup& group);
+
 // Nor does it let anybody else have the last word on what is printed.
 template <auto kEmit, auto kLowest>
 struct ReachPrinting {
@@ -396,7 +404,7 @@ class Translator : public ghidra::Translate {
         if (const auto ops = in.meaning->ops(); !ops.empty() && ops.back().code == pcode::OpCode::Branch) {
             const pcode::Varnode to_there = ops.back().in[0];
             if (to_there.space == pcode::Space::Ram && to_there.offset != within &&
-                functions.contains(static_cast<uint32_t>(to_there.offset))) {
+                functions->contains(static_cast<uint32_t>(to_there.offset))) {
                 in.meaning->change_last(pcode::OpCode::Call);
                 in.meaning->add(pcode::OpCode::Return, {}, {pcode::constant(0, 1)});
             }
@@ -427,7 +435,8 @@ class Translator : public ghidra::Translate {
 
     // The instructions that were asked for: flow is followed once, at the start of an analysis.
     mutable Code fetched;
-    mutable std::set<uint32_t> functions;  // where they are known to start
+    // where they are known to start
+    mutable std::shared_ptr<const std::set<uint32_t>> functions = std::make_shared<std::set<uint32_t>>();
     mutable uint32_t within = 0;           // the one that is being looked at
 
    private:
@@ -662,6 +671,29 @@ class TableBases : public ghidra::Action {
     Found& unnamed_;
 };
 
+// Of a register pair that is read, Ghidra makes two reads, and does not expect that the instruction that read it was
+// found to be unreachable meanwhile: it follows a null pointer. Those that nobody reads go before that.
+class UnreadPairs : public ghidra::Action {
+   public:
+    UnreadPairs() : Action(0, "unreadpairs", kGroup) {}
+    Action* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new UnreadPairs : nullptr;
+    }
+    ghidra::int4 apply(ghidra::Funcdata& f) override {
+        const ghidra::AddrSpace* const pairs = f.getArch()->getJoinSpace();
+        for (auto it = f.beginLoc(f.getArch()->getJoinSpace()); it != f.endLoc() && (*it)->getSpace() == pairs;) {
+            ghidra::Varnode* const v = *it++;
+            if (v->isFree() && v->hasNoDescend()) {
+                f.deleteVarnode(v);
+            }
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "base";
+};
+
 // What a function saves on the stack for its caller is no variable of its own. Ghidra knows that of a register that is
 // saved whole. This is for half of a pair, and for a condition register whose bits are registers.
 class SavedParts : public ghidra::Action {
@@ -863,6 +895,10 @@ class Definition {
 };
 
 // ---------------------------------------------------------------------------------- all of it
+// Ghidra's parser of C keeps what it is doing in globals, and its printer the number of the next token and its tables
+// of operators: decompilers on other threads wait for each other there. The analysis shares nothing.
+std::mutex shared_state;
+
 class Machine : public ghidra::Architecture {
    public:
     explicit Machine(Program& program) : program_(program) { archid = str(program.language().name); }
@@ -878,6 +914,7 @@ class Machine : public ghidra::Architecture {
     // language's are near ones, that of the stack has the width.
     template <class F>
     auto parsed(F&& parse) {
+        const std::scoped_lock lock(shared_state);
         ghidra::AddrSpace*& space = data_space_of(*this);
         const auto back = [&space](ghidra::AddrSpace* data) { space = data; };
         const std::unique_ptr<ghidra::AddrSpace, decltype(back)> restoring(space, back);
@@ -933,6 +970,8 @@ class Machine : public ghidra::Architecture {
         auto& group = dynamic_cast<ghidra::ActionGroup&>(*loop);
         group.addAction(new TableBases(program_.language().tables, unnamed_tables));
         group.addAction(new SavedParts);
+        auto& actions = actions_of(group);
+        actions.insert(std::ranges::find(actions, "heritage", &ghidra::Action::getName), new UnreadPairs);
         allacts.resetDefaults();
     }
 
@@ -1108,12 +1147,32 @@ void by_instruction(const Code& code, std::set<Reference>& references) {
     references = std::move(all);
 }
 
+// The function's code, and what its instructions say of where it goes.
+void add_code(const Code& code, std::set<Reference>& references, Function& out) {
+    // (not from its blocks: the decompiler joins and moves them)
+    for (const auto& [at, instruction] : code) {
+        const uint32_t length = instruction.length;
+        out.jumps.insert(out.jumps.end(), instruction.jumps.begin(), instruction.jumps.end());
+        if (!out.code.empty() && out.code.back().last + 1 == at) {
+            out.code.back().last = at + length - 1;
+        } else {
+            out.code.push_back({at, at + length - 1});
+        }
+    }
+    // The decompiler makes a call of what the same code jumps to a jump too: only the instructions still have it.
+    for (const auto& [at, instruction] : code) {
+        if (instruction.calls_to && std::ranges::contains(out.jumps, *instruction.calls_to)) {
+            references.insert({.kind = Reference::Kind::Call, .from = at, .to = *instruction.calls_to});
+        }
+    }
+}
+
 }  // namespace
 
 struct Decompiler::Impl {
-    explicit Impl(Program& program) : language(program.language()), machine(program) {
-        processor = processor_spec(program.language());
-        compiler = compiler_spec(program.language());
+    explicit Impl(Program& p) : program(p), language(p.language()), machine(p) {
+        processor = processor_spec(language);
+        compiler = compiler_spec(language);
         ghidra::DocumentStorage store;
         store.registerTag(processor.get());
         store.registerTag(compiler.get());
@@ -1130,6 +1189,7 @@ struct Decompiler::Impl {
         // A constant is an address where its type says so: of 16 bits, -400 would be the register at FE70h. One of 32 is
         // also if something is declared there.
         machine.infer_pointers = language.segment.empty() && language.pointer_size == 4;
+        machine.funcptr_align = language.code_pointer_tag;
     }
     ghidra::Address at(uint32_t address) const { return {machine.getDefaultCodeSpace(), address}; }
     ghidra::Scope& globals() const { return *machine.symboltab->getGlobalScope(); }
@@ -1141,6 +1201,11 @@ struct Decompiler::Impl {
             machine.nameFunction(at(address), name);
         }
         return *globals().addFunction(at(address), name)->getFunction();
+    }
+    ghidra::Funcdata& declared_function(uint32_t address, std::string name = {}) {
+        ghidra::Funcdata& f = function(address, std::move(name));
+        declared.insert(f.getSymbol());
+        return f;
     }
     ghidra::Datatype* type(const std::string& text) {
         // as a parameter would be declared: an array's size goes behind the name
@@ -1174,20 +1239,23 @@ struct Decompiler::Impl {
     std::vector<std::string> kept();
     // Symbols for what constants point to and nobody declared, as there would be had it been used directly.
     bool add_pointed_to(ghidra::Funcdata& f);
+    // Functions for what is called through a constant (it is a call like any other, that only took more instructions),
+    // and for those it has pointers to.
+    bool add_functions(ghidra::Funcdata& f);
+    std::set<Reference> called_through_constants(ghidra::Funcdata& f);
     // Parses it; `begun` is the type that has its name but no members yet, if others may point to it.
     void define(const Definition& definition, ghidra::Datatype* begun);
     // Leaves only what was declared, so that no function's C depends on which others were decompiled before it.
     void forget(ghidra::Funcdata& f);
 
+    Program& program;
     const Language& language;
     std::unique_ptr<ghidra::Element> processor;
     std::unique_ptr<ghidra::Element> compiler;
     Machine machine;
     LineRecorder* lines = nullptr;
     std::map<uint32_t, std::vector<Named>> named;  // by function
-    std::set<const ghidra::Symbol*> declared;      // data
-    std::map<uint32_t, std::vector<std::string>> expected;  // expect_parameters
-    std::map<uint32_t, std::vector<std::string>> kept_by;   // expect_kept
+    std::set<const ghidra::Symbol*> declared;      // functions and data
 };
 
 void Decompiler::Impl::analyse(ghidra::Funcdata& f) {
@@ -1303,12 +1371,53 @@ bool Decompiler::Impl::add_pointed_to(ghidra::Funcdata& f) {
     return added;
 }
 
+std::set<Reference> Decompiler::Impl::called_through_constants(ghidra::Funcdata& f) {
+    std::set<Reference> out;
+    for (int k = 0; k < f.numCalls(); k++) {
+        const ghidra::PcodeOp& op = *f.getCallSpecs(k)->getOp();
+        const ghidra::Varnode* to = op.getIn(0);
+        while (to->isWritten() && to->getDef()->code() == ghidra::CPUI_COPY) {
+            to = to->getDef()->getIn(0);
+        }
+        if (op.code() == ghidra::CPUI_CALLIND && to->isConstant()) {
+            const uint32_t address = program.code_at(uint32_t(to->getOffset()));
+            if (program.instruction(address).length != 0) {
+                out.insert({Reference::Kind::Call, uint32_t(op.getAddr().getOffset()), address});
+            }
+        }
+    }
+    return out;
+}
+
+bool Decompiler::Impl::add_functions(ghidra::Funcdata& f) {
+    bool added = false;
+    for (const Reference& r : called_through_constants(f)) {
+        if (globals().findFunction(at(r.to)) == nullptr) {
+            function(r.to);
+            added = true;
+        }
+    }
+    const std::set<uint32_t>& known = *machine.translator().functions;
+    for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
+        for (int k = 0; k < (*it)->numInput(); k++) {
+            const ghidra::Varnode& v = *(*it)->getIn(k);
+            const auto value = uint32_t(v.getOffset());
+            if (v.isConstant() && v.getSize() == language.pointer_size && known.contains(value) &&
+                globals().findFunction(at(value)) == nullptr) {
+                function(value);
+                added = true;
+            }
+        }
+    }
+    return added;
+}
+
 void Decompiler::Impl::forget(ghidra::Funcdata& f) {
     machine.clearAnalysis(&f);
     std::set<ghidra::Symbol*> found;
     for (auto it = globals().begin(); it != globals().end(); ++it) {
         ghidra::Symbol* const symbol = (*it)->getSymbol();
-        if (dynamic_cast<ghidra::FunctionSymbol*>(symbol) == nullptr && !declared.contains(symbol)) {
+        if (!declared.contains(symbol)) {
             found.insert(symbol);
         }
     }
@@ -1377,7 +1486,10 @@ void Decompiler::Impl::locals(ghidra::Funcdata& f, uint32_t address, Function& o
 
 Decompiler::Decompiler(Program& program) {
     initialize_library();
-    guarded("setting up the decompiler", [&] { impl_ = std::make_unique<Impl>(program); });
+    guarded("setting up the decompiler", [&] {
+        const std::scoped_lock lock(shared_state);
+        impl_ = std::make_unique<Impl>(program);
+    });
 }
 Decompiler::~Decompiler() = default;
 
@@ -1478,7 +1590,7 @@ void Decompiler::add_types(std::vector<std::pair<std::string, std::string>> defi
 
 void Decompiler::declare_function(uint32_t address, const std::string& name, const std::string& prototype) {
     guarded("declaring a function", [&] {
-        ghidra::Funcdata& f = impl_->function(address, name);
+        ghidra::Funcdata& f = impl_->declared_function(address, name);
         if (prototype.empty()) {
             return;
         }
@@ -1496,28 +1608,8 @@ void Decompiler::declare_function(uint32_t address, const std::string& name, con
     });
 }
 
-void Decompiler::expect_parameters(uint32_t address, const std::vector<std::string>& types) {
-    guarded("expecting parameters", [&] {
-        ghidra::FuncProto& prototype = impl_->function(address).getFuncProto();
-        if (impl_->expected.contains(address)) {
-            Impl::expect_nothing(prototype);
-        } else if (prototype.isInputLocked()) {
-            throw std::runtime_error("the function has a prototype");
-        }
-        impl_->expect(prototype, types);
-        impl_->expected[address] = types;
-    });
-}
-
-void Decompiler::expect_functions(std::set<uint32_t> at) {
+void Decompiler::expect_functions(std::shared_ptr<const std::set<uint32_t>> at) {
     impl_->machine.translator().functions = std::move(at);
-}
-
-void Decompiler::expect_kept(uint32_t address, const std::vector<std::string>& registers) {
-    guarded("expecting registers to be kept", [&] {
-        impl_->expect_kept(impl_->function(address).getFuncProto(), registers);
-        impl_->kept_by[address] = registers;
-    });
 }
 
 uint32_t Decompiler::size_of(const std::string& type) {
@@ -1619,7 +1711,7 @@ void Decompiler::override_switch(uint32_t function, uint32_t at, const std::vect
         for (const uint32_t target : targets) {
             table.push_back(impl_->at(target));
         }
-        impl_->function(function).installJumpTable(impl_->at(at))->setOverride(table, ghidra::Address(), 0, 0);
+        impl_->declared_function(function).installJumpTable(impl_->at(at))->setOverride(table, ghidra::Address(), 0, 0);
     });
 }
 
@@ -1633,7 +1725,7 @@ void Decompiler::name_local(uint32_t function, const std::string& place, const s
                                          std::to_string(p.size));
             }
             // A type has to be there before the analysis, a name can come after it.
-            ghidra::ScopeLocal& scope = *impl_->function(function).getScopeLocal();
+            ghidra::ScopeLocal& scope = *impl_->declared_function(function).getScopeLocal();
             const std::string symbol_name = name.empty() ? scope.buildUndefinedName() : name;
             const ghidra::Address use = p.at ? impl_->at(*p.at) : ghidra::Address();
             ghidra::Symbol* const symbol =
@@ -1646,29 +1738,63 @@ void Decompiler::name_local(uint32_t function, const std::string& place, const s
     });
 }
 
-Function Decompiler::decompile(uint32_t address) {
+Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& callees, Extent extent) {
     return guarded("decompiling", [&] {
         Machine& m = impl_->machine;
+        const uint32_t address = impl_->program.enter(pointer);
         ghidra::Funcdata& f = impl_->function(address);
-        const auto expected = impl_->expected.find(address);
-        if (expected != impl_->expected.end()) {
-            Impl::expect_nothing(f.getFuncProto());
-        }
-        impl_->expect_kept(f.getFuncProto(), {});
         const auto leave = [&](void*) {
+            for (const Callee& c : callees) {
+                ghidra::Funcdata* const known =
+                    c.address != address ? impl_->globals().findFunction(impl_->at(c.address)) : nullptr;
+                if (known != nullptr) {
+                    if (c.parameters) {
+                        Impl::expect_nothing(known->getFuncProto());
+                    }
+                    impl_->expect_kept(known->getFuncProto(), {});
+                }
+            }
             impl_->forget(f);
-            if (expected != impl_->expected.end()) {
-                impl_->expect(f.getFuncProto(), expected->second);
-            }
-            if (const auto kept = impl_->kept_by.find(address); kept != impl_->kept_by.end()) {
-                impl_->expect_kept(f.getFuncProto(), kept->second);
-            }
         };
+        for (const Callee& c : callees) {
+            const ghidra::Funcdata* const known = impl_->globals().findFunction(impl_->at(c.address));
+            if (c.parameters && known != nullptr && known->getFuncProto().isInputLocked()) {
+                throw std::runtime_error("what a function takes is given, and it has a prototype");
+            }
+        }
         const std::unique_ptr<Machine, decltype(leave)> leaving(&m, leave);
+        for (const Callee& c : callees) {
+            if (c.address == address) {
+                continue;  // it is analysed as if nothing was known of it
+            }
+            ghidra::FuncProto& prototype = impl_->function(c.address).getFuncProto();
+            if (c.parameters) {
+                impl_->expect(prototype, *c.parameters);
+            }
+            impl_->expect_kept(prototype, c.kept);
+        }
         m.fetched().clear();
         m.translator().within = address;
         m.unnamed_tables.clear();
         impl_->analyse(f);
+        std::set<Reference> references = impl_->called_through_constants(f);
+        if (extent == Extent::Calls) {
+            Function out;
+            for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
+                add_references(f, **it, m.getDefaultCodeSpace(), references);
+            }
+            add_code(m.fetched(), references, out);
+            std::erase_if(references, [](const Reference& r) { return r.kind != Reference::Kind::Call; });
+            out.references.assign(references.begin(), references.end());
+            if (!references.empty()) {
+                return out;
+            }
+        }
+        references.clear();
+        if (impl_->add_functions(f)) {
+            m.clearAnalysis(&f);
+            impl_->analyse(f);
+        }
         if (impl_->add_pointed_to(f)) {
             m.clearAnalysis(&f);
             impl_->analyse(f);
@@ -1678,26 +1804,10 @@ Function Decompiler::decompile(uint32_t address) {
         out.parameters = impl_->parameters(f.getFuncProto());
         out.kept = impl_->kept();
 
-        std::set<Reference> references;
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
             add_references(f, **it, m.getDefaultCodeSpace(), references);
         }
-        // (not from its blocks: the decompiler joins and moves them)
-        for (const auto& [at, instruction] : m.fetched()) {
-            const uint32_t length = instruction.length;
-            out.jumps.insert(out.jumps.end(), instruction.jumps.begin(), instruction.jumps.end());
-            if (!out.code.empty() && out.code.back().last + 1 == at) {
-                out.code.back().last = at + length - 1;
-            } else {
-                out.code.push_back({at, at + length - 1});
-            }
-        }
-        // The decompiler makes a call of what the same code jumps to a jump too: only the instructions still have it.
-        for (const auto& [at, instruction] : m.fetched()) {
-            if (instruction.calls_to && std::ranges::contains(out.jumps, *instruction.calls_to)) {
-                references.insert({.kind = Reference::Kind::Call, .from = at, .to = *instruction.calls_to});
-            }
-        }
+        add_code(m.fetched(), references, out);
         by_instruction(m.fetched(), references);
         out.references.assign(references.begin(), references.end());
         for (auto it = m.commentdb->beginComment(f.getAddress()); it != m.commentdb->endComment(f.getAddress()); ++it) {
@@ -1706,10 +1816,16 @@ Function Decompiler::decompile(uint32_t address) {
             }
         }
 
+        if (extent != Extent::All) {
+            return out;
+        }
         std::ostringstream os;
         m.print->setOutputStream(&os);
         impl_->lines->start();
-        m.print->docFunction(&f);
+        {
+            const std::scoped_lock lock(shared_state);
+            m.print->docFunction(&f);
+        }
         out.c = os.str();
         if (std::ranges::count(out.c, '\n') + 1 == ptrdiff_t(impl_->lines->lines())) {
             out.statements = statements(f, m.fetched(), impl_->lines->tokens());

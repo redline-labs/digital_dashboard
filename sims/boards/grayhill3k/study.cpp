@@ -57,7 +57,7 @@ int runStudy(::cli::Context& context) {
     return study::run(context, {.app = kApp,
                                 .firmware = {std::string(kSpec.name), avr::firmware_hash(core)},
                                 .program = program,
-                                .roots = avr::vector_targets(core.flash, atmega32c1::vector::kCount)});
+                                .entries = {.roots = avr::vector_targets(core.flash, atmega32c1::vector::kCount)}});
 }
 
 }  // namespace sim::grayhill3k::cli

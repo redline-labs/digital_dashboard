@@ -30,6 +30,26 @@ class Program {
     };
     // Asked for in the order the code flows, so that an instruction that changes what the next ones mean comes first.
     virtual Instruction instruction(uint32_t address) = 0;
+    // Another of the same program, for another thread.
+    virtual std::unique_ptr<Program> clone() const = 0;
+
+    // For a core whose pointers to code say more than where it is: which instruction set it is in. What is asked for
+    // from now on is of the function that `pointer` is to; its address.
+    virtual uint32_t enter(uint32_t pointer) { return pointer; }
+    // The address of what else such a pointer is to, and a pointer to what the function was seen to lead to.
+    virtual uint32_t code_at(uint32_t pointer) { return pointer; }
+    virtual uint32_t pointer_to(uint32_t address) const { return address; }
+};
+
+// A function that another one calls, and what was found out about it, if anything was.
+struct Callee {
+    uint32_t address = 0;
+    // What it takes, as Function::parameters has it, unless it has a prototype: an argument that a caller only hands on
+    // is not to be seen in its own code.
+    std::optional<std::vector<std::string>> parameters{};
+    // Registers that it and all it calls leave alone, though the convention lets them change: a compiler that knew this
+    // has its callers count on it.
+    std::vector<std::string> kept{};
 };
 
 // Something a function does to an address: `from` is the instruction.
@@ -74,7 +94,7 @@ struct Function {
     std::vector<Reference> references;   // in order, each once
     std::vector<Range> code;             // its instructions, in order
     std::vector<Statement> statements;   // in the order of the code
-    std::vector<std::string> parameters;  // their types, as expect_parameters takes them
+    std::vector<std::string> parameters;  // their types, as a Callee has them
     // Registers that a call may change by the convention, and that no instruction here does (the calls' own are not looked
     // at). Empty if it calls through a pointer.
     std::vector<std::string> kept;
@@ -100,7 +120,8 @@ struct Type {
 };
 
 // What is known of the program is said first (types before what uses them), then functions are decompiled. Every call
-// throws std::runtime_error, saying why, when it cannot do what it is asked. One thread at a time.
+// throws std::runtime_error, saying why, when it cannot do what it is asked. One thread at a time,
+// but several can each have their own, of a program of their own.
 class Decompiler {
    public:
     explicit Decompiler(Program& program);
@@ -115,15 +136,9 @@ class Decompiler {
     // Either may be empty. The prototype is C, and may say a convention: "library float f(float a, float b)". The name
     // in it does not count.
     void declare_function(uint32_t address, const std::string& name, const std::string& prototype = "");
-    // What a function without a prototype was found to take, for the C of those that call it: an argument that a caller
-    // only hands on is not to be seen in its own code. The function itself is still analysed as if nothing was known.
-    void expect_parameters(uint32_t address, const std::vector<std::string>& types);
     // Where functions start: a jump there from another one is a call, and the end of the function that jumps. Instead
     // of what was said before.
-    void expect_functions(std::set<uint32_t> at);
-    // Registers that the function and all it calls leave alone, though the convention lets them change: a compiler that
-    // knew this has its callers count on it. Also only for those.
-    void expect_kept(uint32_t address, const std::vector<std::string>& registers);
+    void expect_functions(std::shared_ptr<const std::set<uint32_t>> at);
     // `type` is C ("uint16_t[12]"); empty: a word of which nothing is known.
     void declare_data(uint32_t address, const std::string& name, const std::string& type);
     // Its size in bytes, for a type as declare_data takes it.
@@ -140,8 +155,16 @@ class Decompiler {
     // `place` as in Local. Either name or type may be empty.
     void name_local(uint32_t function, const std::string& place, const std::string& name, const std::string& type);
 
-    // The function at `address`.
-    Function decompile(uint32_t address);
+    // The function that `pointer` is to (Program::enter). It depends on nothing but what was declared and what is given
+    // here, not on what was decompiled before. It takes longer where `callees` lacks one that is called through a
+    // constant.
+    enum class Extent : uint8_t {
+        All,
+        NoText,  // all but the C and its statements
+        // In a fraction of the time: the calls and jumps. Of a function without a call to a known address, as NoText.
+        Calls,
+    };
+    Function decompile(uint32_t pointer, const std::vector<Callee>& callees = {}, Extent extent = Extent::All);
 
    private:
     struct Impl;

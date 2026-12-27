@@ -64,7 +64,7 @@ int runStudy(::cli::Context& context) {
     return study::run(context, {.app = kApp,
                                 .firmware = {std::string(kSpec.name), hc08::firmware_hash(image)},
                                 .program = program,
-                                .roots = std::move(roots)});
+                                .entries = {.roots = std::move(roots)}});
 }
 
 }  // namespace sim::pdm32::cli

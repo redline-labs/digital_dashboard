@@ -53,7 +53,9 @@ constexpr uint32_t kCalls = 0xC0'1180;    // likewise
 constexpr uint32_t kLanding = 0xC0'1190;  // by that, and the one before jumps to it
 constexpr uint32_t kBoth = 0xC0'11B0;     // by nothing that is known
 constexpr uint32_t kTwice = 0xC0'11C0;    // by that, which jumps to it too
+constexpr uint32_t kGives = 0xC0'11D0;    // by nothing that is known; it calls the one that calls what is in a register
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
+    {kGives, {0xC0DA, 0x10E0, 0x00DB}},         // CALLS through; RETS
     {kBoth, {0xC0DA, 0x11C0, 0xC0FA, 0x11C0}},  // CALLS twice; JMPS twice
     {kTwice, {0xF8F6, 0x8866, 0x00DB}},         // MOV 8866h, R8; RETS
     // MOV R8, #3; JMPS landing
@@ -123,7 +125,7 @@ struct Session {
 
     explicit Session(const std::filesystem::path& file, std::vector<uint32_t> roots = {kTask},
                      const decompile::Language& language = kLanguage)
-        : program(language, kPages, read), store(file, kFirmware), study(program, std::move(roots), store) {
+        : program(language, kPages, read), store(file, kFirmware), study(program, {.roots = std::move(roots)}, store) {
         study::register_methods(dispatcher, study);
     }
     json reply(const std::string& method, const json& params) {
@@ -233,6 +235,15 @@ TEST(an_argument_that_is_only_handed_on) {
     // a name does not have everything looked at again, and what was found is still known
     t.annotate({{"kind", "function"}, {"at", "C01020"}, {"name", "scaled"}});
     says(t.c("hands_on"), "scaled(param_1)");
+}
+
+// The first look at it shows no function that it calls, and there is no second: its callers need what that one found.
+TEST(an_argument_for_one_that_calls_through_a_pointer) {
+    Fixture t;
+    t.annotate({{"kind", "function"}, {"at", "C011D0"}, {"name", "gives"}});
+    const std::string c = t.c("gives");
+    says(c, "gives(uint16_t param_1,undefined2 param_2)");
+    says(c, "func_0x00c010e0(param_1,param_2);");
 }
 
 TEST(a_function_that_calls_itself) {

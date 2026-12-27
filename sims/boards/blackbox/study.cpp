@@ -56,7 +56,7 @@ int runStudy(::cli::Context& context) {
     return study::run(context, {.app = kApp,
                                 .firmware = {kBoard, c166::firmware_hash(core)},
                                 .program = program,
-                                .roots = c166::vector_targets(program, c166::kFlashBase)});
+                                .entries = {.roots = c166::vector_targets(program, c166::kFlashBase)}});
 }
 
 }  // namespace sim::blackbox::cli

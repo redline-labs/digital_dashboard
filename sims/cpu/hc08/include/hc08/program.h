@@ -5,6 +5,7 @@
 #include <bitset>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -22,6 +23,7 @@ class Program final : public decompile::Program {
     }
     bool read(uint32_t address, std::span<uint8_t> out) const override;
     Instruction instruction(uint32_t address) override;
+    std::unique_ptr<decompile::Program> clone() const override { return std::make_unique<Program>(*this); }
 
    private:
     static constexpr uint32_t kSize = 0x10000;

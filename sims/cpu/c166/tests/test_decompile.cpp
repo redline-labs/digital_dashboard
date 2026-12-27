@@ -24,9 +24,11 @@ std::string without_space(std::string text) {
     return text;
 }
 
+using Callees = std::vector<decompile::Callee>;
+
 // The function at kAt, with what `declare` says first; its C as it is printed.
 template <class F>
-decompile::Function printed(const std::vector<uint16_t>& words, F&& declare) {
+decompile::Function printed(const std::vector<uint16_t>& words, F&& declare, const Callees& callees = {}) {
     c166::Program program(kLanguage, kPages,
                           [&words](uint32_t address, uint8_t& value) {
                               const uint32_t k = address - kAt;
@@ -38,13 +40,13 @@ decompile::Function printed(const std::vector<uint16_t>& words, F&& declare) {
                           });
     decompile::Decompiler decompiler(program);
     declare(decompiler);
-    decompile::Function first = decompiler.decompile(kAt);
-    CHECK_EQ(decompiler.decompile(kAt).c, first.c);  // it leaves nothing behind
+    decompile::Function first = decompiler.decompile(kAt, callees);
+    CHECK_EQ(decompiler.decompile(kAt, callees).c, first.c);  // it leaves nothing behind
     return first;
 }
 template <class F>
-decompile::Function function_of(const std::vector<uint16_t>& words, F&& declare) {
-    decompile::Function f = printed(words, declare);
+decompile::Function function_of(const std::vector<uint16_t>& words, F&& declare, const Callees& callees = {}) {
+    decompile::Function f = printed(words, declare, callees);
     f.c = without_space(f.c);
     return f;
 }
@@ -231,25 +233,27 @@ TEST(what_a_function_is_expected_to_take_is_for_its_callers) {
     // CALLS callee; RETS; callee: MOV R4, R8; RETS
     const std::vector<uint16_t> words{0xC0DA, 0x1006, 0x00DB, 0x48F0, 0x00DB};
     constexpr uint32_t kCallee = kAt + 6;
-    const auto callee_of = [](decompile::Decompiler& d) { return without_space(d.decompile(kCallee).c); };
-    const auto declare = [&](decompile::Decompiler& d) {
-        d.declare_function(kCallee, "callee");
-        CHECK_EQ(d.decompile(kCallee).parameters.size(), size_t(1));
-        const std::string alone = callee_of(d);
-        d.expect_parameters(kCallee, {"uint16_t", "uint16_t"});
-        CHECK_EQ(callee_of(d), alone);  // its own code still decides what its own C says
-        CHECK_EQ(callee_of(d), alone);
-    };
-    says(function_of(words, declare).c, "callee(param_1,param_2)");
-    // the last to be expected counts
-    says(function_of(words, [&](decompile::Decompiler& d) {
-             declare(d);
-             d.expect_parameters(kCallee, {"uint16_t"});
-         }).c, "callee(param_1)");
+    const auto declare = [&](decompile::Decompiler& d) { d.declare_function(kCallee, "callee"); };
+    const auto two = Callees{{.address = kCallee, .parameters = {{"uint16_t", "uint16_t"}}}};
+    const std::string unknown = function_of(words, declare).c;
+    says(unknown, "callee()");
+    says(function_of(words, declare, two).c, "callee(param_1,param_2)");
+    function_of(words, [&](decompile::Decompiler& d) {
+        declare(d);
+        const decompile::Function callee = d.decompile(kCallee);
+        CHECK_EQ(callee.parameters.size(), size_t(1));
+        CHECK_EQ(d.decompile(kCallee, two).c, callee.c);  // its own code still decides what its own C says
+        d.decompile(kAt, two);
+        CHECK_EQ(d.decompile(kCallee).c, callee.c);
+        CHECK_EQ(without_space(d.decompile(kAt).c), unknown);  // nor is it remembered
+    });
     // and a prototype is not a guess to be replaced
     function_of(words, [&](decompile::Decompiler& d) {
         d.declare_function(kCallee, "callee", "void callee(void)");
-        says(refusal([&] { d.expect_parameters(kCallee, {"uint16_t"}); }), "has a prototype");
+        const std::string with = without_space(d.decompile(kAt).c);
+        says(with, "callee()");
+        says(refusal([&] { d.decompile(kAt, two); }), "has a prototype");
+        CHECK_EQ(without_space(d.decompile(kAt).c), with);
     });
 }
 
@@ -257,25 +261,26 @@ TEST(what_a_call_leaves_alone) {
     // MOV R7, R8; CALLS callee; MOV R4, R7; RETS; callee: MOV R4, R9; MOVB RL5, #1; RETS
     const std::vector<uint16_t> words{0x78F0, 0xC0DA, 0x100A, 0x47F0, 0x00DB, 0x49F0, 0x1AE1, 0x00DB};
     constexpr uint32_t kCallee = kAt + 10;
-    const auto declare = [&](decompile::Decompiler& d) {
-        d.declare_function(kCallee, "callee");
+    const auto nothing = [](decompile::Decompiler&) {};
+    Callees known{{.address = kCallee}};
+    says(function_of(words, nothing, known).c, "extraout_r7");
+    function_of(words, [&](decompile::Decompiler& d) {
         const decompile::Function callee = d.decompile(kCallee);
         CHECK(std::ranges::contains(callee.kept, "r7") && std::ranges::contains(callee.kept, "r9"));
         CHECK(!std::ranges::contains(callee.kept, "r4") && !std::ranges::contains(callee.kept, "r5"));  // a byte of it
-        d.expect_kept(kCallee, callee.kept);
-        CHECK_EQ(d.decompile(kCallee).c, callee.c);  // to itself, r9 is a parameter as before
-        CHECK_EQ(d.decompile(kCallee).c, callee.c);
+        known.front().kept = callee.kept;
+        CHECK_EQ(d.decompile(kCallee, known).c, callee.c);  // to itself, r9 is a parameter as before
+        d.declare_function(kCallee, "callee");
+        says(d.decompile(kAt, known).c, "return param_1;");
+        says(d.decompile(kAt).c, "extraout_r7");  // and it is not remembered
+    });
+    says(function_of(words, nothing).c, "extraout_r7");
+    says(function_of(words, nothing, known).c, "returnparam_1;");
+    const auto no_arguments = [](decompile::Decompiler& d) {
+        d.declare_function(kCallee, "", "void callee(void)");
     };
-    says(function_of(words, [](decompile::Decompiler&) {}).c, "extraout_r7");
-    says(function_of(words, declare).c, "returnparam_1;");
-    says(function_of(words, [&](decompile::Decompiler& d) {
-             declare(d);
-             d.expect_kept(kCallee, {});  // the last counts
-         }).c, "extraout_r7");
-    says(function_of(words, [&](decompile::Decompiler& d) {
-             declare(d);
-             d.declare_function(kCallee, "", "void callee(void)");
-         }).c, "returnparam_1;");
+    says(function_of(words, no_arguments, known).c,
+         "returnparam_1;");
     // CALLI cc_UC, [R8]; RETS
     CHECK(function_of({0x08AB, 0x00DB}, [](decompile::Decompiler&) {}).kept.empty());
 }

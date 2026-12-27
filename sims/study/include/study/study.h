@@ -22,11 +22,19 @@ namespace sim::study {
 
 using json = nlohmann::json;
 
+class Workers;
+
+// Where a program's functions are looked for: pointers to them (decompile::Program::enter). What they call is found
+// from there.
+struct Entries {
+    std::vector<uint32_t> roots;       // that no code calls, as its vectors name them: nothing goes in or comes out
+    std::vector<uint32_t> pointed_to{};  // that something in the program has a pointer to
+};
+
 class Study {
    public:
-    // `roots`: functions that no code calls, as its vectors name them. What they call is found from there. Throws
-    // std::runtime_error when the store holds something the decompiler does not take.
-    Study(decompile::Program& program, std::vector<uint32_t> roots, annotations::Store& store);
+    // Throws std::runtime_error when the store holds something the decompiler does not take.
+    Study(decompile::Program& program, const Entries& entries, annotations::Store& store);
     ~Study();
 
     json status(const json& params = {});
@@ -56,6 +64,7 @@ class Study {
     using Annotations = std::vector<annotations::Annotation>;
     struct Analysis {
         std::vector<decompile::Reference> references;
+        std::vector<uint32_t> leads_to;       // pointers to what it calls
         std::vector<decompile::Range> code;
         std::vector<std::string> warnings;
         std::vector<std::string> not_found;
@@ -64,6 +73,8 @@ class Study {
         std::vector<std::string> kept;        // registers that it leaves alone; once settled, those it calls as well
         std::string error;                    // it could not be decompiled
         bool settled = false;  // done with what the functions it calls were found to take
+
+        std::vector<uint32_t> calls() const;  // in order, each once
     };
     struct Thing {  // a named place in memory
         uint32_t address = 0;
@@ -75,18 +86,29 @@ class Study {
     using Place = std::pair<annotations::Kind, std::string>;
     using Fields = std::map<std::string, const annotations::Annotation*, std::less<>>;
 
-    std::unique_ptr<decompile::Decompiler> declare(const Annotations& all) const;
+    std::unique_ptr<decompile::Decompiler> declare(const Annotations& all, decompile::Program& program) const;
     std::string check(const Annotations& all);  // for the store: and keeps the decompiler it made
     void adopt(Annotations all);
     void refresh();  // another process may have changed the store
     void forget(const annotations::Change& change);
 
+    uint32_t pointer_of(uint32_t address) const;
+    decompile::Program& program_in(uint32_t function) const;  // for its instructions
+    bool is_code(uint32_t address) const;
     decompile::Function decompile(uint32_t address);
+    decompile::Function decompile(decompile::Decompiler& decompiler, uint32_t address) const;
+    std::vector<decompile::Callee> known_of(const std::vector<uint32_t>& calls,
+                                            const std::function<bool(uint32_t)>& is_settled) const;
     const Analysis& analyse(uint32_t address);
-    Analysis analysis_of(uint32_t address);
+    // (`program`: the decompiler's)
+    Analysis analysis_of(decompile::Decompiler& decompiler, const decompile::Program& program, uint32_t address,
+                         const std::vector<decompile::Callee>& callees, decompile::Decompiler::Extent extent) const;
+    Workers& workers();
+    // `f` for each that could be decompiled, on several threads: which it is in what this returns.
+    std::vector<uint32_t> each_function(const std::function<void(size_t k, const decompile::Function&)>& f);
     void analyse_all();
+    std::vector<uint32_t> from_the_bottom() const;
     void settle();
-    void expect(uint32_t address, const Analysis& a);
     bool has_prototype(uint32_t address) const;
 
     // Of a function, going by its instructions: what ran, and what never did.
@@ -113,10 +135,12 @@ class Study {
     json fields_json(annotations::Kind kind, const std::string& key) const;
     std::vector<annotations::Edit> parse_edit(const json& edit);
     json applied(int64_t change);
-    json source() const;  // the part of symbols() that is the C
+    json source();  // the part of symbols() that is the C
 
     decompile::Program& program_;
-    const std::vector<uint32_t> roots_;
+    std::set<uint32_t> roots_;
+    std::map<uint32_t, uint32_t> entries_;   // by address: pointers to those that were given
+    std::map<uint32_t, uint32_t> pointers_;  // and to those that were found
     annotations::Store& store_;
     Runs runs_;
 
@@ -128,7 +152,10 @@ class Study {
     std::unique_ptr<decompile::Decompiler> decompiler_;
     std::unique_ptr<decompile::Decompiler> checked_;  // of a change that is about to be committed
 
-    std::set<uint32_t> functions_;  // that the analyses know of (expect_functions)
+    std::unique_ptr<Workers> workers_;                // while there is something to do for them
+
+    // that the analyses know of (expect_functions)
+    std::shared_ptr<const std::set<uint32_t>> functions_ = std::make_shared<std::set<uint32_t>>();
     std::map<uint32_t, Analysis> analyses_;
     bool complete_ = false;  // every function that can be found is in analyses_
 };

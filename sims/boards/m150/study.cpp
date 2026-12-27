@@ -90,7 +90,7 @@ int runStudy(::cli::Context& context) {
     return study::run(context, {.app = kApp,
                                 .firmware = {std::string(kSpec.name), board.firmware_hash()},
                                 .program = program,
-                                .roots = std::move(roots)});
+                                .entries = {.roots = std::move(roots)}});
 }
 
 }  // namespace sim::m150::cli

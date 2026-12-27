@@ -99,7 +99,7 @@ int run(::cli::Context& context, const Subject& subject) {
         annotations::Store store(path.empty() ? annotations::default_path(subject.firmware) : std::filesystem::path(path),
                                  subject.firmware);
         SPDLOG_INFO("annotations in {}", store.path().string());
-        Study study(subject.program, subject.roots, store);
+        Study study(subject.program, subject.entries, store);
         agent_control::Dispatcher dispatcher(subject.app);
         register_methods(dispatcher, study);
         return socket ? serve(*socket, dispatcher) : call(context, dispatcher);

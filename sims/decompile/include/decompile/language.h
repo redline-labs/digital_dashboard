@@ -67,6 +67,7 @@ struct Language {
     std::endian order = std::endian::little;
     uint8_t alignment;  // of instructions
     uint8_t pointer_size = 4;    // of a pointer that is declared: 4 for a far one, 2 for a near one
+    uint8_t code_pointer_tag = 0;  // the low bits of a pointer to code that are not its address (Program::code_at)
     uint8_t int_size = 2;        // 2, with near pointers of 16 bits and far ones of 32, or 4
     uint8_t double_size = 4;
     uint8_t data_alignment = 2;  // the most that anything has in a struct
