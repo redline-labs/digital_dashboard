@@ -181,7 +181,7 @@ std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all) co
         if (fields.contains("volatile")) {
             const uint32_t at = address_of(key);
             const std::string type = field(fields, "type");
-            d->declare_volatile({at, at + (type.empty() ? 2 : d->size_of(type)) - 1});
+            d->declare_volatile({at, at + (type.empty() ? program_.language().int_size : d->size_of(type)) - 1});
         }
     });
     each(Kind::Function, [&](const std::string& key, const auto& fields) {
@@ -207,7 +207,7 @@ std::unique_ptr<decompile::Decompiler> Study::declare(const Annotations& all) co
         if (!name.empty()) {
             const uint32_t at = address_of(key);
             d->declare_data(at, name, type);
-            taken.push_back({at, at + (type.empty() ? 2 : d->size_of(type)) - 1});
+            taken.push_back({at, at + (type.empty() ? program_.language().int_size : d->size_of(type)) - 1});
         }
     });
     for (const decompile::ChipRegister& r : program_.language().chip_registers) {
@@ -263,7 +263,7 @@ void Study::adopt(Annotations all) {
         Thing t{address_of(key), 1, kind, value_of(kind, key, "name"), ""};
         if (kind == Kind::Data) {
             const std::string type = value_of(kind, key, "type");
-            t.size = type.empty() ? 2 : decompiler_->size_of(type);
+            t.size = type.empty() ? program_.language().int_size : decompiler_->size_of(type);
         }
         if (!t.name.empty()) {
             by_name_[t.name] = t.address;
@@ -1353,7 +1353,9 @@ json Study::source() const {
         if (t.name.empty() && type.empty()) {
             continue;
         }
-        type = !type.empty() ? type : !t.type.empty() ? std::string(t.type) : "undefined2";
+        if (type.empty()) {
+            type = !t.type.empty() ? std::string(t.type) : "undefined" + std::to_string(program_.language().int_size);
+        }
         data.push_back({address, t.name.empty() ? "DAT_" + key : t.name, type});
         wanted.push_back(type);
     }

@@ -106,8 +106,8 @@ class Decompiler {
     Decompiler(const Decompiler&) = delete;
     Decompiler& operator=(const Decompiler&) = delete;
 
-    // Structs, unions, enums and typedefs in C, one in each, by the name it defines; in any order. A struct cannot
-    // contain a pointer to itself: write void *.
+    // Structs, unions, enums and typedefs in C, one in each, by the name it defines; in any order. They may
+    // point to themselves and to each other.
     void add_types(std::vector<std::pair<std::string, std::string>> definitions);
 
     // Either may be empty. The prototype is C, and may say a convention: "library float f(float a, float b)". The name

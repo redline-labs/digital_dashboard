@@ -45,6 +45,7 @@ SAME(CallInd, CPUI_CALLIND);
 SAME(CallOther, CPUI_CALLOTHER);
 SAME(Return, CPUI_RETURN);
 SAME(IntEqual, CPUI_INT_EQUAL);
+SAME(IntNotEqual, CPUI_INT_NOTEQUAL);
 SAME(IntLess, CPUI_INT_LESS);
 SAME(IntSLess, CPUI_INT_SLESS);
 SAME(IntZext, CPUI_INT_ZEXT);
@@ -73,6 +74,17 @@ SAME(BoolNegate, CPUI_BOOL_NEGATE);
 SAME(BoolXor, CPUI_BOOL_XOR);
 SAME(BoolAnd, CPUI_BOOL_AND);
 SAME(BoolOr, CPUI_BOOL_OR);
+SAME(FloatEqual, CPUI_FLOAT_EQUAL);
+SAME(FloatLess, CPUI_FLOAT_LESS);
+SAME(FloatAdd, CPUI_FLOAT_ADD);
+SAME(FloatDiv, CPUI_FLOAT_DIV);
+SAME(FloatMult, CPUI_FLOAT_MULT);
+SAME(FloatSub, CPUI_FLOAT_SUB);
+SAME(FloatNeg, CPUI_FLOAT_NEG);
+SAME(FloatAbs, CPUI_FLOAT_ABS);
+SAME(FloatInt2Float, CPUI_FLOAT_INT2FLOAT);
+SAME(FloatTrunc, CPUI_FLOAT_TRUNC);
+SAME(FloatRound, CPUI_FLOAT_ROUND);
 #undef SAME
 
 constexpr const char* kRam = "ram";
@@ -137,10 +149,10 @@ void prototype_model(ghidra::Element* parent, const Language& l, const Conventio
     auto* const convention = child(parent, "prototype", {{"name", str(c.name)}, {"extrapop", pushed}, {"stackshift", pushed}});
     const auto word = [&l](ghidra::Element* list, std::string_view name) {
         const int size = std::ranges::find(l.registers, name, &Register::name)->size;
-        register_child(child(list, "pentry", {{"minsize", "1"}, {"maxsize", std::to_string(std::min(size, 2))}}), name);
+        register_child(child(list, "pentry", {{"minsize", "1"}, {"maxsize", std::to_string(std::min(size, int(l.int_size)))}}), name);
     };
-    const auto join = [](ghidra::Element* list, const std::string& high, const std::string& low) {
-        child(child(list, "pentry", {{"minsize", "3"}, {"maxsize", "4"}}), "addr",
+    const auto join = [&l](ghidra::Element* list, const std::string& high, const std::string& low) {
+        child(child(list, "pentry", {{"minsize", std::to_string(l.int_size + 1)}, {"maxsize", std::to_string(2 * l.int_size)}}), "addr",
               {{"space", "join"}, {"piece1", high}, {"piece2", low}});
     };
     const auto pair = [&join](ghidra::Element* list, const RegisterPair& p) { join(list, str(p.high), str(p.low)); };
@@ -153,14 +165,15 @@ void prototype_model(ghidra::Element* parent, const Language& l, const Conventio
     }
     std::string before = c.stack_words == 0 ? "" : str(c.arguments.back());
     for (int k = 0; k < c.stack_words; k++) {
-        const std::string offset = std::to_string(c.stack_arguments + 2 * k);
-        const std::string here = "stack:" + offset + ":2";
-        child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "2"}}), "addr", {{"offset", offset}, {"space", "stack"}});
+        const std::string size = std::to_string(l.int_size);
+        const std::string offset = std::to_string(c.stack_arguments + l.int_size * k);
+        const std::string here = "stack:" + offset + ":" + size;
+        child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", size}}), "addr", {{"offset", offset}, {"space", "stack"}});
         join(input, here, before);
         before = here;
     }
-    child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "500"}, {"align", std::to_string(l.data_alignment)}}), "addr",
-          {{"offset", std::to_string(c.stack_arguments + 2 * c.stack_words)}, {"space", "stack"}});
+    child(child(input, "pentry", {{"minsize", "1"}, {"maxsize", "500"}, {"align", std::to_string(std::min(l.data_alignment, l.int_size))}}), "addr",
+          {{"offset", std::to_string(c.stack_arguments + l.int_size * c.stack_words)}, {"space", "stack"}});
     auto* const output = child(convention, "output");
     word(output, c.result);
     if (!c.long_result.high.empty()) {
@@ -174,7 +187,7 @@ void prototype_model(ghidra::Element* parent, const Language& l, const Conventio
     for (const std::string_view name : c.clobbered) {
         register_child(killed, name);
     }
-    if (c.stack_arguments > c.pushed_by_call) {
+    if (c.stack_arguments == c.pushed_by_call + 1) {
         // (the stack pointer is at a free byte; without this a function's own is what is below the stack pointer, and what
         // is at it an argument)
         auto* const own = child(convention, "localrange");
@@ -189,7 +202,7 @@ std::unique_ptr<ghidra::Element> compiler_spec(const Language& l) {
     const std::array<std::pair<const char*, int>, 12> sizes{{{"absolute_max_alignment", 0},
         {"machine_alignment", l.data_alignment}, {"default_alignment", 1}, {"default_pointer_alignment", l.data_alignment},
         {"pointer_size", l.pointer_size}, {"short_size", 2},
-        {"integer_size", 2}, {"long_size", 4}, {"long_long_size", 8}, {"float_size", 4}, {"double_size", 4},
+        {"integer_size", l.int_size}, {"long_size", 4}, {"long_long_size", 8}, {"float_size", 4}, {"double_size", l.double_size},
         {"long_double_size", 8}}};
     for (const auto& [name, size] : sizes) {
         child(data, name, {{"value", std::to_string(size)}});
@@ -199,7 +212,7 @@ std::unique_ptr<ghidra::Element> compiler_spec(const Language& l) {
         child(alignments, "entry", {{"size", std::to_string(size)}, {"alignment", std::to_string(std::min(size, int(l.data_alignment)))}});
     }
 
-    child(spec.get(), "enum", {{"size", "2"}, {"signed", "false"}});
+    child(spec.get(), "enum", {{"size", std::to_string(l.int_size)}, {"signed", "false"}});
 
     child(child(spec.get(), "global"), "range", {{"space", kRam}});
     child(spec.get(), "stackpointer", {{"register", str(l.stack_pointer)}, {"space", kRam}, {"growth", "negative"}});
@@ -639,26 +652,20 @@ class TableBases : public ghidra::Action {
     Found& unnamed_;
 };
 
-// Half of a register pair, saved on the stack for the caller, is no variable of the function. Ghidra knows that of a
-// register that is saved whole.
-class SavedHalves : public ghidra::Action {
+// What a function saves on the stack for its caller is no variable of its own. Ghidra knows that of a register that is
+// saved whole. This is for half of a pair, and for a condition register whose bits are registers.
+class SavedParts : public ghidra::Action {
    public:
-    SavedHalves() : Action(0, "savedhalves", kGroup) {}
+    SavedParts() : Action(0, "savedparts", kGroup) {}
     Action* clone(const ghidra::ActionGroupList& groups) const override {
-        return groups.contains(kGroup) ? new SavedHalves : nullptr;
+        return groups.contains(kGroup) ? new SavedParts : nullptr;
     }
     ghidra::int4 apply(ghidra::Funcdata& f) override {
         ghidra::ScopeLocal& locals = *f.getScopeLocal();
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
-            const ghidra::PcodeOp& half = **it;
-            if (half.code() != ghidra::CPUI_SUBPIECE || !half.getIn(0)->isInput() || !half.getIn(0)->isUnaffected()) {
-                continue;
-            }
-            for (auto use = half.getOut()->beginDescend(); use != half.getOut()->endDescend(); ++use) {
-                ghidra::Varnode* const to = (*use)->getOut();
-                if ((*use)->code() == ghidra::CPUI_COPY && locals.isUnaffectedStorage(to)) {
-                    locals.markNotMapped(to->getSpace(), to->getOffset(), to->getSize(), false);
-                }
+            ghidra::Varnode* const to = (*it)->getOut();
+            if ((*it)->code() == ghidra::CPUI_COPY && locals.isUnaffectedStorage(to) && is_the_callers(*(*it)->getIn(0))) {
+                locals.markNotMapped(to->getSpace(), to->getOffset(), to->getSize(), false);
             }
         }
         return 0;
@@ -666,6 +673,21 @@ class SavedHalves : public ghidra::Action {
 
    private:
     static constexpr const char* kGroup = "localrecovery";
+
+    // Whether a register that is the caller's is in it, as the function was given it.
+    static bool is_the_callers(const ghidra::Varnode& v) {
+        if (!v.isWritten()) {
+            return v.isInput() && v.isUnaffected();
+        }
+        const ghidra::PcodeOp& from = *v.getDef();
+        const ghidra::OpCode code = from.code();
+        if (code == ghidra::CPUI_INT_OR) {
+            return is_the_callers(*from.getIn(0)) || is_the_callers(*from.getIn(1));
+        }
+        const bool part = code == ghidra::CPUI_SUBPIECE || code == ghidra::CPUI_INT_ZEXT || code == ghidra::CPUI_INT_LEFT ||
+                          code == ghidra::CPUI_INT_NOTEQUAL;
+        return part && is_the_callers(*from.getIn(0));
+    }
 };
 
 // The middle of two pieces: of A and B put together, the end of A and the start of B. Ghidra leaves that be. It comes from
@@ -716,6 +738,120 @@ class AcrossPieces : public ghidra::Rule {
     static constexpr const char* kGroup = "analysis";
 };
 
+// A signed division by a power of two as a PowerPC does it: srawi, whose carry says that ones were lost from a negative
+// number, and addze: (x >> n) + (x < 0 && (x & (2^n - 1)) != 0).
+class ShiftAndCarry : public ghidra::Rule {
+   public:
+    ShiftAndCarry() : Rule(kGroup, 0, "shiftandcarry") {}
+    Rule* clone(const ghidra::ActionGroupList& groups) const override {
+        return groups.contains(kGroup) ? new ShiftAndCarry : nullptr;
+    }
+    void getOpList(std::vector<ghidra::uint4>& codes) const override { codes.push_back(ghidra::CPUI_INT_ADD); }
+
+    ghidra::int4 applyOp(ghidra::PcodeOp* op, ghidra::Funcdata& f) override {
+        for (const int k : {0, 1}) {
+            ghidra::PcodeOp* const shift = made_by(op->getIn(k), ghidra::CPUI_INT_SRIGHT);
+            ghidra::PcodeOp* const carry = made_by(op->getIn(1 - k), ghidra::CPUI_INT_ZEXT);
+            if (shift == nullptr || carry == nullptr || !shift->getIn(1)->isConstant()) {
+                continue;
+            }
+            ghidra::Varnode* const x = shift->getIn(0);
+            const uint64_t n = shift->getIn(1)->getOffset();
+            // (one less than the width is the sign: the divisor would be negative)
+            if (x->isFree() || n == 0 || n + 1 >= uint64_t(x->getSize()) * 8 || !lost_ones(carry->getIn(0), x, n)) {
+                continue;
+            }
+            f.opSetOpcode(op, ghidra::CPUI_INT_SDIV);
+            f.opSetInput(op, x, 0);
+            f.opSetInput(op, f.newConstant(x->getSize(), uint64_t{1} << n), 1);
+            return 1;
+        }
+        return 0;
+    }
+
+   private:
+    static constexpr const char* kGroup = "analysis";
+
+    static ghidra::PcodeOp* made_by(ghidra::Varnode* v, ghidra::OpCode code) {
+        return v->isWritten() && v->getDef()->code() == code ? v->getDef() : nullptr;
+    }
+    static bool lost_ones(ghidra::Varnode* v, const ghidra::Varnode* x, uint64_t n) {
+        ghidra::PcodeOp* const both = made_by(v, ghidra::CPUI_BOOL_AND);
+        if (both == nullptr) {
+            return false;
+        }
+        for (const int k : {0, 1}) {
+            ghidra::PcodeOp* const negative = made_by(both->getIn(k), ghidra::CPUI_INT_SLESS);
+            ghidra::PcodeOp* const ones = made_by(both->getIn(1 - k), ghidra::CPUI_INT_NOTEQUAL);
+            ghidra::PcodeOp* const low = ones != nullptr ? made_by(ones->getIn(0), ghidra::CPUI_INT_AND) : nullptr;
+            if (negative != nullptr && low != nullptr && negative->getIn(0) == x && negative->getIn(1)->constantMatch(0) &&
+                ones->getIn(1)->constantMatch(0) && low->getIn(0) == x &&
+                low->getIn(1)->constantMatch((uint64_t{1} << n) - 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+// ---------------------------------------------------------------------------------- C that defines a type
+// The names in it that may be other types', as far as the order in which they are needed goes.
+class Definition {
+   public:
+    std::string name;
+    std::set<std::string> contained;
+    std::set<std::string> pointed_to;
+
+    Definition(std::string defined, std::string text) : name(std::move(defined)), text_(std::move(text)) {
+        const auto in_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+        for (size_t at = 0; at < text_.size();) {
+            size_t end = at + 1;
+            while (in_word(text_[at]) && end < text_.size() && in_word(text_[end])) {
+                end++;
+            }
+            if (std::isspace(static_cast<unsigned char>(text_[at])) == 0) {
+                tokens_.push_back({at, text_.substr(at, end - at)});
+            }
+            at = end;
+        }
+        for (size_t k = 1; k + 1 < tokens_.size(); k++) {
+            const std::string& next = tokens_[k + 1].text;
+            if (next == "*") {
+                pointed_to.insert(tokens_[k].text);
+            } else if (in_word(next[0]) || (next == ")" && tokens_[k - 1].text == "(")) {
+                contained.insert(tokens_[k].text);  // (or no type at all: `struct`, `int32_t`)
+            }
+        }
+    }
+
+    bool is(std::string_view kind) const {
+        return tokens_.size() > 1 && tokens_[0].text == kind && tokens_[1].text == name;
+    }
+    // Ghidra's parser takes `struct NAME` only for a NAME that is not a type yet: without the `struct` of those that are,
+    // and with another name for what is defined, if there is one.
+    std::string text(const std::function<bool(const std::string&)>& is_type, const std::string& defined) const {
+        std::string out = text_;
+        for (size_t k = tokens_.size(); k-- > 1;) {
+            const Token& before = tokens_[k - 1];
+            const Token& t = tokens_[k];
+            if (k == 1 && !defined.empty()) {
+                out.replace(t.at, t.text.size(), defined);
+            } else if (k > 1 && (before.text == "struct" || before.text == "union") && is_type(t.text)) {
+                out.replace(before.at, before.text.size(), before.text.size(), ' ');
+            }
+        }
+        return out;
+    }
+
+   private:
+    struct Token {
+        size_t at;
+        std::string text;
+    };
+    std::string text_;
+    std::vector<Token> tokens_;
+};
+
 // ---------------------------------------------------------------------------------- all of it
 class Machine : public ghidra::Architecture {
    public:
@@ -758,6 +894,9 @@ class Machine : public ghidra::Architecture {
         types->setCoreType("int32_t", 4, ghidra::TYPE_INT, false);
         types->setCoreType("int64_t", 8, ghidra::TYPE_INT, false);
         types->setCoreType("float", 4, ghidra::TYPE_FLOAT, false);
+        if (program_.language().double_size != 4) {
+            types->setCoreType("double", program_.language().double_size, ghidra::TYPE_FLOAT, false);
+        }
         types->setCoreType("undefined1", 1, ghidra::TYPE_UNKNOWN, false);
         types->setCoreType("undefined2", 2, ghidra::TYPE_UNKNOWN, false);
         types->setCoreType("undefined4", 4, ghidra::TYPE_UNKNOWN, false);
@@ -776,12 +915,13 @@ class Machine : public ghidra::Architecture {
     void resolveArchitecture() override {}
     void buildAction(Store&) override {
         extra_pool_rules.push_back(new AcrossPieces);
+        extra_pool_rules.push_back(new ShiftAndCarry);
         allacts.universalAction(this);
         // (as all of Ghidra's actions, before it takes those that decompiling needs)
         ghidra::Action* const loop = allacts.setCurrent("universal")->getSubAction("mainloop");
         auto& group = dynamic_cast<ghidra::ActionGroup&>(*loop);
         group.addAction(new TableBases(program_.language().tables, unnamed_tables));
-        group.addAction(new SavedHalves);
+        group.addAction(new SavedParts);
         allacts.resetDefaults();
     }
 
@@ -976,8 +1116,9 @@ struct Decompiler::Impl {
         ghidra::Emit*& lowest = lowest_of(*machine.print);
         delete lowest;
         lowest = recorder.release();  // the printer deletes it
-        // A constant is an address where its type says so. Otherwise -400 is the register at FE70h.
-        machine.infer_pointers = false;
+        // A constant is an address where its type says so: of 16 bits, -400 would be the register at FE70h. One of 32 is
+        // also if something is declared there.
+        machine.infer_pointers = language.segment.empty() && language.pointer_size == 4;
     }
     ghidra::Address at(uint32_t address) const { return {machine.getDefaultCodeSpace(), address}; }
     ghidra::Scope& globals() const { return *machine.symboltab->getGlobalScope(); }
@@ -1022,6 +1163,8 @@ struct Decompiler::Impl {
     std::vector<std::string> kept();
     // Symbols for what constants point to and nobody declared, as there would be had it been used directly.
     bool add_pointed_to(ghidra::Funcdata& f);
+    // Parses it; `begun` is the type that has its name but no members yet, if others may point to it.
+    void define(const Definition& definition, ghidra::Datatype* begun);
     // Leaves only what was declared, so that no function's C depends on which others were decompiled before it.
     void forget(ghidra::Funcdata& f);
 
@@ -1133,6 +1276,9 @@ bool Decompiler::Impl::add_pointed_to(ghidra::Funcdata& f) {
         const bool sized = type->getSize() > 0 && type->getMetatype() != ghidra::TYPE_VOID && type->getMetatype() != ghidra::TYPE_CODE;
         ghidra::Datatype* const one = machine.types->getBase(1, ghidra::TYPE_UNKNOWN);
         ghidra::Datatype* const t = sized && globals().findOverlap(to, type->getSize()) == nullptr ? type : one;
+        if (to.getOffset() + uint64_t(t->getSize()) - 1 > to.getSpace()->getHighest()) {
+            continue;  // not all of it is before the end of memory: where a loop starts that adds before it reads
+        }
         if (globals().findOverlap(to, t->getSize()) == nullptr) {
             ghidra::int4 index = 0;
             const std::string name = globals().buildVariableName(to, ghidra::Address(), t, index,
@@ -1224,30 +1370,97 @@ Decompiler::Decompiler(Program& program) {
 }
 Decompiler::~Decompiler() = default;
 
+void Decompiler::Impl::define(const Definition& definition, ghidra::Datatype* begun) {
+    ghidra::TypeFactory& types = *machine.types;
+    const std::string spare = begun != nullptr ? definition.name + "__defined" : "";
+    std::istringstream in(definition.text([&](const std::string& n) { return types.findByName(n) != nullptr; }, spare));
+    machine.parsed([&] { ghidra::parse_C(&machine, in); });
+    if (begun == nullptr) {
+        return;
+    }
+    const auto discard = [&types](ghidra::Datatype* t) { types.destroyType(t); };
+    const std::unique_ptr<ghidra::Datatype, decltype(discard)> made(types.findByName(spare), discard);
+    // Its members go to the one that others point to already, to be given their places again.
+    std::vector<ghidra::TypeField> fields;
+    const auto take = [&fields](ghidra::TypeField field) {
+        field.offset = -1;
+        fields.push_back(std::move(field));
+    };
+    if (auto* const structure = dynamic_cast<ghidra::TypeStruct*>(begun)) {
+        const auto& from = dynamic_cast<const ghidra::TypeStruct&>(*made);
+        std::vector<ghidra::TypeBitField> placed;
+        for (int k = 0; k < from.numBitFields(); k++) {
+            placed.push_back(from.getBitField(k));
+        }
+        // as they were written: by the member that they come before, the first at the least significant bit
+        std::ranges::sort(placed, {}, [](const auto& b) { return std::pair(b.bits.byteOffset, b.bits.leastSigBit); });
+        std::vector<ghidra::TypeBitField> bits;
+        for (const ghidra::TypeBitField& b : placed) {
+            const auto before = std::count_if(from.beginField(), from.endField(),
+                                              [&b](const auto& field) { return field.offset < b.bits.byteOffset; });
+            bits.emplace_back(int(before), b.bits.numBits, b.bits.isBigEndian, b.name, b.type);
+        }
+        std::for_each(from.beginField(), from.endField(), take);
+        types.assignRawFields(structure, fields, bits);
+    } else {
+        const auto& from = dynamic_cast<const ghidra::TypeUnion&>(*made);
+        for (int k = 0; k < from.numDepend(); k++) {
+            take(*from.getField(k));
+        }
+        types.assignRawFields(dynamic_cast<ghidra::TypeUnion*>(begun), fields);
+    }
+}
+
 void Decompiler::add_types(std::vector<std::pair<std::string, std::string>> definitions) {
-    // One that uses another has to come after it: go round until nothing more can be added.
-    while (!definitions.empty()) {
+    std::vector<Definition> all;
+    for (auto& [name, text] : definitions) {
+        all.emplace_back(name, std::move(text));
+    }
+    // What is pointed to need not be known yet, only that it is a struct or a union: so they can point to each other. (Only
+    // these, for the name of a type is no longer one that a member can have.)
+    std::map<std::string, ghidra::Datatype*> begun;
+    for (const Definition& d : all) {
+        if (std::ranges::any_of(all, [&](const Definition& other) { return other.pointed_to.contains(d.name); })) {
+            guarded(("type " + d.name).c_str(), [&] {
+                if (d.is("struct")) {
+                    begun[d.name] = impl_->machine.types->getTypeStruct(d.name);
+                } else if (d.is("union")) {
+                    begun[d.name] = impl_->machine.types->getTypeUnion(d.name);
+                }
+            });
+        }
+    }
+    // One that contains another has to come after it: go round until nothing more can be added.
+    while (!all.empty()) {
+        std::set<std::string> missing;
+        for (const Definition& d : all) {
+            missing.insert(d.name);
+        }
         std::string first_problem;
-        const size_t removed = std::erase_if(definitions, [&](const auto& definition) {
-            const auto& [name, text] = definition;
+        const size_t removed = std::erase_if(all, [&](const Definition& d) {
+            const auto contains = [&](const std::string& other) { return missing.contains(other); };
+            const auto points_to = [&](const std::string& other) { return contains(other) && !begun.contains(other); };
+            if (std::ranges::any_of(d.contained, contains) || std::ranges::any_of(d.pointed_to, points_to)) {
+                return false;
+            }
+            const auto it = begun.find(d.name);
             try {
-                guarded(("type " + name).c_str(), [&] {
-                    std::istringstream in(text);
-                    impl_->machine.parsed([&] { ghidra::parse_C(&impl_->machine, in); });
-                });
+                guarded(("type " + d.name).c_str(), [&] { impl_->define(d, it != begun.end() ? it->second : nullptr); });
             } catch (const std::runtime_error& e) {
                 if (first_problem.empty()) {
                     first_problem = e.what();
                 }
                 return false;
             }
-            if (impl_->machine.types->findByName(name) == nullptr) {
-                throw std::runtime_error("type " + name + ": its definition defines something else");
+            if (impl_->machine.types->findByName(d.name) == nullptr) {
+                throw std::runtime_error("type " + d.name + ": its definition defines something else");
             }
+            missing.erase(d.name);
             return true;
         });
         if (removed == 0) {
-            throw std::runtime_error(first_problem);
+            throw std::runtime_error(!first_problem.empty() ? first_problem
+                                                            : "type " + all.front().name + ": it is made of itself");
         }
     }
 }
@@ -1362,7 +1575,7 @@ Type Decompiler::describe(const std::string& text) {
 
 void Decompiler::declare_data(uint32_t address, const std::string& name, const std::string& type) {
     guarded(("declaring " + name).c_str(), [&] {
-        ghidra::Datatype* const t = impl_->type(type.empty() ? "undefined2" : type);
+        ghidra::Datatype* const t = impl_->type(type.empty() ? "undefined" + std::to_string(impl_->language.int_size) : type);
         ghidra::Scope& scope = impl_->globals();
         if (const ghidra::MapEntry* const other = scope.findOverlap(impl_->at(address), t->getSize())) {
             throw std::runtime_error("its " + std::to_string(t->getSize()) + " bytes overlap " + other->getSymbol()->getName());

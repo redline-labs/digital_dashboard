@@ -98,8 +98,8 @@ An edit names a kind of thing, where it is, and what to say of it:
   prototype can move that. One that is not found is kept and reported as
   `not_found`, and listed under `problems`. Parameters are named by the prototype.
 
-Types are `uint8_t` to `int64_t`, `float`, and what `type` edits define. A struct
-cannot point to itself: write `void *`.
+Types are `uint8_t` to `int64_t`, `float`, and what `type` edits define. Structs
+may point to themselves and to each other.
 
 Mark a word that an interrupt handler changes as `volatile`. Without it, a loop
 that waits for one is taken to be endless, and what follows it is left out.

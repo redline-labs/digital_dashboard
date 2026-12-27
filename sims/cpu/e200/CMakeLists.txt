@@ -29,6 +29,11 @@ target_link_libraries(e200
 add_library(e200_debug STATIC src/target.cpp)
 target_link_libraries(e200_debug PUBLIC e200 sim_common_debug)
 
+# The core as the decompiler sees it: its instructions as P-code and its compilers' conventions. Apart from the core, so
+# that what only runs a program does not link Ghidra.
+add_library(e200_decompile STATIC src/program.cpp)
+target_link_libraries(e200_decompile PUBLIC e200 sim_decompile)
+
 # ---------------------------------------------------------------------- tests
 
 # The ISA, interrupts, MMU and SPE against a flat memory, from programs
@@ -40,7 +45,7 @@ add_executable(e200_test_core
 target_link_libraries(e200_test_core PRIVATE e200 mctest)
 add_project_test(TARGET e200_test_core LABELS e200 unit)
 
-# What each instruction computes, against the manuals.
+# What each instruction computes, against the manuals, and its P-code against that.
 add_executable(e200_test_semantics tests/test_semantics.cpp)
 target_link_libraries(e200_test_semantics PRIVATE e200 mctest)
 add_project_test(TARGET e200_test_semantics LABELS e200 unit)
@@ -60,3 +65,7 @@ add_project_test(TARGET e200_engine_diff NAME e200_test_engine_diff_catches_brok
 add_executable(e200_test_target tests/test_target.cpp)
 target_link_libraries(e200_test_target PRIVATE e200_debug sim_common_debug_test mctest)
 add_project_test(TARGET e200_test_target LABELS e200 unit)
+
+add_executable(e200_test_decompile tests/test_decompile.cpp)
+target_link_libraries(e200_test_decompile PRIVATE e200_decompile mctest)
+add_project_test(TARGET e200_test_decompile LABELS e200 unit)

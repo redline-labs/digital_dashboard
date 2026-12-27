@@ -20,7 +20,7 @@ struct Register {
 
 struct RegisterValue {
     std::string_view name;
-    uint16_t value;
+    uint32_t value;
 };
 
 struct Range {  // of addresses, both ends included
@@ -46,7 +46,7 @@ struct Convention {
     std::string_view name;  // as a prototype gives it: "library float f(float a)"
     std::span<const std::string_view> arguments;
     std::span<const RegisterPair> long_arguments;
-    // How many words of the stack follow the last register as if they were registers too, so that a long can have its low
+    // How many ints of the stack follow the last register as if they were registers too, so that a long can have its low
     // half there and its high half on the stack. Zero if such a long is all on the stack.
     uint8_t stack_words = 0;
     // How far from the stack pointer, as a function finds it, its first argument on the stack is. Not zero if the return
@@ -61,12 +61,14 @@ struct Convention {
     std::span<const std::string_view> clobbered;
 };
 
-// Integers and near pointers of 16 bits, longs and far pointers of 32.
+// An int is as wide as a register that an argument goes in, or two; a long is of 32 bits, a long long of 64.
 struct Language {
     std::string_view name;
     std::endian order = std::endian::little;
     uint8_t alignment;  // of instructions
     uint8_t pointer_size = 4;    // of a pointer that is declared: 4 for a far one, 2 for a near one
+    uint8_t int_size = 2;        // 2, with near pointers of 16 bits and far ones of 32, or 4
+    uint8_t double_size = 4;
     uint8_t data_alignment = 2;  // the most that anything has in a struct
     uint8_t register_size = 2;   // of the widest that is not a pair of others: a debugger knows no pairs
     std::span<const Register> registers;
