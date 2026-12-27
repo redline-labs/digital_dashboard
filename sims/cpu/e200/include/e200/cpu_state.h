@@ -55,16 +55,16 @@ inline constexpr uint32_t kTsrDis = 0x08000000;  // decrementer interrupt status
 inline constexpr uint32_t kHid0Tben = 0x00004000;  // the timebase counts
 
 // SPEFSCR (the bits this model sets: the sticky invalid/divide-by-zero/overflow/underflow/inexact flags)
-inline constexpr uint32_t kSpefscrFinvs = 0x00000800;
-inline constexpr uint32_t kSpefscrFdbzs = 0x00000400;
-inline constexpr uint32_t kSpefscrFunfs = 0x00000200;
-inline constexpr uint32_t kSpefscrFovfs = 0x00000100;
-inline constexpr uint32_t kSpefscrFxs = 0x00000080;
-inline constexpr uint32_t kSpefscrFinv = 0x00000020;
-inline constexpr uint32_t kSpefscrFdbz = 0x00000010;
-inline constexpr uint32_t kSpefscrFunf = 0x00000008;
-inline constexpr uint32_t kSpefscrFovf = 0x00000004;
-inline constexpr uint32_t kSpefscrFx = 0x00000001;
+inline constexpr uint32_t kSpefscrFinvs = 0x00100000;
+inline constexpr uint32_t kSpefscrFdbzs = 0x00080000;
+inline constexpr uint32_t kSpefscrFunfs = 0x00040000;
+inline constexpr uint32_t kSpefscrFovfs = 0x00020000;
+inline constexpr uint32_t kSpefscrFxs = 0x00200000;
+inline constexpr uint32_t kSpefscrFinv = 0x00000800;
+inline constexpr uint32_t kSpefscrFdbz = 0x00000400;
+inline constexpr uint32_t kSpefscrFunf = 0x00000200;
+inline constexpr uint32_t kSpefscrFovf = 0x00000100;
+inline constexpr uint32_t kSpefscrFx = 0x00001000;
 inline constexpr uint32_t kSpefscrFrmc = 0x00000003;  // rounding mode: 0 nearest, 1 zero, 2 +inf, 3 -inf
 
 // The interrupt vectors (IVORn): the offset of each class from IVPR.

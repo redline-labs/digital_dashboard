@@ -575,6 +575,24 @@ TEST(e200_spe_rounding_mode_comes_from_spefscr) {
     CHECK((fscr & kSpefscrFx) != 0);
 }
 
+TEST(e200_spe_status_leaves_the_rounding_mode_and_the_enables_alone) {
+    // FINXS and FX, where the architecture has them; and the mode is still round to nearest for the next operation
+    uint32_t fscr = 0;
+    const uint32_t third = spe::div(f32(1.0f), f32(3.0f), &fscr);
+    CHECK_EQ(fscr, 0x00201000u);
+    CHECK_EQ(spe::div(f32(1.0f), f32(3.0f), &fscr), third);
+    CHECK_EQ(third, 0x3EAAAAABu);
+    // FOVFS and FOVF, FINVS and FINV, FDBZS and FDBZ, FUNFS and FUNF
+    CHECK_EQ(spe::mul(f32(3e38f), f32(10.0f), &fscr), 0x7F7FFFFFu);
+    CHECK_EQ(fscr, 0x00221100u);
+    spe::add(0x7F800000, 0, &fscr);
+    CHECK_EQ(fscr, 0x00320800u);
+    spe::div(f32(1.0f), 0, &fscr);
+    CHECK_EQ(fscr, 0x003A0400u);
+    spe::mul(f32(1e-30f), f32(1e-30f), &fscr);
+    CHECK_EQ(fscr, 0x003E1200u);
+}
+
 TEST(e200_decode_and_disassemble) {
     CHECK(std::string(disassemble(decode(0x38610008), 0)) == "addi r3,r1,8");
     CHECK(std::string(disassemble(decode(0x4E800020), 0)) == "bclr 20,0");
