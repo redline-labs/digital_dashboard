@@ -14,9 +14,10 @@ struct Error
 {
     enum class Kind
     {
-        NotFound,       // no such host, no such file
-        ConnectFailed,  // the host is there and did not accept
-        Io,             // opened, then could not be used (an empty capture)
+        NotFound,         // no such host, no such file
+        ConnectFailed,    // the host or port is there and could not be opened
+        Io,               // opened, then could not be used (an empty capture)
+        InvalidArgument,  // the request itself is wrong (a baud rate no port has)
     };
 
     Kind kind{Kind::Io};

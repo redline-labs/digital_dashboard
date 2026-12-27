@@ -10,10 +10,7 @@ project(mti610)
 # protocol half be constexpr and checked at compile time -- which matters more
 # here than it did for GSOF, because there is no MTi on the bench to disagree.
 #
-# THIS IS THE FIRST SERIAL CODE IN THE TREE. Every other device here is TCP,
-# libusb, hidapi or SocketCAN. It is termios rather than libusb deliberately:
-# an MTi-600 development kit presents as a USB-serial adapter, so the whole
-# stack builds and runs on macOS as well as on the vehicle.
+# The port itself is byte_stream's SerialStream.
 #
 # Deliberately free of zenoh and capnp too. The node maps items onto schemas; a
 # library that knew what an `XbusAcceleration` was could not be tested without
@@ -22,7 +19,6 @@ add_library(mti610 STATIC
     src/device_session.cpp
     src/error.cpp
     src/output_config.cpp
-    src/serial_stream.cpp
     src/stream_client.cpp
 )
 

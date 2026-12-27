@@ -36,7 +36,7 @@
 
 #include "mti610.capnp.h"
 #include "byte_stream/replay_stream.h"
-#include "mti610/serial_stream.h"
+#include "byte_stream/serial_stream.h"
 #include "mti610/stream_client.h"
 #include "node_config.h"
 #include "node_health/reporter.h"
@@ -57,12 +57,12 @@ mti610::StreamClient::StreamFactory serialFactory(const DeviceConfig& device)
 {
     return [port = device.port, baud = device.baud, timeout = device.openTimeoutMs]()
                -> mti610::Result<std::unique_ptr<byte_stream::ByteStream>> {
-        mti610::Result<std::unique_ptr<mti610::SerialStream>> stream =
-            mti610::SerialStream::open(port, { .baud = baud, .openTimeoutMs = timeout });
+        byte_stream::Result<std::unique_ptr<byte_stream::SerialStream>> stream =
+            byte_stream::SerialStream::open(port, { .baud = baud, .openTimeoutMs = timeout });
 
         if (!stream.has_value())
         {
-            return std::unexpected(stream.error());
+            return mti610::from_stream(stream.error());
         }
 
         return std::unique_ptr<byte_stream::ByteStream>(std::move(*stream));
@@ -139,13 +139,14 @@ void printOutputs(const std::vector<mti610::OutputEntry>& entries)
 // and --check need, without a bus.
 int inspectDevice(const NodeConfig& config, bool checkOnly)
 {
-    mti610::Result<std::unique_ptr<mti610::SerialStream>> stream = mti610::SerialStream::open(
-        config.device.port,
-        { .baud = config.device.baud, .openTimeoutMs = config.device.openTimeoutMs });
+    const byte_stream::Result<std::unique_ptr<byte_stream::SerialStream>> stream =
+        byte_stream::SerialStream::open(
+            config.device.port,
+            { .baud = config.device.baud, .openTimeoutMs = config.device.openTimeoutMs });
 
     if (!stream)
     {
-        SPDLOG_ERROR("mti610: {}", to_string(stream.error()));
+        SPDLOG_ERROR("mti610: {}", to_string(mti610::from_stream(stream.error()).error()));
         return 1;
     }
 
@@ -348,14 +349,14 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    if (!replayPath.empty() && !mti610::is_supported_baud(config.device.baud))
+    if (!replayPath.empty() && !byte_stream::is_supported_baud(config.device.baud))
     {
         // Harmless during a replay, but it would fail at the first open on
         // hardware, and reporting it now costs nothing.
         SPDLOG_WARN("[config] device.baud {} is not a rate this build can open a port at",
                     config.device.baud);
     }
-    else if (replayPath.empty() && !mti610::is_supported_baud(config.device.baud))
+    else if (replayPath.empty() && !byte_stream::is_supported_baud(config.device.baud))
     {
         SPDLOG_ERROR("[config] device.baud {} is not a rate this build can open a port at",
                      config.device.baud);

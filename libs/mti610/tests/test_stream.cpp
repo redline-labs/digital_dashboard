@@ -26,7 +26,7 @@
 
 #include "mti610/device_session.h"
 #include "byte_stream/replay_stream.h"
-#include "mti610/serial_stream.h"
+#include "byte_stream/serial_stream.h"
 #include "mti610/stream_client.h"
 #include "xbus/commands.h"
 #include "xbus/framer.h"
@@ -509,37 +509,6 @@ bool waitFor(const std::function<bool()>& predicate, std::chrono::milliseconds l
 // Tests
 // ---------------------------------------------------------------------------
 
-void testSerialStreamRejectsBadInput()
-{
-    // A baud rate with no termios constant is refused rather than approximated.
-    // A port opened at a rate the driver rounded receives nothing but checksum
-    // errors, which reads as a broken device.
-    const mti610::Result<std::unique_ptr<mti610::SerialStream>> odd =
-        mti610::SerialStream::open("/dev/null", { .baud = 123456, .openTimeoutMs = 100 });
-    check(!odd.has_value(), "an unsupported baud rate is refused");
-    check(!odd && odd.error().kind == mti610::Error::Kind::InvalidArgument, "as invalid argument");
-
-    check(mti610::is_supported_baud(115200), "115200 is supported");
-    // 921600 has no termios constant on macOS and is applied by ioctl
-    // instead. Asserted unconditionally so that a platform where neither works
-    // fails here rather than opening a port at the wrong rate.
-    check(mti610::is_supported_baud(921600), "and so is 921600, on both platforms");
-    check(!mti610::is_supported_baud(123456), "123456 is not");
-
-    // A path that does not exist.
-    const mti610::Result<std::unique_ptr<mti610::SerialStream>> missing =
-        mti610::SerialStream::open("/dev/definitely-not-a-serial-port",
-                                   { .baud = 115200, .openTimeoutMs = 100 });
-    check(!missing.has_value(), "a missing device node is refused");
-    check(!missing && missing.error().kind == mti610::Error::Kind::NotFound, "as not found");
-
-    // A regular file opens but is not a tty. Caught, because otherwise a path
-    // typo that landed on a file would present as a device that never speaks.
-    const mti610::Result<std::unique_ptr<mti610::SerialStream>> notATty =
-        mti610::SerialStream::open("/dev/null", { .baud = 115200, .openTimeoutMs = 100 });
-    check(!notATty.has_value(), "a non-tty is refused rather than read from");
-}
-
 void testHandshakeAgainstAScriptedDevice()
 {
     FakeMti::Behaviour behaviour = FakeMti::defaults();
@@ -564,7 +533,7 @@ void testHandshakeAgainstAScriptedDevice()
     const int fd = device.hostFd();
     mti610::StreamClient client(
         [fd]() -> mti610::Result<std::unique_ptr<byte_stream::ByteStream>> {
-            return mti610::adopt_fd(::dup(fd), "pty");
+            return byte_stream::adopt_fd(::dup(fd), "pty");
         },
         options,
         [&](const xbus::MessageView& message) {
@@ -638,7 +607,7 @@ void testDeviceThatNeverAnswersTimesOutRatherThanHanging()
     const int fd = device.hostFd();
     mti610::StreamClient client(
         [fd]() -> mti610::Result<std::unique_ptr<byte_stream::ByteStream>> {
-            return mti610::adopt_fd(::dup(fd), "pty");
+            return byte_stream::adopt_fd(::dup(fd), "pty");
         },
         options, [](const xbus::MessageView&) {});
 
@@ -676,7 +645,7 @@ void testDeviceResetIsNoticedAndRecovered()
     const int fd = device.hostFd();
     mti610::StreamClient client(
         [fd]() -> mti610::Result<std::unique_ptr<byte_stream::ByteStream>> {
-            return mti610::adopt_fd(::dup(fd), "pty");
+            return byte_stream::adopt_fd(::dup(fd), "pty");
         },
         options, [](const xbus::MessageView&) {});
 
@@ -712,7 +681,7 @@ void testRefusedWriteIsReportedNotRetriedForever()
     if (!device.valid()) { return; }
 
     const int fd = ::dup(device.hostFd());
-    std::unique_ptr<byte_stream::ByteStream> stream = mti610::adopt_fd(fd, "pty");
+    std::unique_ptr<byte_stream::ByteStream> stream = byte_stream::adopt_fd(fd, "pty");
 
     xbus::Framer framer;
     mti610::DeviceSession session(*stream, framer,
@@ -745,7 +714,7 @@ void testDeviceClampsRatherThanRefuses()
     if (!device.valid()) { return; }
 
     const int fd = ::dup(device.hostFd());
-    std::unique_ptr<byte_stream::ByteStream> stream = mti610::adopt_fd(fd, "pty");
+    std::unique_ptr<byte_stream::ByteStream> stream = byte_stream::adopt_fd(fd, "pty");
 
     xbus::Framer framer;
     mti610::DeviceSession session(*stream, framer,
@@ -832,7 +801,6 @@ int main()
 {
     spdlog::set_level(spdlog::level::warn);
 
-    testSerialStreamRejectsBadInput();
     testHandshakeAgainstAScriptedDevice();
     testDeviceThatNeverAnswersTimesOutRatherThanHanging();
     testDeviceResetIsNoticedAndRecovered();

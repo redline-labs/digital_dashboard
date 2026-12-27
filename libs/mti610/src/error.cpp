@@ -97,6 +97,8 @@ std::unexpected<Error> from_stream(const byte_stream::Error& error)
             return open_failed(error.message, error.code);
         case byte_stream::Error::Kind::Io:
             return io_error(error.message, error.code);
+        case byte_stream::Error::Kind::InvalidArgument:
+            return invalid_argument(error.message);
     }
     return io_error(error.message, error.code);
 }

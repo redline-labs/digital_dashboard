@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "mti610/serial_stream.h"
+#include "byte_stream/serial_stream.h"
 
 #include <spdlog/spdlog.h>
 
@@ -11,9 +11,11 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <string>
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 
 #ifdef __APPLE__
 // macOS's termios stops at B230400. Anything above it is set by ioctl AFTER
@@ -24,7 +26,7 @@
 #include <IOKit/serial/ioss.h>
 #endif
 
-namespace mti610
+namespace byte_stream
 {
 namespace
 {
@@ -35,24 +37,15 @@ struct BaudEntry
     speed_t speed;
 };
 
-// The rates both termios and an MTi-600 serial port can agree on. Rates above
-// 921600 exist in the LLCP's table but have no portable termios constant, so
-// they are absent rather than silently approximated -- a port opened at a rate
-// the driver rounded is a port that receives nothing but checksum errors.
-// The rates this library will open a port at.
-//
-// `speed` is the termios constant where one exists. Above B230400 macOS has
-// none, so those rows carry kNeedsIoctl and are applied with IOSSIOSPEED after
-// tcsetattr -- see applyBaud(). Linux has the constants and takes the ordinary
-// path for all of them.
-//
-// The device's own baud-rate BYTE is a third encoding again (LLCP Table 7,
-// where 115200 is 0x02 and 921600 is 0x80) and appears nowhere in this
-// library: nothing here changes the device's baud rate, because that needs
-// SetPortConfig, whose word layout the LLCP documents only as an image.
+// The rates this library will open a port at. `speed` is the termios constant
+// where one exists. Above B230400 macOS has none, so those rows carry
+// kNeedsIoctl and are applied with IOSSIOSPEED after tcsetattr. Rates with
+// neither are absent rather than silently approximated.
 constexpr speed_t kNeedsIoctl = static_cast<speed_t>(-1);
 
-constexpr std::array<BaudEntry, 8> kBaudTable {{
+constexpr std::array<BaudEntry, 10> kBaudTable {{
+    { 2400, B2400 },
+    { 4800, B4800 },
     { 9600, B9600 },
     { 19200, B19200 },
     { 38400, B38400 },
@@ -83,10 +76,105 @@ const BaudEntry* findBaud(unsigned baud)
     return nullptr;
 }
 
-// A byte_stream::ByteStream over a descriptor this library did not open. Used by the tests
+std::unexpected<Error> open_failed(std::string message, int code = 0)
+{
+    return std::unexpected(Error { Error::Kind::ConnectFailed, std::move(message), code });
+}
+
+std::unexpected<Error> invalid_argument(std::string message)
+{
+    return std::unexpected(Error { Error::Kind::InvalidArgument, std::move(message), 0 });
+}
+
+std::unexpected<Error> unsupported_baud(unsigned baud)
+{
+    std::string supported;
+    for (const BaudEntry& entry : kBaudTable)
+    {
+        supported += (supported.empty() ? "" : ", ") + std::to_string(entry.baud);
+    }
+    return invalid_argument("unsupported baud rate " + std::to_string(baud) +
+                            "; supported: " + supported);
+}
+
+// Raw 8N1 at `baud`, on a port just opened or already in use.
+Result<void> configure(int fd, const std::string& path, const BaudEntry& baud)
+{
+    struct termios tty {};
+    if (::tcgetattr(fd, &tty) != 0)
+    {
+        const int saved = errno;
+        // A descriptor that opened but is not a tty is nearly always a path
+        // typo that landed on a regular file, which would otherwise present as
+        // a device that never says anything.
+        return open_failed(path + " is not a serial port", saved);
+    }
+
+    // Raw mode: no canonical buffering, no echo, no CR/LF translation, no
+    // parity or flow control fiddling with the bytes. See the header comment.
+    ::cfmakeraw(&tty);
+
+    // For a rate with a termios constant this is the whole story. For one
+    // without, a representable placeholder goes in now and the real rate is
+    // applied by ioctl after tcsetattr -- IOSSIOSPEED operates on a port that
+    // is already configured.
+    const speed_t placeholder = (baud.speed == kNeedsIoctl) ? B115200 : baud.speed;
+
+    if (::cfsetispeed(&tty, placeholder) != 0 || ::cfsetospeed(&tty, placeholder) != 0)
+    {
+        const int saved = errno;
+        return open_failed("cannot set baud rate on " + path, saved);
+    }
+
+    // 8N1, no hardware or software flow control. Nothing here uses any: asserting
+    // RTS/CTS against a device that does not drive them stalls the port
+    // forever, and XON/XOFF would eat payload bytes 0x11 and 0x13.
+    tty.c_cflag &= ~static_cast<tcflag_t>(PARENB | CSTOPB | CSIZE);
+    tty.c_cflag |= static_cast<tcflag_t>(CS8);
+    tty.c_cflag &= ~static_cast<tcflag_t>(CRTSCTS);
+    tty.c_cflag |= static_cast<tcflag_t>(CREAD | CLOCAL);
+    tty.c_iflag &= ~static_cast<tcflag_t>(IXON | IXOFF | IXANY);
+
+    // poll() does the waiting, so termios must not. See the header comment.
+    tty.c_cc[VMIN] = 0;
+    tty.c_cc[VTIME] = 0;
+
+    if (::tcsetattr(fd, TCSANOW, &tty) != 0)
+    {
+        const int saved = errno;
+        return open_failed("cannot configure " + path, saved);
+    }
+
+    if (baud.speed == kNeedsIoctl)
+    {
+#ifdef __APPLE__
+        speed_t rate = baud.baud;
+        if (::ioctl(fd, IOSSIOSPEED, &rate) == -1)
+        {
+            const int saved = errno;
+            return open_failed("cannot set " + std::to_string(baud.baud) + " baud on " + path,
+                               saved);
+        }
+#else
+        // Reached only if a platform has neither the constant nor the ioctl.
+        // Refused rather than silently left at the placeholder, because a port
+        // running at the wrong rate receives nothing but checksum errors.
+        return invalid_argument(std::to_string(baud.baud) +
+                                " baud is not settable on this platform");
+#endif
+    }
+
+    // Anything the driver buffered before we configured it was read under the
+    // old settings and cannot be trusted.
+    ::tcflush(fd, TCIOFLUSH);
+
+    return {};
+}
+
+// A ByteStream over a descriptor this library did not open. Used by the tests
 // to drive a pty, and deliberately not exposed as a way to hand SerialStream a
 // socket -- the termios setup is half of what SerialStream is for.
-class AdoptedFd final : public byte_stream::ByteStream
+class AdoptedFd final : public ByteStream
 {
   public:
     AdoptedFd(int fd, std::string label) : mFd(fd), mLabel(std::move(label)) {}
@@ -151,12 +239,12 @@ bool writeAll(int fd, std::span<const std::uint8_t> data, const std::string& wha
             {
                 continue;
             }
-            SPDLOG_WARN("mti610: {} write stalled with {} of {} bytes sent", what, sent,
+            SPDLOG_WARN("serial: {} write stalled with {} of {} bytes sent", what, sent,
                         data.size());
             return false;
         }
 
-        SPDLOG_WARN("mti610: {} write failed: {}", what, std::strerror(errno));
+        SPDLOG_WARN("serial: {} write failed: {}", what, std::strerror(errno));
         return false;
     }
 
@@ -182,7 +270,7 @@ ssize_t readSome(int fd, std::span<std::uint8_t> out, unsigned timeoutMs, const 
             // SIGINT-driven shutdown work without a special case here.
             return 0;
         }
-        SPDLOG_WARN("mti610: {} poll failed: {}", what, std::strerror(errno));
+        SPDLOG_WARN("serial: {} poll failed: {}", what, std::strerror(errno));
         return -1;
     }
 
@@ -213,7 +301,7 @@ ssize_t readSome(int fd, std::span<std::uint8_t> out, unsigned timeoutMs, const 
         return 0;
     }
 
-    SPDLOG_WARN("mti610: {} read failed: {}", what, std::strerror(errno));
+    SPDLOG_WARN("serial: {} read failed: {}", what, std::strerror(errno));
     return -1;
 }
 
@@ -250,9 +338,7 @@ Result<std::unique_ptr<SerialStream>> SerialStream::open(const std::string& path
     const BaudEntry* baud = findBaud(options.baud);
     if (baud == nullptr)
     {
-        return invalid_argument("unsupported baud rate " + std::to_string(options.baud) +
-                                "; supported: 9600, 19200, 38400, 57600, 115200, 230400, "
-                                "460800, 921600");
+        return unsupported_baud(options.baud);
     }
 
     const auto deadline =
@@ -278,7 +364,8 @@ Result<std::unique_ptr<SerialStream>> SerialStream::open(const std::string& path
         {
             if (lastErrno == ENOENT)
             {
-                return not_found(path + " does not exist");
+                return std::unexpected(
+                    Error { Error::Kind::NotFound, path + " does not exist", lastErrno });
             }
             return open_failed("cannot open " + path, lastErrno);
         }
@@ -286,80 +373,13 @@ Result<std::unique_ptr<SerialStream>> SerialStream::open(const std::string& path
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
-    struct termios tty {};
-    if (::tcgetattr(fd, &tty) != 0)
+    if (const Result<void> configured = configure(fd, path, *baud); !configured)
     {
-        const int saved = errno;
         ::close(fd);
-        // A descriptor that opened but is not a tty is nearly always a path
-        // typo that landed on a regular file, which would otherwise present as
-        // a device that never says anything.
-        return open_failed(path + " is not a serial port", saved);
+        return std::unexpected(configured.error());
     }
 
-    // Raw mode: no canonical buffering, no echo, no CR/LF translation, no
-    // parity or flow control fiddling with the bytes. See the header comment.
-    ::cfmakeraw(&tty);
-
-    // For a rate with a termios constant this is the whole story. For one
-    // without, a representable placeholder goes in now and the real rate is
-    // applied by ioctl after tcsetattr -- IOSSIOSPEED operates on a port that
-    // is already configured.
-    const speed_t placeholder = (baud->speed == kNeedsIoctl) ? B115200 : baud->speed;
-
-    if (::cfsetispeed(&tty, placeholder) != 0 || ::cfsetospeed(&tty, placeholder) != 0)
-    {
-        const int saved = errno;
-        ::close(fd);
-        return open_failed("cannot set baud rate on " + path, saved);
-    }
-
-    // 8N1, no hardware or software flow control. An MTi uses none: asserting
-    // RTS/CTS against a device that does not drive them stalls the port
-    // forever, and XON/XOFF would eat payload bytes 0x11 and 0x13.
-    tty.c_cflag &= ~static_cast<tcflag_t>(PARENB | CSTOPB | CSIZE);
-    tty.c_cflag |= static_cast<tcflag_t>(CS8);
-    tty.c_cflag &= ~static_cast<tcflag_t>(CRTSCTS);
-    tty.c_cflag |= static_cast<tcflag_t>(CREAD | CLOCAL);
-    tty.c_iflag &= ~static_cast<tcflag_t>(IXON | IXOFF | IXANY);
-
-    // poll() does the waiting, so termios must not. See the header comment.
-    tty.c_cc[VMIN] = 0;
-    tty.c_cc[VTIME] = 0;
-
-    if (::tcsetattr(fd, TCSANOW, &tty) != 0)
-    {
-        const int saved = errno;
-        ::close(fd);
-        return open_failed("cannot configure " + path, saved);
-    }
-
-    if (baud->speed == kNeedsIoctl)
-    {
-#ifdef __APPLE__
-        speed_t rate = options.baud;
-        if (::ioctl(fd, IOSSIOSPEED, &rate) == -1)
-        {
-            const int saved = errno;
-            ::close(fd);
-            return open_failed("cannot set " + std::to_string(options.baud) + " baud on " + path,
-                               saved);
-        }
-#else
-        // Reached only if a platform has neither the constant nor the ioctl.
-        // Refused rather than silently left at the placeholder, because a port
-        // running at the wrong rate receives nothing but checksum errors.
-        ::close(fd);
-        return invalid_argument(std::to_string(options.baud) +
-                                " baud is not settable on this platform");
-#endif
-    }
-
-    // Anything the driver buffered before we configured it was read under the
-    // old settings and cannot be trusted.
-    ::tcflush(fd, TCIOFLUSH);
-
-    SPDLOG_INFO("mti610: opened {} at {} baud", path, options.baud);
+    SPDLOG_INFO("serial: opened {} at {} baud", path, options.baud);
 
     return std::unique_ptr<SerialStream>(new SerialStream(fd, path));
 }
@@ -383,6 +403,20 @@ bool SerialStream::isOpen() const
     return mFd >= 0;
 }
 
+Result<void> SerialStream::setBaud(unsigned baud)
+{
+    const BaudEntry* entry = findBaud(baud);
+    if (entry == nullptr)
+    {
+        return unsupported_baud(baud);
+    }
+    if (mFd < 0)
+    {
+        return std::unexpected(Error { Error::Kind::Io, mPath + " is closed", 0 });
+    }
+    return configure(mFd, mPath, *entry);
+}
+
 void SerialStream::flush()
 {
     if (mFd >= 0)
@@ -400,9 +434,9 @@ void SerialStream::close()
     }
 }
 
-std::unique_ptr<byte_stream::ByteStream> adopt_fd(int fd, std::string label)
+std::unique_ptr<ByteStream> adopt_fd(int fd, std::string label)
 {
     return std::make_unique<AdoptedFd>(fd, std::move(label));
 }
 
-} // namespace mti610
+} // namespace byte_stream

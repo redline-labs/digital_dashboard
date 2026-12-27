@@ -69,7 +69,7 @@ add_subdirectory(bd992)
 add_subdirectory(xbus)
 # The serial port, the reader thread and the Config/Measurement handshake for
 # an Xsens MTi-610. After `xbus`, which it links; nothing in `xbus` may depend
-# on this. The tree's only termios code lives here.
+# on this.
 add_subdirectory(mti610)
 # State estimation. csym first: compile-time symbolic differentiation, the
 # thing every factor's Jacobian comes from. Depends on nothing; the rest of the
