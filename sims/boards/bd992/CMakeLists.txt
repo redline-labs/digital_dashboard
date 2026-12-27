@@ -16,8 +16,8 @@ add_library(bd992_sim_top STATIC top/spec.cpp top/target.cpp)
 target_link_libraries(bd992_sim_top PUBLIC bd992_sim_board armv7_debug sim_host sim_host_net)
 
 # Its part of the `sim` executable (sims/app).
-add_library(bd992_verbs STATIC verbs.cpp)
-target_link_libraries(bd992_verbs PUBLIC bd992_sim_top sim_host_verbs core cli)
+add_library(bd992_verbs STATIC study.cpp verbs.cpp)
+target_link_libraries(bd992_verbs PUBLIC bd992_sim_top armv7_decompile sim_study sim_timg sim_host_verbs core cli)
 
 add_executable(bd992_sim_test_board tests/test_board.cpp)
 target_link_libraries(bd992_sim_test_board PRIVATE bd992_sim_board sim_timg_synthetic mctest)
@@ -27,6 +27,11 @@ add_project_test(TARGET bd992_sim_test_board LABELS bd992_sim unit)
 add_executable(bd992_sim_test_spec tests/test_spec.cpp)
 target_link_libraries(bd992_sim_test_spec PRIVATE bd992_sim_top sim_timg_synthetic mctest)
 add_project_test(TARGET bd992_sim_test_spec LABELS bd992_sim unit)
+
+# `sim study bd992`, on an application of three functions made up in the test.
+add_executable(bd992_sim_test_study tests/test_study.cpp)
+target_link_libraries(bd992_sim_test_study PRIVATE bd992_verbs sim_timg_synthetic mctest)
+add_project_test(TARGET bd992_sim_test_study LABELS bd992_sim study unit)
 
 set(BD992_TIMG "" CACHE FILEPATH "a BD992 .timg (the vendor's firmware, kept outside the tree)")
 add_executable(bd992_sim_test_boot tests/test_boot.cpp)

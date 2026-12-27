@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "common/files.h"
+#include "common/sha256.h"
 #include "timg/timg.h"
 
 namespace sim::bd992 {
@@ -168,6 +169,17 @@ void Board::install(std::span<const uint8_t> timg, bool keep_rest) {
     std::memcpy(flash_bytes.data(), timg.data() + a.offset, a.length);
     std::memcpy(flash_bytes.data() + kRegionB, timg.data() + b.offset, b.length);
     flash_replaced();
+}
+
+std::string Board::application_hash() const {
+    const std::span<const uint8_t> region = std::span<const uint8_t>(flash_bytes).subspan(kRegionB);
+    const uint32_t length = firmware::timg::application_length(region);
+    if (length == 0) {
+        return "";
+    }
+    common::Sha256 hash;
+    hash.add(region.first(length));
+    return hash.hex();
 }
 
 void Board::install_file(const std::string& path, bool keep_rest) {

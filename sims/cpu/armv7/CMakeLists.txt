@@ -32,9 +32,18 @@ target_compile_options(armv7 PRIVATE -ffp-contract=off)
 add_library(armv7_debug STATIC src/target.cpp)
 target_link_libraries(armv7_debug PUBLIC armv7 sim_common_debug)
 
+# The core as the decompiler sees it: its instructions as P-code and its compilers' conventions. Apart from the core, so
+# that what only runs a program does not link Ghidra.
+add_library(armv7_decompile STATIC src/program.cpp)
+target_link_libraries(armv7_decompile PUBLIC armv7 sim_decompile)
+
 add_executable(armv7_test_core tests/test_core.cpp)
 target_link_libraries(armv7_test_core PRIVATE armv7 mctest)
 add_project_test(TARGET armv7_test_core LABELS armv7 unit)
+
+add_executable(armv7_test_decompile tests/test_decompile.cpp)
+target_link_libraries(armv7_test_decompile PRIVATE armv7_decompile mctest)
+add_project_test(TARGET armv7_test_decompile LABELS armv7 unit)
 
 add_executable(armv7_test_semantics tests/test_semantics.cpp)
 target_link_libraries(armv7_test_semantics PRIVATE armv7 mctest)

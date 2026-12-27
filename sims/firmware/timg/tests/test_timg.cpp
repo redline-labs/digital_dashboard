@@ -168,3 +168,26 @@ TEST(timg_sub_header_and_stream_faults) {
     CHECK(parse(w, &img) == Error::None);
     CHECK(inflate_app(img, w, &app) == Error::BadAppChecksum);
 }
+
+TEST(timg_how_long_the_application_in_a_flash_is) {
+    const Parts parts = default_parts();
+    const auto f = build(parts);
+    Image img;
+    CHECK(parse(f, &img) == Error::None);
+    const auto whole = std::span(f).subspan(img.region_b.offset);
+    const uint32_t length = img.region_b.length;
+    CHECK_EQ(application_length(whole), length);
+    std::vector<uint8_t> flash(whole.begin(), whole.end());
+    flash.resize(flash.size() + 0x1000, 0xFF);  // erased behind it
+    CHECK_EQ(application_length(flash), length);
+
+    CHECK_EQ(application_length(std::span(flash).first(length)), length);
+    CHECK_EQ(application_length(std::span(flash).first(length - 1)), 0u);
+    CHECK_EQ(application_length(std::span(flash).first(kSubHeaderSize)), 0u);
+    CHECK_EQ(application_length(std::span(flash).first(kSubHeaderSize - 1)), 0u);
+    CHECK_EQ(application_length({}), 0u);
+    le32(flash, 0x1C, 0);
+    CHECK_EQ(application_length(flash), 0u);
+    le32(flash, 0x1C, 0xFFFFFFFF);  // erased, and too long if added naively
+    CHECK_EQ(application_length(flash), 0u);
+}

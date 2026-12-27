@@ -133,6 +133,12 @@ Error parse(std::span<const uint8_t> file, Image* image) {
     return Error::None;
 }
 
+uint32_t application_length(std::span<const uint8_t> region_b) {
+    if (region_b.size() < kSubHeaderSize) return 0;
+    const uint32_t compressed = le32(region_b, 0x1C);
+    return compressed != 0 && compressed <= region_b.size() - kSubHeaderSize ? kSubHeaderSize + compressed : 0;
+}
+
 Error inflate_app(const Image& image, std::span<const uint8_t> file, std::vector<uint8_t>* app) {
     const auto in = file.subspan(image.stream_offset, image.sub.compressed_size);
     std::vector<uint8_t> out(image.sub.inflated_size);

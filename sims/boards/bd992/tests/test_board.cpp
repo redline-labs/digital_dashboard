@@ -217,6 +217,22 @@ TEST(bd992_refuses_what_is_not_a_timg_and_keeps_the_flash) {
     CHECK(threw);
 }
 
+TEST(bd992_application_by_its_hash) {
+    Board b;
+    CHECK(b.application_hash().empty());  // blank flash
+    const synthetic::Parts parts = synthetic::default_parts();
+    b.install(synthetic::build(parts));
+    const std::string hash = b.application_hash();
+    CHECK_EQ(hash.size(), size_t{64});
+    const size_t length = firmware::timg::kSubHeaderSize + parts.stream.size();
+    CHECK(b.flash_bytes[bd992::kRegionB + length - 1] == parts.stream.back());
+    b.flash_bytes[bd992::kRegionB + length] ^= 1;  // the first byte past it
+    b.flash_bytes[0] ^= 1;                         // the boot region
+    CHECK_EQ(b.application_hash(), hash);
+    b.flash_bytes[bd992::kRegionB + length - 1] ^= 1;
+    CHECK(b.application_hash() != hash);
+}
+
 // The firmware's time of day comes from the epoch page: milliseconds at +6 and, at +4, a 25 MHz count down through
 // each half millisecond whose bit 0 says which half. Decoded the way the firmware decodes it, the clock must follow
 // simulated time; held still, a task timing it spins until a watchdog halts the receiver.

@@ -124,6 +124,8 @@ class Board {
     // upgrade, which keeps what the firmware stored). Throws std::runtime_error naming what is wrong with the file,
     // before anything is changed.
     void install(std::span<const uint8_t> timg, bool keep_rest = false);
+    // What tells this application from any other: a hash of it as the flash has it. "" if there is none.
+    std::string application_hash() const;
     void install_file(const std::string& path, bool keep_rest = false);
 
     // The flash kept in a file, as a unit keeps it across power cycles: each program and erase is written to it as

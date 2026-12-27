@@ -1,0 +1,343 @@
+// The decompiler over the ARMv7's lifter, on ARM and Thumb functions as compilers write them (assembled by clang). What
+// is asserted is what the C says, not how it is spaced: names of temporaries and types that nothing settles are the
+// decompiler's to choose.
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "armv7/language.h"
+#include "armv7/program.h"
+#include "mctest/test.h"
+
+using namespace sim;
+using namespace sim::armv7;
+
+namespace {
+
+constexpr uint32_t kAt = 0x10000;
+constexpr uint32_t kOther = 0x10800;
+constexpr std::array<decompile::Range, 1> kIo{{{0xE0000000, 0xFFFFFFFF}}};
+constexpr std::array<decompile::ChipRegister, 1> kNamed{{{"UART_SR", 0xE000002C, 4}}};
+constexpr decompile::Language kLanguage = aapcs_language("test", {kIo, kNamed, {0x10000, 0x3FFFFFFF}});
+
+using Code = std::vector<uint32_t>;
+using Declare = std::function<void(decompile::Decompiler&)>;
+using Kind = decompile::Reference::Kind;
+
+constexpr uint32_t kArm = kAt, kThumb = kAt + 1;           // pointers to the function
+constexpr uint32_t kArmReturn = 0xE12FFF1E, kThumbReturn = 0x47704770;  // bx lr (twice)
+
+// Words from kAt, and a function at kOther that returns at once.
+armv7::Program program_of(Code code, uint32_t other = kArmReturn) {
+    code.resize((kOther - kAt) / 4);
+    code.push_back(other);
+    std::vector<uint8_t> bytes;
+    for (const uint32_t word : code) {
+        for (int k = 0; k < 4; k++) {
+            bytes.push_back(uint8_t(word >> (8 * k)));
+        }
+    }
+    return {kLanguage, kAt, std::move(bytes)};
+}
+
+// The function that `pointer` is to, with what `declare` says first; its C without spaces.
+decompile::Function function_of(uint32_t pointer, const Code& code, const Declare& declare = {},
+                                uint32_t other = kArmReturn) {
+    armv7::Program program = program_of(code, other);
+    decompile::Decompiler decompiler(program);
+    if (declare) {
+        declare(decompiler);
+    }
+    decompile::Function f = decompiler.decompile(pointer);
+    CHECK_EQ(decompiler.decompile(pointer).c, f.c);  // it leaves nothing behind
+    std::erase_if(f.c, [](char c) { return c == ' ' || c == '\n'; });
+    return f;
+}
+std::string c_of(uint32_t pointer, const Code& code, const Declare& declare = {}) {
+    return function_of(pointer, code, declare).c;
+}
+Declare is(const std::string& f, const std::string& g = "") {
+    return [=](decompile::Decompiler& d) {
+        d.declare_function(kAt, "f", f);
+        if (!g.empty()) {
+            d.declare_function(kOther, "g", g);
+        }
+    };
+}
+void says(const std::string& c, const std::string& what) {
+    mctest::check(c.contains(what), "\"" + what + "\" in " + c);
+}
+void does_not_say(const std::string& c, const std::string& what) {
+    mctest::check(!c.contains(what), "no \"" + what + "\" in " + c);
+}
+
+}  // namespace
+
+TEST(arguments_results_and_a_signed_comparison) {
+    // cmp r0, r1; movlt r0, r1; bx lr
+    const std::string c = c_of(kArm, {0xE1500001, 0xB1A00001, 0xE12FFF1E});
+    says(c, "(int32_tparam_1,int32_tparam_2)");
+    says(c, "if(param_1<param_2){param_1=param_2;}returnparam_1;");
+}
+
+TEST(arguments_on_the_stack) {
+    // ldr r3, [sp]; ldr r2, [sp, #4]; add r0, r0, r3; sub r0, r0, r2; bx lr
+    const std::string c = c_of(kArm, {0xE59D3000, 0xE59D2004, 0xE0800003, 0xE0400002, 0xE12FFF1E},
+                               is("int32_t f(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t h)"));
+    says(c, "return(a+e)-h;");
+    does_not_say(c, "tack");
+}
+
+TEST(arguments_on_the_stack_for_another_function) {
+    const std::string c = c_of(kArm, {
+        0xE92D4800, 0xE24DD008, 0xE3A03006, 0xE58D3004,  // push {r11, lr}; sub sp, sp, #8; mov r3, #6; str r3, [sp, #4]
+        0xE3A03005, 0xE58D3000, 0xE3A00001, 0xE3A01002,  // mov r3, #5; str r3, [sp]; mov r0, #1; mov r1, #2
+        0xE3A02003, 0xE3A03004, 0xEB0001F4, 0xE28DD008,  // mov r2, #3; mov r3, #4; bl g; add sp, sp, #8
+        0xE8BD8800,                                      // pop {r11, pc}
+    }, is("void f(void)", "void g(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t h)"));
+    says(c, "g(1,2,3,4,5,6);return;");
+    does_not_say(c, "tack");
+}
+
+TEST(a_long_long_in_two_registers) {
+    // adds r0, r0, r2; adc r1, r1, r3; bx lr
+    says(c_of(kArm, {0xE0900002, 0xE0A11003, 0xE12FFF1E}, is("int64_t f(int64_t a, int64_t b)")), "returna+b;");
+    // push {r4, lr}; mov r2, #3; bl g; adds r0, r0, #1; adc r1, r1, #0; pop {r4, pc}
+    const std::string c = c_of(kArm, {0xE92D4010, 0xE3A02003, 0xEB0001FC, 0xE2900001, 0xE2A11000, 0xE8BD8010},
+                               is("int64_t f(int64_t a)", "int64_t g(int64_t a, int32_t b)"));
+    says(c, "=g(a,3);");
+    says(c, "+1;");
+}
+
+TEST(a_division_by_a_constant) {
+    // movw r2, #0xCCCD; movt r2, #0xCCCC; umull r3, r2, r2, r0; lsr r0, r2, #3; bx lr
+    says(c_of(kArm, {0xE30C2CCD, 0xE34C2CCC, 0xE0823092, 0xE1A001A2, 0xE12FFF1E}, is("uint32_t f(uint32_t a)")),
+         "returna/10;");
+}
+
+TEST(a_loop_over_a_list) {
+    // mov r3, #0; 1: cmp r0, #0; ldrne r2, [r0, #4]; addne r3, r3, r2; ldrne r0, [r0]; bne 1b; mov r0, r3; bx lr
+    const std::string c = c_of(
+        kArm, {0xE3A03000, 0xE3500000, 0x15902004, 0x10833002, 0x15900000, 0x1AFFFFFA, 0xE1A00003,
+                                      0xE12FFF1E}, [](decompile::Decompiler& d) {
+        d.add_types({{"node", "struct node { struct node *next; int32_t value; };"}});
+        d.declare_function(kAt, "f", "int32_t f(node *n)");
+    });
+    says(c, "for(;n!=(node*)0x0;n=n->next)");
+    says(c, "+n->value;");
+}
+
+TEST(a_return_in_the_middle) {
+    // push {r4, lr}; movs r4, r0; popeq {r4, pc}; 1: mov r0, r4; bl g; subs r4, r4, #1; bne 1b; pop {r4, pc}
+    const std::string c = c_of(
+        kArm, {0xE92D4010, 0xE1B04000, 0x08BD8010, 0xE1A00004, 0xEB0001FA, 0xE2544001, 0x1AFFFFFB,
+                                      0xE8BD8010});
+    says(c, "if(param_1==0){return;}do{func_0x00010800(param_1);");
+    says(c, "while(param_1!=0);return;");
+}
+
+TEST(an_it_block) {
+    // cmp r0, r1; ite ge; subge r0, r0, r1; sublt r0, r1, r0; bx lr
+    const std::string c = c_of(kThumb, {0xBFAC4288, 0x1A081A40, 0xBF004770});
+    says(c, "if(param_1<param_2){param_1=param_2-param_1;}else{param_1=param_1-param_2;}");
+}
+
+TEST(an_it_block_of_long_instructions) {
+    // cmp r0, r1; ite ge; addge.w r0, r0, #0x100; lsllt r0, r0, #1; bx lr
+    const Code code{0xBFAC4288, 0x7080F500, 0x47700040};
+    says(c_of(kThumb, code), "if(param_1<param_2){param_1=param_1<<1;}else{param_1=param_1+0x100;}");
+
+    // the conditions are of what follows the IT, not of a function that starts there
+    armv7::Program program = program_of(code);
+    const auto size_at = [&](uint32_t at) { return program.instruction(at).meaning->ops().size(); };
+    program.enter(kThumb + 4);
+    const size_t alone = size_at(kAt + 4);
+    program.enter(kThumb);
+    size_at(kAt + 2);
+    CHECK(size_at(kAt + 4) > alone);
+    program.enter(kThumb + 4);
+    CHECK_EQ(size_at(kAt + 4), alone);
+}
+
+TEST(two_registers_that_were_read_as_one_and_are_not_any_more) {
+    // Ghidra by itself follows a null pointer here. 1: blx r3; 2: strh r7, [r4, #18]; 3: beq 1b; 4: beq 3b;
+    // ldrb r0, [r4, #7]; cmp r0, #5; beq 4b; ldr r1, [r4, #8]; bmi 4b; b 2b
+    says(c_of(kThumb, {0x82674798, 0xD0FDD0FC, 0x280579E0, 0x68A1D0FB, 0xE7F6D4F9}), "(*param_4)(param_1);");
+}
+
+TEST(a_switch_by_a_table_beside_the_code) {
+    const auto chooses = [](const decompile::Function& f) {
+        says(f.c, "case0:return0xb;case1:return7;case2:return0xd;");
+        says(f.c, "default:return0;");
+        CHECK(f.warnings.empty());
+    };
+    // cmp r0, #3; ldrls pc, [pc, r0, lsl #2]; b default; four addresses; nop; four times: mov r0, #N; bx lr
+    chooses(function_of(kArm, {0xE3500003, 0x979FF100, 0xEA00000C, 0x00010020, 0x00010028, 0x00010030, 0x00010038,
+                               0xE320F000, 0xE3A0000B, 0xE12FFF1E, 0xE3A00007, 0xE12FFF1E, 0xE3A0000D, 0xE12FFF1E,
+                               0xE3A00005, 0xE12FFF1E, 0xE3A00000, 0xE12FFF1E}));
+    // cmp r0, #3; bhi default; tbb [pc, r0]; four distances; and the same
+    chooses(function_of(kThumb, {0xD80B2803, 0xF000E8DF, 0x08060402, 0x4770200B, 0x47702007, 0x4770200D, 0x47702005,
+                                 0x47702000}));
+    // cmp r0, #2; bhi default; adr r3, 1f; ldr.w pc, [r3, r0, lsl #2]; nop; 1: three pointers to Thumb code, odd; ...
+    chooses(function_of(kThumb, {0xD80F2802, 0xF853A301, 0xBF00F020, 0x00010019, 0x0001001D, 0x00010021, 0x4770200B,
+                                 0x47702007, 0x4770200D, 0x47702000}));
+}
+
+TEST(a_constant_beside_the_code) {
+    // ldr r1, 1f; ldr r0, [r1, r0, lsl #2]; bx lr; 1: .word 0x20000100
+    says(c_of(kArm, {0xE59F1004, 0xE7910100, 0xE12FFF1E, 0x20000100}, [](decompile::Decompiler& d) {
+             d.declare_data(0x20000100, "table", "int32_t[8]");
+         }), "returntable[param_1];");
+    // nop; ldr r0, 1f; bx lr; nop; 1: .word: from where the instruction is, rounded down
+    says(c_of(kThumb, {0x4801BF00, 0xBF004770, 0x01234567}), "return0x1234567;");
+}
+
+TEST(a_function_as_an_argument) {
+    // movw r0, #0x0800; movt r0, #1; push {r4, lr}; bl g; pop {r4, pc}
+    const Code code{0xE3000800, 0xE3400001, 0xE92D4010, 0xEB0001FB, 0xE8BD8010};
+    const auto known = [](decompile::Decompiler& d) {
+        d.expect_functions(std::make_shared<std::set<uint32_t>>(std::set{kAt, kOther + 0x100}));
+    };
+    says(c_of(kArm, code, known), "func_0x00010800(");
+    const Code other{0xE3000900, 0xE3400001, 0xE92D4010, 0xEB0001FB, 0xE8BD8010};  // of one that nobody here calls
+    says(c_of(kArm, other, known), "func_0x00010800(func_0x00010900);");
+    says(c_of(kArm, other), "func_0x00010800(0x10900);");
+}
+
+TEST(a_call_through_a_constant) {
+    // push {r4, lr}; movw r3, #0x0800 (or 801); mov r0, #5; movt r3, #1; blx r3; add r0, r0, #1; pop {r4, pc}
+    for (const bool thumb : {false, true}) {
+        const Code code{0xE92D4010, thumb ? 0xE3003801 : 0xE3003800, 0xE3A00005, 0xE3403001, 0xE12FFF33, 0xE2800001,
+                        0xE8BD8010};
+        const decompile::Function f = function_of(kArm, code, {}, thumb ? kThumbReturn : kArmReturn);
+        says(f.c, "=func_0x00010800(5);");
+        const decompile::Reference call{Kind::Call, kAt + 16, kOther};
+        CHECK(std::ranges::contains(f.references, call));
+
+        // The first look at it shows the call as well, and which instruction set it is to.
+        armv7::Program program = program_of(code, thumb ? kThumbReturn : kArmReturn);
+        decompile::Decompiler decompiler(program);
+        const auto found = decompiler.decompile(kArm, {}, decompile::Decompiler::Extent::Calls).references;
+        CHECK(found == std::vector{call});
+        CHECK_EQ(program.pointer_to(kOther), thumb ? kOther + 1 : kOther);
+    }
+    // to where there is no program, it stays a call through a pointer
+    const Code outside{0xE92D4010, 0xE3003800, 0xE3A00005, 0xE3403101, 0xE12FFF33, 0xE2800001, 0xE8BD8010};
+    const decompile::Function f = function_of(kArm, outside);
+    CHECK(std::ranges::none_of(f.references, [](const auto& r) { return r.kind == Kind::Call; }));
+}
+
+TEST(a_call_at_the_end_is_a_jump) {
+    // movw r3, #0x0801; movs r0, #5; movt r3, #1; bx r3
+    const decompile::Function far = function_of(kThumb, {0x0301F640, 0xF2C02005, 0x47180301}, {}, kThumbReturn);
+    says(far.c, "func_0x00010800(5);return;");
+    // add r0, r0, #1; b g
+    const auto known = [](decompile::Decompiler& d) {
+        d.expect_functions(std::make_shared<std::set<uint32_t>>(std::set{kAt, kOther}));
+        is("int32_t f(int32_t a)", "int32_t g(int32_t a)")(d);
+    };
+    says(c_of(kArm, {0xE2800001, 0xEA0001FD}, known), "=g(a+1);");
+    // ldr pc, [pc, #-4]; .word g + 1
+    says(function_of(kArm, {0xE51FF004, 0x00010801}, known, kThumbReturn).c, "=g(a);");
+    armv7::Program program = program_of({0xE51FF004, 0x00010801});
+    program.instruction(program.enter(kArm));
+    CHECK_EQ(program.pointer_to(kOther), kOther + 1);
+}
+
+TEST(a_call_through_a_pointer_and_one_of_the_system) {
+    // push {r4, lr}; mov r3, r0; mov r0, r1; blx r3; add r0, r0, #1; pop {r4, pc}
+    says(c_of(kArm, {0xE92D4010, 0xE1A03000, 0xE1A00001, 0xE12FFF33, 0xE2800001, 0xE8BD8010},
+              is("int32_t f(int32_t (*of)(int32_t), int32_t a)")), "=(*of)(a);");
+    // push {r7, lr}; movs r7, #4; svc #0; adds r0, #1; pop {r7, pc}
+    says(c_of(kThumb, {0x2704B580, 0x3001DF00, 0xBF00BD80}), "system_call(0);");
+}
+
+TEST(a_register_of_the_chip) {
+    // movw r3, #0x2c; movt r3, #0xe000; 1: ldr r0, [r3]; tst r0, #8; beq 1b; bx lr
+    const std::string c = c_of(kArm, {0xE300302C, 0xE34E3000, 0xE5930000, 0xE3100008, 0x0AFFFFFC, 0xE12FFF1E},
+                               [](decompile::Decompiler& d) { d.declare_data(0xE000002C, "UART_SR", "uint32_t"); });
+    says(c, "=UART_SR;");
+    says(c, "while((");  // it is read again and again
+}
+
+TEST(which_instruction_set_is_known_for_one_function_at_a_time) {
+    // bl g, which does not return; then data: 1: .word 0xFAFFFFFF (as code: blx 1b + 4)
+    armv7::Program program = program_of({0xEB0001FE, 0xFAFFFFFF});
+    CHECK_EQ(program.enter(kArm), kAt);
+    CHECK_EQ(program.instruction(kAt).length, 4u);
+    CHECK_EQ(program.pointer_to(kOther), kOther);
+    CHECK_EQ(program.instruction(kAt + 4).length, 4u);
+    CHECK_EQ(program.pointer_to(kAt + 0x104), kAt + 0x105);  // Thumb from behind it on, says the data
+    CHECK_EQ(program.enter(kAt + 0x100), kAt + 0x100);
+    CHECK_EQ(program.pointer_to(kAt + 0x104), kAt + 0x104);
+    CHECK_EQ(program.pointer_to(kAt), kAt);  // before the function: as it starts
+    CHECK_EQ(program.enter(kThumb), kAt);
+    CHECK_EQ(program.pointer_to(kAt + 0x200), kAt + 0x201);
+    CHECK_EQ(program.pointer_to(kAt - 0x100), kAt - 0xFF);
+
+    // what one learns, its clone does not
+    const std::unique_ptr<decompile::Program> other = program.clone();
+    program.enter(kArm);
+    CHECK_EQ(other->pointer_to(kAt), kThumb);
+}
+
+TEST(an_instruction_that_is_not_there) {
+    armv7::Program program = program_of({}, 0xF0000000);
+    const auto length = [&program](uint32_t pointer) { return program.instruction(program.enter(pointer)).length; };
+    CHECK_EQ(length(kAt), 4u);
+    CHECK_EQ(length(kOther + 4), 0u);  // beyond the end
+    CHECK_EQ(length(kAt - 4), 0u);
+    CHECK_EQ(length(kAt + 2), 0u);  // not aligned
+    CHECK_EQ(length(kOther + 1), 2u);
+    CHECK_EQ(length(kOther + 3), 0u);  // the first half of a 32-bit one, at the very end
+    const armv7::Program cut(kLanguage, kAt, {0x2D, 0xE9});
+    std::array<uint8_t, 4> b{};
+    CHECK(!cut.read(0xFFFFFFFF, b) && !cut.read(kAt, b) && !cut.read(kAt - 1, std::span(b).first(1)));
+    CHECK(cut.read(kAt + 1, std::span(b).first(1)) && b[0] == 0xE9);
+}
+
+TEST(functions_that_only_pointers_lead_to) {
+    Code code(0x80);
+    code[0] = 0xE3001200;   // movw r1, #0x0200
+    code[1] = 0xE3000219;   // movw r0, #0x0219
+    code[2] = 0xE3401001;   // movt r1, #1: ARM code at 10200h
+    code[3] = 0xE3400001;   // movt r0, #1: Thumb at 10218h
+    code[4] = 0xF240BF00;   // Thumb: nop; movw r3, #0x0204
+    code[5] = 0xF2C02304;   // movt r3, #1: ARM code at 10204h
+    code[6] = 0x00000301;
+    code[8] = kAt + 0x208;  // words: a function that sets something first
+    code[9] = kAt + 0x210;  // what is not the start of one,
+    code[10] = kAt + 0x21B;
+    code[11] = kAt + 0x21C;
+    code[12] = kAt + 0x220;
+    code[13] = kAt + 0x224;
+    code[14] = kAt + 0x22A;  // and what is not aligned
+    code[15] = 0x20000000;   // nothing of the program
+    code[16] = 0xFFFFFFFF;
+    code[17] = kAt + 0x7FC;
+    code[20] = 0xE3002230;          // movw r2, #0x0230
+    code[20 + 17] = 0xE3402001;     // movt r2, #1: too far from it to be about the same
+    code.push_back(0xE92D4010);  // 200: push {r4, lr}
+    code.push_back(0xE52DB004);  // 204: str r11, [sp, #-4]!
+    code.push_back(0xE3A03000);  // 208: mov r3, #0
+    code.push_back(0xE52DE004);  // 20C: str lr, [sp, #-4]!
+    code.push_back(0xE0800001);  // 210: add r0, r0, r1
+    code.push_back(0xE92D4010);  // 214: push {r4, lr}
+    code.push_back(0xB410B510);  // 218: push {r4, lr}; 21A: push {r4}
+    code.push_back(0x092D4010);  // 21C: pusheq {r4, lr}
+    code.push_back(0xE9AD4010);  // 220: stmib sp!, {r4, lr}
+    code.push_back(0xE52DB008);  // 224: str r11, [sp, #-8]!
+    code.push_back(0x40100000);  // 228: at 22A it would be push {r4, lr}
+    code.push_back(0x0000E92D);
+    code.push_back(0xE92D4010);  // 230: push {r4, lr}
+    const armv7::Program program = program_of(code);
+    const std::vector<uint32_t> found{kAt + 0x200, kAt + 0x204, kAt + 0x208, kAt + 0x219};
+    CHECK(function_pointers(program, {kAt, kOther + 3}) == found);
+    CHECK(function_pointers(program, {kAt - 0x100, 0xFFFFFFFF}).empty());  // it starts where there is nothing to read
+    CHECK(function_pointers(program, {kAt, 0xFFFFFFFF}) == found);         // and ends where there is not
+    CHECK(function_pointers(program, {kAt, kAt + 0x1FF}).empty());         // not pointed to from there
+}

@@ -84,6 +84,9 @@ struct Image {
 
 uint32_t adler32(std::span<const uint8_t> bytes);
 
+// How much of region B, as the flash has it, its sub-header says there is, itself included; 0 if that cannot be.
+uint32_t application_length(std::span<const uint8_t> region_b);
+
 Error parse(std::span<const uint8_t> file, Image* image);
 Error inflate_app(const Image& image, std::span<const uint8_t> file, std::vector<uint8_t>* app);
 

@@ -685,9 +685,9 @@ TEST(where_control_goes_as_the_decompiler_shows_it) {
     CHECK(last(0xEF000011).code == OpCode::CallInd);           // svc 0x11
     CHECK(last(0xE25EF004).code == OpCode::Return);            // subs pc, lr, #4
     CHECK(last(0xF8BD0A00).code == OpCode::Return);            // rfe sp!
-    const auto in_thumb = lift(0x1000, decoded(0xF8D0F000, true));  // ldr pc, [r0], of an odd address
-    const auto even = in_thumb->ops()[in_thumb->ops().size() - 2];
-    CHECK(even.code == OpCode::IntAnd && even.in[1].offset == ~1u && last(0xF8D0F000, true).in[0] == even.out);
+    CHECK(last(0xF8D0F000, true).code == OpCode::BranchInd);   // ldr pc, [r0], of an odd address, which stays odd
+    const auto odd = lift(0x1000, decoded(0xF8D0F000, true));
+    CHECK(odd->ops()[odd->ops().size() - 2].code == OpCode::Load);
     const auto blx = last(0xFA00003E);  // to Thumb
     CHECK(blx.code == OpCode::Call && blx.in[0].offset == 0x1100);
     const auto to_literal = last(0xE51FF004, false, {.literal = 0x2001});  // ldr pc, [pc, #-4]

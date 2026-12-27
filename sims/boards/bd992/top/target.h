@@ -3,6 +3,7 @@
 #pragma once
 
 #include <any>
+#include <string>
 
 #include "armv7/target.h"
 #include "bd992/board/bd992.h"
@@ -13,6 +14,8 @@ class Bd992Target final : public armv7::Target {
    public:
     Bd992Target(Board& board, common::Symbols symbols);
 
+    // (asked for when a debugger attaches; the flash may be changed after the target is made)
+    std::string firmware() const override { return b_.application_hash(); }
     void reset() override;
     std::any snapshot() override;
     void restore(const std::any& snapshot) override;

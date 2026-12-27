@@ -288,10 +288,8 @@ struct PcodeDomain {
             }
             return;
         }
-        // (a pointer to Thumb code is odd, and a table of them in Thumb code has them so)
-        const Varnode there = in.has(flag::kThumb) ? both_bits(to, constant(~1u)) : to;
-        out.add(calls(in) ? OpCode::CallInd : returns(in) ? OpCode::Return : OpCode::BranchInd, {},
-                {calls(in) ? to : there});
+        // (odd for Thumb code, as it is in a table: whoever follows it takes that off)
+        out.add(calls(in) ? OpCode::CallInd : returns(in) ? OpCode::Return : OpCode::BranchInd, {}, {to});
     }
     constexpr void jump_if(Varnode f, uint32_t to) { out.add(OpCode::CBranch, {}, {ram(to, 1), f}); }
     constexpr void exchange(const Insn& in, Varnode to) { jump(in, to); }

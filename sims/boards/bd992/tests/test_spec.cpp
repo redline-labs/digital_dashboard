@@ -13,6 +13,7 @@
 
 #include "agent_control/dispatcher.h"
 #include "bd992/top/spec.h"
+#include "bd992/top/target.h"
 #include "helpers/hex.h"
 #include "host/hosted_board.h"
 #include "mctest/test.h"
@@ -112,6 +113,15 @@ TEST(bd992_spec_what_does_not_make_one) {
     CHECK(!refusal({{"timg", "/nonexistent.timg"}}).empty());
     CHECK(refusal({{"timg", write_timg(s, "unbootable.timg", std::vector<uint8_t>(0x1000, 0xA5))}})
               .starts_with("the BootROM refused the flash"));
+}
+
+TEST(bd992_spec_a_debugger_is_told_which_application) {
+    Served s;
+    bd992::Bd992Target target(s.bd992(), {});
+    const std::string before = target.firmware();
+    CHECK(!before.empty() && before == s.bd992().application_hash());
+    s.bd992().flash_bytes[bd992::kRegionB + 0x100] ^= 1;
+    CHECK(target.firmware() != before);
 }
 
 TEST(bd992_spec_each_serial_port_by_its_name) {
