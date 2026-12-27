@@ -120,6 +120,39 @@ TEST(mpc55xx_flexcan_errors_and_bus_off_reach_the_intc) {
     }
 }
 
+// The highest priority first, hardware and software sources alike, the lower number on a tie; a line that goes away
+// takes its request with it.
+TEST(mpc55xx_intc_takes_the_highest_priority_and_the_lowest_source) {
+    Intc intc;
+    bool request = false;
+    intc.connect([&](bool on) { request = on; });
+    const auto acknowledge = [&] { return intc.read(0x10, 4) >> 2; };
+    intc.write(0x40 + 3, 1, 5);    // PSR of software source 3
+    intc.write(0x40 + 100, 1, 5);
+    intc.write(0x40 + 307, 1, 9);  // the last one
+    intc.set_line(100, true);
+    CHECK(!request);  // CPR is 15 out of reset
+    intc.write(0x08, 4, 0);
+    CHECK(request);
+    intc.set_line(100, false);
+    CHECK(!request);
+    intc.write(0x20 + 3, 1, 2);
+    CHECK(request);  // the software source alone
+    intc.set_line(100, true);
+    intc.set_line(307, true);
+    CHECK_EQ(acknowledge(), 307u);
+    CHECK_EQ(intc.current_priority(), 9u);
+    CHECK(!request);
+    intc.set_line(307, false);
+    intc.write(0x18, 4, 0);
+    CHECK_EQ(intc.current_priority(), 0u);
+    CHECK_EQ(acknowledge(), 3u);
+    CHECK(!request);  // 100 has the same priority
+    intc.write(0x20 + 3, 1, 1);
+    intc.write(0x18, 4, 0);
+    CHECK_EQ(acknowledge(), 100u);
+}
+
 TEST(mpc55xx_no_reset_configuration_does_not_boot) {
     e200::Machine m;
     Mpc5554 soc(m);

@@ -60,17 +60,33 @@ void Intc::set_line(int src, bool on) {
     if (src < 0 || src >= kSources) {
         return;
     }
-    pending_.set(size_t(src), on);
-    update();
+    // (a module sets its lines whenever it has run, most often to what they were)
+    if (pending_.test(size_t(src)) != on) {
+        pending_.set(size_t(src), on);
+        update();
+    }
 }
 
 int Intc::best() const {
     int found = -1;
     uint32_t level = cpr_;
-    for (int s = 0; s < kSources; ++s) {
-        if ((pending_.test(size_t(s)) || software(s)) && (psr_[size_t(s)] & 0xF) > level) {
-            level = psr_[size_t(s)] & 0xF;
-            found = s;
+    const auto consider = [&](size_t s) {
+        const uint32_t priority = psr_[s] & 0xF;
+        if (priority > level) {
+            level = priority;
+            found = int(s);
+        }
+    };
+    for (size_t s = 0; s < sscir_.size(); ++s) {
+        if (pending(int(s))) {
+            consider(s);
+        }
+    }
+    if (pending_.any()) {
+        for (size_t s = sscir_.size(); s < kSources; ++s) {
+            if (pending_.test(s)) {
+                consider(s);
+            }
         }
     }
     return found;
