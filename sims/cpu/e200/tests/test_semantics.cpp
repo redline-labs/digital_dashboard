@@ -1,12 +1,19 @@
 // What the instructions do (semantics.h): the interpreter's numbers against the definitions in the Book E and SPE
-// manuals. The engines share the semantics, so that they agree says nothing about them.
+// manuals, and the P-code of every operation against the interpreter. The engines share the semantics, so that they
+// agree says nothing about them.
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <memory>
+#include <random>
+#include <set>
+#include <string>
 #include <utility>
 
 #include "e200/decode.h"
 #include "e200/interp.h"
+#include "e200/lift.h"
+#include "lifted.h"
 #include "mctest/test.h"
 
 using namespace sim::e200;
@@ -624,4 +631,71 @@ TEST(comparisons_of_floating_numbers) {
         CHECK_EQ(on_spe(eq, f(0.0F), f(-0.0F)).cr, kYes);
         CHECK_EQ(on_spe(eq, f(1.0F), f(2.0F)).cr, 0u);
     }
+}
+
+TEST(every_operation_lifts_to_what_the_interpreter_does) {
+    std::mt19937 random(20261227);
+    const auto pair = std::make_unique<sim::e200::test::Pair>(random);
+    size_t failed = 0;
+    std::set<Op> seen;
+    for (const uint32_t opcode : {3u, 4u, 7u, 8u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 18u, 19u, 20u, 21u, 23u, 24u, 25u,
+                                  26u, 27u, 28u, 29u, 31u, 32u, 33u, 34u, 35u, 36u, 37u, 38u, 39u, 40u, 41u, 42u, 43u,
+                                  44u, 45u, 46u, 47u}) {
+        // where there is an extended opcode, each of them in turn
+        const bool extended = opcode == 4 || opcode == 19 || opcode == 31;
+        for (uint32_t round = 0; round < (extended ? 2048u * 60 : 6000u); ++round) {
+            const uint32_t low = extended ? round % 2048 : uint32_t(random()) & 0x7FF;
+            uint32_t word = (opcode << 26) | (uint32_t(random()) & 0x03FFF800) | low;
+            Insn in = decode(word);
+            if (!has_shared_semantics(in.op)) {
+                continue;
+            }
+            if (in.op == Op::Mfspr || in.op == Op::Mtspr) {
+                constexpr std::array kSome{spr::kXer, spr::kLr, spr::kCtr, spr::kSprg0, spr::kUsprg0};
+                in.spr = kSome[random() % kSome.size()];
+            }
+            pair->shuffle(random);
+            seen.insert(in.op);
+            const auto pc = uint32_t(random()) & ~3u;
+            const char* const what = pair->difference(pc, in);
+            if (what[0] != '\0' && failed++ < 10) {
+                mctest::check(false, disassemble(in, pc) + ": " + what);
+            }
+        }
+    }
+    CHECK_EQ(failed, size_t{0});
+    size_t shared = 0;
+    for (unsigned op = 0; op < unsigned(Op::Count_); ++op) {
+        shared += has_shared_semantics(Op(op)) ? 1u : 0u;
+        if (has_shared_semantics(Op(op)) && !seen.contains(Op(op))) {
+            Insn in;
+            in.op = Op(op);
+            mctest::check(false, std::string(mnemonic(in)) + " was not tried");
+        }
+    }
+    CHECK_EQ(seen.size(), shared);
+}
+
+TEST(a_division_without_a_quotient_overflows_when_lifted) {
+    std::mt19937 random(1);
+    const auto pair = std::make_unique<sim::e200::test::Pair>(random);
+    for (const uint32_t word : {0x7C642FD6u, 0x7C642F96u}) {  // divwo r3, r4, r5; divwuo
+        for (const auto& [a, b] : {std::pair{7u, 0u}, {kMin, ~0u}, {kMin, 1u}, {7u, ~0u}, {7u, 2u}}) {
+            pair->s = {};
+            pair->s.gpr[4] = a;
+            pair->s.gpr[5] = b;
+            CHECK_EQ(std::string(pair->difference(0x1000, decode(word))), "");
+        }
+    }
+}
+
+TEST(what_is_the_machines_lifts_to_what_the_decompiler_shows) {
+    using sim::pcode::OpCode;
+    const auto last = [](uint32_t word) { return lift(0x1000, decode(word))->ops().back().code; };
+    CHECK(last(0x4C000064) == OpCode::Return);     // rfi
+    CHECK(last(0x44000002) == OpCode::CallInd);    // sc
+    CHECK(last(0x7C000124) == OpCode::CallOther);  // mtmsr r0
+    CHECK(last(0x7C0007A4) == OpCode::CallOther);  // tlbwe
+    CHECK(lift(0x1000, decode(0x429F0005))->ops().size() == 1);  // bcl 20,31,.+4 is no call: it has LR
+    CHECK(!lift(0x1000, decode(0xFC000000)).has_value());
 }
