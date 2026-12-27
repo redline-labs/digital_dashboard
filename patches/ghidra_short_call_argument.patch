@@ -1,0 +1,37 @@
+Extend a call's argument that is smaller than its parameter, not truncate it.
+
+Where the target of an indirect call is found late, FuncCallSpecs::buildParam
+fits the arguments to the parameters of the function it is. An argument can
+have been trimmed to the bytes that are consumed by then, and buildParam makes
+a SUBPIECE of it that is larger than what it is a piece of. SubvariableFlow
+takes that at its word, leaves an INT_SEXT without an output behind, and
+RuleSubvarSext follows the null pointer.
+
+armv7_test_decompile, a_narrow_argument_of_a_call_that_is_known_late, has a
+function that this happens in. Not reported upstream yet; found in Ghidra 12.2.
+
+diff --git a/Ghidra/Features/Decompiler/src/decompile/cpp/fspec.cc b/Ghidra/Features/Decompiler/src/decompile/cpp/fspec.cc
+index 5dcf1de..bb4c7b5 100644
+--- a/Ghidra/Features/Decompiler/src/decompile/cpp/fspec.cc
++++ b/Ghidra/Features/Decompiler/src/decompile/cpp/fspec.cc
+@@ -4946,15 +4946,17 @@ Varnode *FuncCallSpecs::buildParam(Funcdata &data,Varnode *vn,ProtoParameter *pa
+     return vn;
+   }
+   if (vn->getSize() == param->getSize()) return vn;
+-  PcodeOp *newop = data.newOp(2,op->getAddr());
+-  data.opSetOpcode(newop,CPUI_SUBPIECE);
++  bool isshort = vn->getSize() < param->getSize();	// -vn- may already have been trimmed to what is consumed
++  PcodeOp *newop = data.newOp(isshort ? 1 : 2,op->getAddr());
++  data.opSetOpcode(newop,isshort ? CPUI_INT_ZEXT : CPUI_SUBPIECE);
+   Varnode *newout = data.newUniqueOut(param->getSize(),newop);
+   // Its possible vn is free, in which case the SetInput would give it multiple descendants
+   // See we construct a new version
+   if (vn->isFree() && !vn->isConstant() && !vn->hasNoDescend())
+     vn = data.newVarnode(vn->getSize(),vn->getAddr());
+   data.opSetInput(newop,vn,0);
+-  data.opSetInput(newop,data.newConstant(4,0),1);
++  if (!isshort)
++    data.opSetInput(newop,data.newConstant(4,0),1);
+   data.opInsertBefore(newop,op);
+   return newout;
+ }
