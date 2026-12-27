@@ -50,6 +50,7 @@ struct Callee {
     // Registers that it and all it calls leave alone, though the convention lets them change: a compiler that knew this
     // has its callers count on it.
     std::vector<std::string> kept{};
+    bool operator==(const Callee&) const = default;
 };
 
 // Something a function does to an address: `from` is the instruction.
@@ -100,6 +101,9 @@ struct Function {
     std::vector<std::string> kept;
     std::vector<std::string> warnings;   // the decompiler's own
     std::vector<uint32_t> jumps;         // where its code jumps to, but for those to expect_functions
+    std::vector<uint32_t> tails;         // what it is said to call for no more than a jump to one of expect_functions
+    // Numbers as wide as a pointer, each once: one is an address after all if something is declared there.
+    std::vector<uint32_t> constants;
     std::vector<std::string> not_found;  // places given to name_local that are not there now
 };
 

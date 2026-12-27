@@ -26,6 +26,7 @@ struct RegisterValue {
 struct Range {  // of addresses, both ends included
     uint32_t first;
     uint32_t last;
+    bool operator==(const Range&) const = default;
 };
 
 // A register of the chip in memory, under the name its manual has for it: of 1, 2 or 4 bytes

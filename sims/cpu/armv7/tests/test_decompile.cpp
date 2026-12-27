@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -340,4 +341,46 @@ TEST(functions_that_only_pointers_lead_to) {
     CHECK(function_pointers(program, {kAt - 0x100, 0xFFFFFFFF}).empty());  // it starts where there is nothing to read
     CHECK(function_pointers(program, {kAt, 0xFFFFFFFF}) == found);         // and ends where there is not
     CHECK(function_pointers(program, {kAt, kAt + 0x1FF}).empty());         // not pointed to from there
+}
+
+TEST(what_a_function_depends_on) {
+    const auto known = [](decompile::Decompiler& d) {
+        d.expect_functions(std::make_shared<std::set<uint32_t>>(std::set{kAt, kOther}));
+    };
+    const auto writes = [](const decompile::Function& f, uint32_t to) {
+        return std::ranges::any_of(f.references, [&](const auto& r) { return r.kind == Kind::Write && r.to == to; });
+    };
+    // movw r3, #0x2004; movt r3, #1; str r1, [r3]; push {r4, lr}; bl g; pop {r4, pc}: a write that a call follows
+    const std::vector<uint32_t> before_a_call{0xE3023004, 0xE3403001, 0xE5831000, 0xE92D4010, 0xEB0001FA, 0xE8BD8010};
+    CHECK(writes(function_of(kArm, before_a_call), kAt + 0x2004));
+
+    // movw r1, #0x5678; movt r1, #0x1234; bl g; ...: a number, unless something is declared there
+    const Code passes{0xE92D4010, 0xE3051678, 0xE3411234, 0xEB0001FB, 0xE8BD8010};
+    CHECK(std::ranges::contains(function_of(kArm, passes).constants, 0x12345678U));
+
+    CHECK(function_of(kArm, {0xEA0001FE}, known).tails == std::vector{kOther});         // b g
+    CHECK(function_of(kArm, {0xEA0001FE}).tails.empty());                              // of its own code
+    CHECK(function_of(kArm, {0xE92D4010, 0xEB0001FD, 0xE8BD4010, 0xEA0001FB}, known).tails.empty());  // called before
+}
+
+TEST(a_jump_that_is_a_call_and_the_return) {
+    armv7::Program program = program_of({0xEA0001FE});  // b g
+    decompile::Decompiler decompiler(program);
+    decompiler.expect_functions(std::make_shared<std::set<uint32_t>>(std::set{kAt, kOther}));
+    const decompile::Function f = decompiler.decompile(kArm);
+    CHECK_EQ(f.statements.size(), size_t{1});
+    std::istringstream lines(f.c);
+    std::string line;
+    for (uint32_t k = 0; k < f.statements.at(0).line; k++) {
+        std::getline(lines, line);
+    }
+    says(line, "func_0x00010800(");
+}
+
+TEST(a_warning_of_what_is_not_there) {
+    // movw r3, #0x2000; movt r3, #1; ldr r0, [r3]; mov r0, #0; bx lr: of a word where a byte is, and not used
+    const auto byte = [](decompile::Decompiler& d) { d.declare_data(kAt + 0x2000, "b", "uint8_t"); };
+    CHECK(function_of(kArm, {0xE3023000, 0xE3403001, 0xE5930000, 0xE3A00000, 0xE12FFF1E}, byte).warnings.empty());
+    CHECK_EQ(function_of(kArm, {0xE3023000, 0xE3403001, 0xE5930000, 0xE12FFF1E}, byte).warnings.size(), size_t{1});
+    CHECK_EQ(function_of(kArm, {0xE3023000, 0xE3403001, 0xE5830000, 0xE12FFF1E}, byte).warnings.size(), size_t{1});
 }

@@ -334,13 +334,20 @@ std::vector<Statement> statements(ghidra::Funcdata& f, const Code& code, const s
             line_of.try_emplace(op, token.line);  // a long one goes over several lines
         }
     }
+    // An instruction does what is written first. A return is only said to be one if it does nothing else, and one
+    // return for many is the last. (Not by their order here, which is where the operations are in memory.)
+    std::map<uint32_t, uint32_t> returns_at;
     for (const auto& [op, line] : line_of) {
-        const auto [it, first] = line_at.try_emplace(completed_at(*op, code), line);
-        if (!first) {
-            // one return for many is the last; otherwise an instruction does what is written first
-            it->second = op->code() == ghidra::CPUI_RETURN ? std::max(it->second, line) : std::min(it->second, line);
+        const uint32_t at = completed_at(*op, code);
+        if (op->code() == ghidra::CPUI_RETURN) {
+            const auto it = returns_at.try_emplace(at, line).first;
+            it->second = std::max(it->second, line);
+        } else {
+            const auto it = line_at.try_emplace(at, line).first;
+            it->second = std::min(it->second, line);
         }
     }
+    line_at.insert(returns_at.begin(), returns_at.end());
 
     const Ways ways = ways_through(f, code);
     std::map<uint32_t, std::vector<uint32_t>> from;

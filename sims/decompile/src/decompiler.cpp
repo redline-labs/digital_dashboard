@@ -8,6 +8,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -407,6 +408,7 @@ class Translator : public ghidra::Translate {
                 functions->contains(static_cast<uint32_t>(to_there.offset))) {
                 in.meaning->change_last(pcode::OpCode::Call);
                 in.meaning->add(pcode::OpCode::Return, {}, {pcode::constant(0, 1)});
+                tails.insert(uint32_t(at.getOffset()));
             }
         }
         ghidra::AddrSpace* const ram = getDefaultCodeSpace();
@@ -435,6 +437,7 @@ class Translator : public ghidra::Translate {
 
     // The instructions that were asked for: flow is followed once, at the start of an analysis.
     mutable Code fetched;
+    mutable std::set<uint32_t> tails;  // those that jump to one of `functions`
     // where they are known to start
     mutable std::shared_ptr<const std::set<uint32_t>> functions = std::make_shared<std::set<uint32_t>>();
     mutable uint32_t within = 0;           // the one that is being looked at
@@ -1080,8 +1083,32 @@ ghidra::Symbol* symbol_of(const ghidra::Varnode* v) {
     return v->isAnnotation() || (v->isFree() && !v->isConstant()) ? nullptr : v->getHigh()->getSymbol();
 }
 
+void add_call(const ghidra::FuncCallSpecs& call, std::set<Reference>& out) {
+    if (call.getOp()->code() == ghidra::CPUI_CALL) {
+        out.insert({Reference::Kind::Call, uint32_t(call.getOp()->getAddr().getOffset()),
+                    uint32_t(call.getEntryAddress().getOffset())});
+    }
+}
+
+// Where in memory a variable is that has been given a place there; null for others.
+class Places {
+   public:
+    const ghidra::Varnode* of(const ghidra::HighVariable& variable) {
+        const auto [it, first] = known_.try_emplace(&variable, nullptr);
+        if (first && variable.isAddrTied()) {
+            it->second = variable.getTiedVarnode();
+        }
+        return it->second;
+    }
+
+   private:
+    // To find one goes through all that the variable has.
+    std::unordered_map<const ghidra::HighVariable*, const ghidra::Varnode*> known_;
+};
+
 // What an operation refers to in memory. Marker operations only join what others did.
-void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra::AddrSpace* ram, std::set<Reference>& out) {
+void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra::AddrSpace* ram, Places& places,
+                    std::set<Reference>& out) {
     using Kind = Reference::Kind;
     if (op.isMarker() || op.isReturnCopy()) {
         return;
@@ -1092,7 +1119,7 @@ void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra
         out.insert({kind, uint32_t(by.getAddr().getOffset()), uint32_t(to)});
     };
     if (op.code() == ghidra::CPUI_CALL) {
-        add(Kind::Call, f.getCallSpecs(&op)->getEntryAddress().getOffset());
+        add_call(*f.getCallSpecs(&op), out);
     }
     for (int k = 0; k < op.numInput(); k++) {
         const ghidra::Varnode* const v = op.getIn(k);
@@ -1114,8 +1141,13 @@ void add_references(const ghidra::Funcdata& f, const ghidra::PcodeOp& op, ghidra
             add_of(load || store ? *user : op, load ? Kind::Read : store ? Kind::Write : Kind::Address, to->getOffset());
         }
     }
-    if (const ghidra::Varnode* const v = op.getOut(); v != nullptr && v->getSpace() == ram) {
-        add(Kind::Write, v->getOffset());
+    if (const ghidra::Varnode* const v = op.getOut(); v != nullptr && !v->isAnnotation()) {
+        // What is written right before a call may be a temporary that the call's effects make a place in memory. It is
+        // the same variable.
+        const ghidra::Varnode* const place = v->getSpace() == ram ? v : places.of(*v->getHigh());
+        if (place != nullptr && place->getSpace() == ram) {
+            add(Kind::Write, place->getOffset());
+        }
     }
 }
 
@@ -1148,7 +1180,7 @@ void by_instruction(const Code& code, std::set<Reference>& references) {
 }
 
 // The function's code, and what its instructions say of where it goes.
-void add_code(const Code& code, std::set<Reference>& references, Function& out) {
+void add_code(const Code& code, const std::set<uint32_t>& tails, std::set<Reference>& references, Function& out) {
     // (not from its blocks: the decompiler joins and moves them)
     for (const auto& [at, instruction] : code) {
         const uint32_t length = instruction.length;
@@ -1163,6 +1195,18 @@ void add_code(const Code& code, std::set<Reference>& references, Function& out) 
     for (const auto& [at, instruction] : code) {
         if (instruction.calls_to && std::ranges::contains(out.jumps, *instruction.calls_to)) {
             references.insert({.kind = Reference::Kind::Call, .from = at, .to = *instruction.calls_to});
+        }
+    }
+    std::map<uint32_t, bool> only_jumped_to;
+    for (const Reference& r : references) {
+        if (r.kind == Reference::Kind::Call) {
+            const bool jump = tails.contains(r.from);
+            only_jumped_to.try_emplace(r.to, jump).first->second &= jump;
+        }
+    }
+    for (const auto& [to, only] : only_jumped_to) {
+        if (only) {
+            out.tails.push_back(to);
         }
     }
 }
@@ -1243,6 +1287,8 @@ struct Decompiler::Impl {
     // and for those it has pointers to.
     bool add_functions(ghidra::Funcdata& f);
     std::set<Reference> called_through_constants(ghidra::Funcdata& f);
+    // Takes back a warning of names with '_' where there are none: of a read that came to nothing.
+    void check_overlap_warning(const ghidra::Funcdata& f);
     // Parses it; `begun` is the type that has its name but no members yet, if others may point to it.
     void define(const Definition& definition, ghidra::Datatype* begun);
     // Leaves only what was declared, so that no function's C depends on which others were decompiled before it.
@@ -1410,6 +1456,39 @@ bool Decompiler::Impl::add_functions(ghidra::Funcdata& f) {
         }
     }
     return added;
+}
+
+void Decompiler::Impl::check_overlap_warning(const ghidra::Funcdata& f) {
+    const auto is_it = [](const ghidra::Comment& c) { return c.getText().contains("Globals starting with '_'"); };
+    ghidra::CommentDatabase& comments = *machine.commentdb;
+    const auto end = comments.endComment(f.getAddress());
+    const auto warning = std::find_if(comments.beginComment(f.getAddress()), end,
+                                      [&](const auto* c) { return is_it(*c); });
+    if (warning == end) {
+        return;
+    }
+    const auto overlaps = [&](const ghidra::Varnode* v) {
+        if (v == nullptr || v->getSpace() != machine.getDefaultCodeSpace() || v->isAnnotation()) {
+            return false;
+        }
+        const ghidra::MapEntry* const there = globals().findOverlap(v->getAddr(), 1);
+        return there != nullptr && v->getOffset() + ghidra::uintb(v->getSize()) >
+                                       there->getAddr().getOffset() + ghidra::uintb(there->getSize());
+    };
+    for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
+        if ((*it)->isMarker() || (*it)->isReturnCopy()) {
+            continue;  // these are not in the C
+        }
+        for (int k = 0; k < (*it)->numInput(); k++) {
+            if (overlaps((*it)->getIn(k))) {
+                return;
+            }
+        }
+        if (overlaps((*it)->getOut())) {
+            return;
+        }
+    }
+    comments.deleteComment(*warning);
 }
 
 void Decompiler::Impl::forget(ghidra::Funcdata& f) {
@@ -1774,16 +1853,17 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
             impl_->expect_kept(prototype, c.kept);
         }
         m.fetched().clear();
+        m.translator().tails.clear();
         m.translator().within = address;
         m.unnamed_tables.clear();
         impl_->analyse(f);
         std::set<Reference> references = impl_->called_through_constants(f);
         if (extent == Extent::Calls) {
             Function out;
-            for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
-                add_references(f, **it, m.getDefaultCodeSpace(), references);
+            for (int k = 0; k < f.numCalls(); k++) {
+                add_call(*f.getCallSpecs(k), references);
             }
-            add_code(m.fetched(), references, out);
+            add_code(m.fetched(), m.translator().tails, references, out);
             std::erase_if(references, [](const Reference& r) { return r.kind != Reference::Kind::Call; });
             out.references.assign(references.begin(), references.end());
             if (!references.empty()) {
@@ -1799,15 +1879,25 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
             m.clearAnalysis(&f);
             impl_->analyse(f);
         }
+        impl_->check_overlap_warning(f);
         Function out;
         impl_->locals(f, address, out);
         out.parameters = impl_->parameters(f.getFuncProto());
         out.kept = impl_->kept();
 
+        std::set<uint32_t> constants;
+        Places places;
         for (auto it = f.beginOpAlive(); it != f.endOpAlive(); ++it) {
-            add_references(f, **it, m.getDefaultCodeSpace(), references);
+            add_references(f, **it, m.getDefaultCodeSpace(), places, references);
+            for (int k = 0; k < (*it)->numInput(); k++) {
+                const ghidra::Varnode& v = *(*it)->getIn(k);
+                if (v.isConstant() && v.getSize() == impl_->language.pointer_size) {
+                    constants.insert(uint32_t(v.getOffset()));
+                }
+            }
         }
-        add_code(m.fetched(), references, out);
+        out.constants.assign(constants.begin(), constants.end());
+        add_code(m.fetched(), m.translator().tails, references, out);
         by_instruction(m.fetched(), references);
         out.references.assign(references.begin(), references.end());
         for (auto it = m.commentdb->beginComment(f.getAddress()); it != m.commentdb->endComment(f.getAddress()); ++it) {
