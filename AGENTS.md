@@ -519,11 +519,12 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
                   (CAN channels) -- docs/libs/can_motec.md for the MoTeC one,
                     can_zenoh (a channel onto zenoh topics, and zenoh: back),
                     mctest (the TEST()/CHECK() harness, sims/ mostly),
-                    byte_stream (the stream, TCP, replay and backoff every
-                    device transport shares),
+                    byte_stream (the stream, TCP, serial (the tree's only
+                    termios code), replay and backoff every device
+                    transport shares),
                     gsof (Trimble GSOF, constexpr) + bd992 (its TCP transport),
-                    xbus (Xsens XBus, constexpr) + mti610 (its SERIAL transport,
-                    the tree's only termios code) -- docs/nodes/mti610_bridge.md,
+                    xbus (Xsens XBus, constexpr) + mti610 (its session,
+                    over a serial port) -- docs/nodes/mti610_bridge.md,
                     mototrbo (XNL/XCMP, constexpr) + xpr (the radio's session)
                   -- docs/nodes/xpr_bridge.md,
                     mbtiles (the map archive) + mvt (vector tiles) -- docs/nodes/map_server.md,
@@ -598,7 +599,10 @@ tools/              WORKSTATION ONLY, never shipped: map_build (OSM PBF in,
                     fixed-lag vs whole-drive estimates over a bag), csym_oracle
                     (SymForce reference vectors, not a build dependency)
                     pdm_flash_dump (read a PDM32 over any can:: channel,
-                    read-only) and mcp_dashboard (the MCP server, Python, uv)
+                    read-only), grayhill_flash_dump (a 3K keypad, over CAN),
+                    blackbox_flash_dump (a Black Box, over its serial port
+                    and the chip's ROM bootloader) and mcp_dashboard (the MCP
+                    server, Python, uv)
 docs/               the public site, one section per audience -- see
                     docs/developing/writing-docs.md before adding a page
 ```

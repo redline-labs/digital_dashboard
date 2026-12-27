@@ -32,3 +32,7 @@ add_subdirectory(pdm_flash_dump)
 # Reads a Grayhill 3K CAN keypad's flash and EEPROM over any can:: channel,
 # through the application's SDO service.
 add_subdirectory(grayhill_flash_dump)
+
+# Reads a Turbosmart Black Box's flash over its USB serial port, through the
+# chip's ROM bootloader. After sims/, whose emulated chip its tests run on.
+add_subdirectory(blackbox_flash_dump)

@@ -15,8 +15,9 @@ analog and PWM inputs and the serial port behind its USB connector.
 `sim serve blackbox` puts its CAN on zenoh where `can_bridge` would put a real
 unit's.
 
-It needs the flash read off a unit. That belongs to the device's maker and is
-not in the repository.
+It needs the flash read off a unit, which
+[blackbox_flash_dump](../tools/blackbox_flash_dump.html) does. That
+belongs to the device's maker and is not in the repository.
 
 There is no wastegate behind it yet: the motor outputs drive nothing, and a
 position stays where an agent puts it.
