@@ -61,7 +61,8 @@ struct Served {
     }
     json read(const std::string& name) {
         const json reply = call("read", {{"names", {name}}})["result"];
-        return reply["errors"].contains(name) ? json("error") : reply["values"][name];
+        // "errors" is there only when something failed, and [] on a const json without the key is undefined.
+        return reply.contains("errors") ? json("error") : reply["values"][name];
     }
 };
 
