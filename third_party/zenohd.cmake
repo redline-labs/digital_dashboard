@@ -1,44 +1,42 @@
-# The zenoh router, built from the workspace zenoh-c.cmake already fetches.
-#
-# WHY THERE IS NO SEPARATE FETCH HERE. zenohd is a workspace member of the same
-# eclipse-zenoh/zenoh checkout that third_party/zenoh-c.cmake pins to
-# release/1.10.0, SHA-verifies against zenoh-c's lockfile, and patches with
-# patches/zenoh_abortable_gossip_connect.patch. Building it from that tree rather
-# than from crates.io is what makes router/library drift IMPOSSIBLE rather than
-# merely discouraged: they are the same source, the same revision and the same
-# patch, or the build fails in zenoh-c.cmake before reaching here.
-#
-# Verified 2026-09-17: the resulting binary reports `zenohd v1.10.0-modified` --
-# git-version detecting the patched worktree -- and opens both a tcp and a ws
-# listener (confirmed in the kernel socket table, not just its own log).
+# The zenoh router, built from the revision of zenoh that zenoh-c's Cargo.lock
+# names -- read from the lockfile, not written here, so the router and the
+# library cannot drift apart.
 #
 # transport_ws needs no flag: it is in the `zenoh` crate's default feature set,
 # and zenohd's own default is ["zenoh/default"]. The ws listener is what the web
 # console's browser client connects to; a browser cannot be a zenoh peer.
 #
-# This file must be included AFTER zenoh-c.cmake, which is what defines
-# zenoh_rust_SOURCE_DIR.
+# This file must be included AFTER zenoh-c.cmake, which defines zenohc_SOURCE_DIR.
 
 # redline_install_program() lives here. Included by a path relative to this
 # file, not by module name: third_party is configured at root line 68, and the
 # root does not include(ProjectInstall) until line ~127.
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/ProjectInstall.cmake)
 
-if(NOT DEFINED zenoh_rust_SOURCE_DIR)
-    message(FATAL_ERROR
-        "zenohd.cmake needs zenoh_rust_SOURCE_DIR, which zenoh-c.cmake defines. "
-        "Include it after zenoh-c.cmake.")
-endif()
-
-# OFF by default, and that is a deliberate deviation from "it falls out of the
-# build you already run". It does -- but it is a 300+ crate cargo build, and a
+# OFF by default: it is a second clone and a 300+ crate cargo build, and a
 # developer running the cluster on a laptop has no use for a router. The image
-# turns it on (EXTRA_OECMAKE in redline-dashboard_1.0.bb); nobody else pays for
-# it. Turning it on changes nothing about WHERE it is built, only whether.
-option(REDLINE_BUILD_ZENOHD "Build the zenoh router from the vendored workspace" OFF)
+# turns it on (EXTRA_OECMAKE in redline-dashboard_1.0.bb).
+option(REDLINE_BUILD_ZENOHD "Build the zenoh router at the revision zenoh-c uses" OFF)
 
 if(REDLINE_BUILD_ZENOHD)
     find_program(REDLINE_CARGO cargo REQUIRED)
+
+    file(STRINGS ${zenohc_SOURCE_DIR}/Cargo.lock zenoh_lock_sources
+         REGEX "^source = \"git\\+https://github.com/eclipse-zenoh/zenoh\\.git")
+    list(REMOVE_DUPLICATES zenoh_lock_sources)
+    if(NOT zenoh_lock_sources MATCHES "^[^;]*#([0-9a-f]+)\"$")
+        message(FATAL_ERROR
+            "zenohd: expected exactly one zenoh revision in ${zenohc_SOURCE_DIR}/Cargo.lock, "
+            "found: ${zenoh_lock_sources}")
+    endif()
+    set(zenoh_rust_commit ${CMAKE_MATCH_1})
+
+    FetchContent_Declare(
+        zenoh_rust
+        GIT_REPOSITORY https://github.com/eclipse-zenoh/zenoh.git
+        GIT_TAG ${zenoh_rust_commit}
+    )
+    FetchContent_MakeAvailable(zenoh_rust)
 
     # A target directory of its own. Sharing zenoh-c's would buy almost nothing:
     # zenohd resolves `zenoh` with internal/plugins/runtime_plugins/unstable on
@@ -72,12 +70,10 @@ if(REDLINE_BUILD_ZENOHD)
     endif()
 
     # ALWAYS RUN, AND LET CARGO DECIDE. An OUTPUT rule with no DEPENDS ran
-    # once and never again, so a zenoh bump or a patch change left the old
-    # router installed beside a new library. Listing the inputs instead would
-    # mean listing a 300-crate workspace; cargo already fingerprints it, so an
-    # up-to-date build is only that check. The workspace members are path sources,
-    # so cargo sees edits to them -- the git-source trap in zenoh-c.cmake does
-    # not apply here.
+    # once and never again, so a zenoh bump left the old router installed beside
+    # a new library. Listing the inputs instead would mean listing a 300-crate
+    # workspace; cargo already fingerprints it, so an up-to-date build is only
+    # that check.
     #
     # ALL, because redline_install_program() installs a path rather than a
     # target: nothing else would cause it to be built, and the install would
@@ -89,7 +85,7 @@ if(REDLINE_BUILD_ZENOHD)
                 --manifest-path ${zenoh_rust_SOURCE_DIR}/Cargo.toml
                 --target-dir ${zenohd_target_dir}
         BYPRODUCTS ${zenohd_binary}
-        COMMENT "Building zenohd from the patched zenoh workspace (cargo decides what is stale)"
+        COMMENT "Building zenohd (cargo decides what is stale)"
         VERBATIM
     )
 
@@ -99,9 +95,8 @@ if(REDLINE_BUILD_ZENOHD)
     file(WRITE ${CMAKE_BINARY_DIR}/licenses/zenohd/fetch_info.txt
 "Library: zenohd
 Repository: https://github.com/eclipse-zenoh/zenoh.git (workspace member `zenohd`)
-Tag/Version: release/1.10.0
-Shallow Clone: TRUE
-Patches Applied: patches/zenoh_abortable_gossip_connect.patch, inherited -- this
-                 binary is built FROM the patched workspace, not against it
+Tag/Version: ${zenoh_rust_commit} (from zenoh-c's Cargo.lock)
+Shallow Clone: FALSE
+Patches Applied: None
 ")
 endif()

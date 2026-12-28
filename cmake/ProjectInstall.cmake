@@ -104,8 +104,8 @@ endfunction()
 # The same contract for something the build PRODUCES BUT DOES NOT OWN AS A
 # TARGET. install(TARGETS) cannot take the output of an add_custom_command, and
 # zenohd is exactly that: it is built by cargo out of the zenoh workspace
-# third_party/zenoh-c.cmake already fetches, patches and SHA-verifies, so there
-# is a file to ship but no CMake target to name.
+# third_party/zenohd.cmake fetches, so there is a file to ship but no CMake
+# target to name.
 #
 # Kept as a separate function rather than overloading redline_install(), because
 # the two cannot validate the same way: a target can be checked for

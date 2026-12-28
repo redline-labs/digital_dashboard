@@ -1,9 +1,9 @@
-# Fetch zenoh-cpp
+# Fetch zenoh-cpp, from main to match zenoh-c.cmake
+set(ZENOHCPP_GIT_COMMIT b68b65b410610e91ad61deb4ebde65d0f6af3c9a)
 FetchContent_Declare(
     zenoh-cpp
     GIT_REPOSITORY https://github.com/eclipse-zenoh/zenoh-cpp.git
-    GIT_TAG 1.10.0
-    GIT_SHALLOW TRUE
+    GIT_TAG ${ZENOHCPP_GIT_COMMIT}
 )
 
 # Configure zenoh-cpp options
@@ -48,7 +48,7 @@ file(COPY ${zenoh-cpp_SOURCE_DIR}/LICENSE ${zenoh-cpp_SOURCE_DIR}/README.md
 file(WRITE ${CMAKE_BINARY_DIR}/licenses/zenoh-cpp/fetch_info.txt
 "Library: zenoh-cpp
 Repository: https://github.com/eclipse-zenoh/zenoh-cpp.git
-Tag/Version: 1.10.0
-Shallow Clone: TRUE
+Tag/Version: ${ZENOHCPP_GIT_COMMIT} (main, at 1.10.2)
+Shallow Clone: FALSE
 Patches Applied: None
 ") 

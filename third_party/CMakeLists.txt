@@ -21,7 +21,7 @@ include(libusb.cmake)
 include(hidapi.cmake)
 include(zenoh-c.cmake)
 include(zenoh-cpp.cmake)
-# The router, built from the same patched workspace as the library above.
+# The router, at the zenoh revision the library above uses.
 # Off unless REDLINE_BUILD_ZENOHD=ON; the image turns it on.
 include(zenohd.cmake)
 include(capnproto.cmake)

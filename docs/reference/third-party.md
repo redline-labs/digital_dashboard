@@ -20,9 +20,9 @@ So are OpenSSL and zlib.
 | [Qt 6](https://www.qt.io/) | system | LGPL v3 / commercial | GUI, multimedia, the RHI the map renders through | no |
 | [FFmpeg](https://ffmpeg.org/) | system | LGPL v2.1+ | H.264/HEVC and AAC decoding for CarPlay and scope's video panel | no |
 | [capnproto](https://github.com/capnproto/capnproto) | v1.5.0 | MIT | Every message on the bus | no |
-| [zenoh](https://github.com/eclipse-zenoh/zenoh) | release/1.10.0 | EPL-2.0 / Apache-2.0 | The pub/sub and query transport (Rust crate, built by cargo) | yes: `patches/zenoh_abortable_gossip_connect.patch` |
-| [zenoh-c](https://github.com/eclipse-zenoh/zenoh-c) | 1.10.0 | EPL-2.0 / Apache-2.0 | The C API over the crate | no |
-| [zenoh-cpp](https://github.com/eclipse-zenoh/zenoh-cpp) | 1.10.0 | EPL-2.0 / Apache-2.0 | The C++ binding the tree uses | no |
+| [zenoh](https://github.com/eclipse-zenoh/zenoh) | the revision in zenoh-c's `Cargo.lock` | EPL-2.0 / Apache-2.0 | The pub/sub and query transport (Rust crate, built by cargo) | no |
+| [zenoh-c](https://github.com/eclipse-zenoh/zenoh-c) | `main` at 9608340e, for zenoh#2897 | EPL-2.0 / Apache-2.0 | The C API over the crate | no |
+| [zenoh-cpp](https://github.com/eclipse-zenoh/zenoh-cpp) | `main` at b68b65b4 (1.10.2) | EPL-2.0 / Apache-2.0 | The C++ binding the tree uses | no |
 | [zenoh-pico](https://github.com/eclipse-zenoh/zenoh-pico) | 1.10.0 | EPL-2.0 / Apache-2.0 | The browser's zenoh client, compiled to wasm for the web console. Never linked on the board -- that is zenoh-c's job | yes: `patches/zenoh_pico_emscripten_stddef.patch`, `patches/zenoh_pico_emscripten_ws_closed_link.patch` |
 | [spdlog](https://github.com/gabime/spdlog) | v1.17.0 | MIT | Logging | yes: `patches/spdlog_tweakme.patch` |
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 (`55f9368`) | MIT | JSON for configs, the agent interface and tool output | no |
