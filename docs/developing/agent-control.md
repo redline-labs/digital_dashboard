@@ -195,11 +195,15 @@ messages now state outright:
 
   It is not adopted because of where the tests run. There is no CI: `ctest` runs
   on developers' machines, and macOS has no Xvfb, so moving the headless
-  platform would stop the gui tests and the agent loop working there. On a
-  GPU-less Linux runner it would also fall back to llvmpipe and render the map
-  *slower* than offscreen QRhi does today. Revisit if Linux CI ever exists --
-  and note the map is designed so this choice stays open, since its renderer
-  asks the platform for nothing.
+  platform would stop the gui tests and the agent loop working there. Revisit if
+  Linux CI ever exists.
+
+  On Linux the offscreen plugin still gets its GL context from an X server, so
+  with no display the map cannot draw. The map tests (`NEEDS_GL` in
+  `add_project_test()`) therefore start an Xvfb when there is no `DISPLAY`. The
+  platform stays `offscreen`; Xvfb only supplies the context, and Mesa's llvmpipe
+  does the drawing. An app launched with `--mcp` does not do this: on a machine
+  with no display, run it under `xvfb-run -a` to see the map.
 
 - **`GUI_THREAD_BUSY` is an answer, not a bug.** Handlers are posted to the GUI
   thread with a timeout rather than a blocking connection, precisely so that a

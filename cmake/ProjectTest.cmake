@@ -38,6 +38,9 @@
 # ARGS are passed to the program. WILL_FAIL inverts the result, for the test that
 # proves a checker can fail at all.
 #
+# NEEDS_GL is for a test that draws on the GPU. On Linux it then runs through
+# with_display.sh, which gives it an Xvfb where there is no display.
+#
 # NAME defaults to TARGET, and must be given when registering a target twice --
 # ctest test names are unique. ENVIRONMENT entries are APPENDED to the ones this
 # function sets, never replacing them.
@@ -54,7 +57,7 @@
 #     }
 
 function(add_project_test)
-    cmake_parse_arguments(PT "WILL_FAIL" "TARGET;NAME;TIMEOUT" "LABELS;ENVIRONMENT;ARGS" ${ARGN})
+    cmake_parse_arguments(PT "WILL_FAIL;NEEDS_GL" "TARGET;NAME;TIMEOUT" "LABELS;ENVIRONMENT;ARGS" ${ARGN})
 
     if(NOT PT_TARGET)
         message(FATAL_ERROR "add_project_test: TARGET is required")
@@ -106,7 +109,13 @@ function(add_project_test)
         return()
     endif()
 
-    add_test(NAME ${PT_NAME} COMMAND ${PT_TARGET} ${PT_ARGS})
+    set(_launcher)
+    if(PT_NEEDS_GL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(_launcher "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/with_display.sh")
+    endif()
+    # $<TARGET_FILE:>, because add_test only resolves a target's name when it
+    # comes first.
+    add_test(NAME ${PT_NAME} COMMAND ${_launcher} $<TARGET_FILE:${PT_TARGET}> ${PT_ARGS})
     set_tests_properties(${PT_NAME} PROPERTIES LABELS "${PT_LABELS}")
 
     # A test that proves a checker can fail: it passes only when the program

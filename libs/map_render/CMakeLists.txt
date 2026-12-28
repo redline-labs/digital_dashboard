@@ -310,4 +310,4 @@ target_link_libraries(map_test_gpu
 
 set_target_properties(map_test_gpu PROPERTIES AUTOMOC ON)
 
-add_project_test(TARGET map_test_gpu LABELS map gui)
+add_project_test(TARGET map_test_gpu NEEDS_GL LABELS map gui)

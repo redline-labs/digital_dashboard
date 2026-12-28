@@ -24,6 +24,10 @@ Tests are plain `main()` programs registered with `add_project_test()` in
 `cmake/ProjectTest.cmake`. A test must fail by exit code. Each carries its
 component as a label plus one of `unit`, `net`, `gui` or `slow`.
 
+On Linux with no display, the map tests need Xvfb and Mesa's software renderer
+(`sudo apt install xvfb libgl1-mesa-dri`). They start it themselves, and fail
+without it.
+
 Our code compiles with `-Werror` and a block of warnings chosen so clang on a
 Mac and GCC on the Yocto builder diagnose the same set. A warning in our own
 code gets fixed, never downgraded; only system and third-party headers are
