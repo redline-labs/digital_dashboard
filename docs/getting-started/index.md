@@ -14,7 +14,7 @@ dashboard on screen and a passing test run.
 | | |
 |---|---|
 | CMake | 3.16 or newer |
-| Compiler | C++23: recent clang or GCC |
+| Compiler | GCC 15, clang 21 or Apple clang 21, or newer. CMake checks |
 | Qt 6 | Core, Gui, Widgets, Svg, Multimedia, GuiPrivate, ShaderTools |
 | FFmpeg | libavcodec and libavutil, found through pkg-config |
 | OpenSSL, zlib | the Apple MFi and CarPlay stack, and compressed tiles |
@@ -26,6 +26,14 @@ On macOS with Homebrew:
 ```bash
 brew install cmake qt@6 ffmpeg openssl pkg-config rustup
 rustup-init -y
+```
+
+If your macOS cannot run an Xcode with Apple clang 21, build with Homebrew's
+LLVM instead: `brew install llvm`, and add this to the first `cmake` command
+below:
+
+```bash
+-DCMAKE_C_COMPILER=$(brew --prefix llvm)/bin/clang -DCMAKE_CXX_COMPILER=$(brew --prefix llvm)/bin/clang++
 ```
 
 Every other dependency (capnproto, zenoh, spdlog, yaml-cpp, nlohmann/json,

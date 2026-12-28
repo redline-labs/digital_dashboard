@@ -37,6 +37,9 @@ endif()
 # project name
 project(dashboard LANGUAGES C CXX)
 
+# Before third_party, which is minutes of fetching.
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/CompilerVersion.cmake)
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
