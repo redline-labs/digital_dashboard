@@ -94,14 +94,14 @@ parts.
 
 | Target | Proves |
 | --- | --- |
-| `blackbox_flash_dump_test_loader` | Against the emulated XC2331D, whose core runs the same machine code a unit is sent: the whole flash reads back, both ends never drive the wire at once, and a corrupt, lost, cut or late reply is read again. A trapped server, an unplugged adapter and a chip outside its bootloader each end with their own message. |
+| `blackbox_flash_dump_test_loader` | Against the emulated XC2331D, whose core runs the same machine code a unit is sent: the whole flash reads back, both ends never drive the wire at once, and a corrupt, lost, cut or late reply is read again. A chip that never flags the echo of a byte it sent does not stop the server. A trapped server, an unplugged adapter and a chip outside its bootloader each end with their own message. |
 | `blackbox_flash_dump_test_replies` | The firmware's replies, scripted: with and without an echo, malformed, refused. |
 | `blackbox_flash_dump_test_firmware` | `ping` and `--enter` against the box's own firmware on the simulated box, as far as the reset. Skips unless the build was configured with `-DBLACKBOX_DUMP=...`. |
 
 {: .note }
-As of 2026-12-27 this tool has not been run against a real unit. The machine code
-it loads is byte for byte that of the Python tool it was written from, which has
-read one (serial 1570, firmware 19, over the USB connector).
+Run against a real unit on 2026-12-28, over its USB connector with `--enter`: the
+dump was byte for byte the one the Python tool it was written from had made. Not
+tried on one: entering by the TRST resistor.
 
 ## Troubleshooting
 

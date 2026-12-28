@@ -24,7 +24,9 @@ inline constexpr uint8_t kReadCommand = 0x52;  // 'R' segment offset:16 words:16
 
 namespace detail {
 
-enum class Label : uint8_t { Main, Wait, Command, Loop, TransmitOn, Delay, GetWord, PutWord, Put, Get, Count };
+enum class Label : uint8_t {
+    Main, Wait, Command, Loop, TransmitOn, Delay, GetWord, PutWord, Put, Echo, NoEcho, Take, Get, Count
+};
 enum class Condition : uint8_t { Always = 0x0, NotZero = 0x3 };
 
 // Just the instructions the two programs use. What does not fit throws, which at compile time is an error.
@@ -225,15 +227,28 @@ consteval std::array<uint8_t, kStage2Size> stage2() {
     a.call(Put);
     a.mov(13, 9);
     a.shift_right(13, 8);  // and on into Put
+    // The pin is the receiver's too, so each byte's own echo paces the next. After --enter a real chip sometimes sends
+    // a byte and never flags its echo (sent, by TSIF and TBIF, but no RIF); why is not known. Waiting for ever then
+    // hung with the pin driven, which silences the host as well. So give up after 65536 polls and go on.
     a.label(Put);
-    a.store_at(11, 13);  // the pin is the receiver's too: Get waits for this byte's own echo
-    a.label(Get);
+    a.store_at(11, 13);
+    a.mov_imm(10, 0);
+    a.label(Echo);
     a.load(4, 0);
-    a.jump_if_clear(4, 14, Get);
+    a.jump_if_clear(4, 14, NoEcho);
+    a.jump(Condition::Always, Take);
+    a.label(NoEcho);
+    a.decrement(10);
+    a.jump(Condition::NotZero, Echo);
+    a.label(Take);
     a.store_at(1, 3);
     a.load(13, 2);
     a.and_imm(13, 0xFF);
     a.ret();
+    a.label(Get);
+    a.load(4, 0);
+    a.jump_if_clear(4, 14, Get);
+    a.jump(Condition::Always, Take);
     return a.finish();
 }
 

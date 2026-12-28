@@ -65,7 +65,7 @@ Bytes operator+(Bytes a, const Bytes& b) {
 }
 
 const Bytes kPingEcho{0x50, 0x01};
-const Bytes kPong = with_sum({0x50, 0x01, 0x05, 19, 3, 0x22, 0x06});
+const Bytes kPong = with_sum({0x50, 0x01, 0x05, 7, 3, 0xD2, 0x04});
 const Bytes kRestartEcho{0x57, 0x01, 0xFF, 0x00, 0x00, 0xA9, 0xFE};
 
 std::string error_of(const std::function<void()>& fn) {
@@ -95,9 +95,9 @@ TEST(a_ping_reply_is_read_with_and_without_our_echo) {
         const auto reply = parse_ping(echo ? kPingEcho + kPong : kPong);
         CHECK(reply.has_value());
         if (reply) {
-            CHECK_EQ(reply->firmware, 19);
+            CHECK_EQ(reply->firmware, 7);
             CHECK(reply->hardware == uint8_t{3});
-            CHECK(reply->serial == uint16_t{1570});
+            CHECK(reply->serial == uint16_t{1234});
             CHECK(reply->stayed.empty());
             CHECK_EQ(reply->echo, echo);
         }
@@ -105,10 +105,10 @@ TEST(a_ping_reply_is_read_with_and_without_our_echo) {
 }
 
 TEST(the_vendor_loader_says_why_it_stayed_and_its_sum_is_not_checked) {
-    const auto reply = parse_ping(Bytes{0x50, 0x01, 0x14, 1, 3, 0x22, 0x06, 0xDE, 0xAD});
+    const auto reply = parse_ping(Bytes{0x50, 0x01, 0x14, 1, 3, 0xD2, 0x04, 0xDE, 0xAD});
     CHECK(reply.has_value() && reply->stayed == "no application in flash");
     // The application's own status excuses no bad sum.
-    CHECK(!parse_ping(Bytes{0x50, 0x01, 0x05, 1, 3, 0x22, 0x06, 0xDE, 0xAD}));
+    CHECK(!parse_ping(Bytes{0x50, 0x01, 0x05, 1, 3, 0xD2, 0x04, 0xDE, 0xAD}));
 }
 
 TEST(what_is_no_ping_reply_is_not_taken_for_one) {
@@ -126,7 +126,7 @@ TEST(a_ping_is_tried_again_and_then_explained) {
     Bytes bad = kPong;
     bad[3] ^= 1;
     Scripted line({bad, {}, kPong});
-    CHECK_EQ(ping(line, 2ms, 3).firmware, 19);
+    CHECK_EQ(ping(line, 2ms, 3).firmware, 7);
     CHECK_EQ(line.sent.size(), size_t{3});
 
     CHECK(has(ping_error({}), "(nothing)"));

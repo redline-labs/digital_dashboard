@@ -25,8 +25,8 @@ using sim::c166::Access;
 
 namespace {
 
-// These bytes have read a real unit, loaded by the Python tool this one was written from (2026-12-24). A change to them
-// may be fine, but has not.
+// These bytes are those of the Python tool this one was written from, which has read a real unit. A change to them may be
+// fine, but has not.
 constexpr uint32_t fnv1a(std::span<const uint8_t> bytes) {
     uint32_t hash = 0x811C9DC5;
     for (const uint8_t b : bytes) {
@@ -35,7 +35,7 @@ constexpr uint32_t fnv1a(std::span<const uint8_t> bytes) {
     return hash;
 }
 static_assert(fnv1a(kStage1) == 0x5BEDF1CB);
-static_assert(fnv1a(kStage2) == 0xD9D5F87F);
+static_assert(fnv1a(kStage2) == 0x0D5C92D3);
 
 constexpr uint32_t kUsic = 0x20'4000;
 constexpr uint32_t kPinMode = 0x00'E958;  // P10_IOCR12
@@ -54,6 +54,7 @@ class FakeUnit final : public byte_stream::ByteStream {
     std::optional<unsigned> cut_reply;      // stops after three bytes
     std::optional<unsigned> late_reply;     // arrives once the host has given up on it
     std::optional<unsigned> silent_from;    // the server trapped: nothing from this request on
+    std::optional<unsigned> deaf_to;        // every n-th byte of a reply is sent, but the chip never flags its own echo
     bool unplugged = false;
 
     unsigned requests = 0;
@@ -176,7 +177,9 @@ class FakeUnit final : public byte_stream::ByteStream {
     void sent(uint8_t b) {
         CHECK_EQ(soc.m.peek16(kPinMode), kPinOutput);
         contention += soc.usic[0]->fed() ? 1 : 0;
-        soc.usic[0]->feed(b);
+        if (requests == 0 || !deaf_to || (replied_ + 1) % *deaf_to != 0) {
+            soc.usic[0]->feed(b);
+        }
         if (requests != 0) {
             replied_++;
             if (lose_reply == requests || (cut_reply == requests && replied_ > 3) ||
@@ -194,10 +197,12 @@ class FakeUnit final : public byte_stream::ByteStream {
         to_host_.push_back(b);
     }
 
-    // Runs until the server has been waiting for longer than it ever pauses before it answers.
+    // Runs until the server has been waiting for longer than it ever pauses before it answers; while it drives the pin,
+    // longer than it waits for an echo that does not come.
     void settle() {
         constexpr uint64_t kStep = 20'000;
-        for (uint64_t quiet = 0; quiet < 5 * kStep;) {
+        const auto patience = [this] { return (soc.m.peek16(kPinMode) == kPinInput ? 5 : 100) * kStep; };
+        for (uint64_t quiet = 0; quiet < patience();) {
             sent_ = to_host_.size() + replied_;
             const bool busy = soc.usic[0]->fed();
             const auto stop = soc.m.run_until(soc.m.now() + kStep);
@@ -313,6 +318,16 @@ TEST(a_corrupt_a_lost_a_cut_and_a_late_reply_are_each_read_again) {
         CHECK_EQ(s.loader.retried(), 1u);
         CHECK_EQ(s.unit.requests, 4u);
     }
+}
+
+// Seen on a real chip after --enter. The server used to wait for that echo for ever, with the pin driven.
+TEST(an_echo_the_chip_never_flags_does_not_hang_the_server) {
+    Session s;
+    s.unit.deaf_to = 3;  // in the data and in the sum
+    CHECK_EQ(s.loader.read_word(0x00'F07E), 0x1820);
+    CHECK(s.loader.read(0xC0'0000, 32) == s.flash(0, 0, 32));
+    CHECK_EQ(s.loader.retried(), 0u);
+    CHECK_EQ(s.unit.contention, 0u);
 }
 
 TEST(a_server_that_went_quiet_ends_the_read_and_what_came_before_is_kept) {
