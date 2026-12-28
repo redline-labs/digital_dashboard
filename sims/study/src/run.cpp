@@ -1,5 +1,6 @@
 #include "study/run.h"
 
+#include <chrono>
 #include <filesystem>
 #include <mutex>
 #include <system_error>
@@ -93,7 +94,10 @@ namespace {
 std::string this_build() {
     std::error_code error;
     const std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", error);
-    const auto time = std::filesystem::last_write_time(self, error).time_since_epoch().count();
+    // In nanoseconds, because libc++'s file clock counts in __int128, which has no to_string.
+    const auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::filesystem::last_write_time(self, error).time_since_epoch())
+                          .count();
     const auto size = std::filesystem::file_size(self, error);
     return error ? std::string() : std::to_string(time) + " " + std::to_string(size);
 }

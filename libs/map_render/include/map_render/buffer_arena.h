@@ -22,6 +22,7 @@
 #define MAP_BUFFER_ARENA_H
 
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 
