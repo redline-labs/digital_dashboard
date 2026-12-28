@@ -17,6 +17,23 @@ cmake_minimum_required(VERSION 3.16)
 # duplicates.
 set(CMAKE_LINK_LIBRARIES_STRATEGY REORDER_FREELY)
 
+# Name the macOS SDK, so that the compiler is always passed -isysroot.
+#
+# Without one, Apple's /usr/bin/c++ picks the SDK itself and exports
+# CPATH=/usr/local/include as it does. Clang reads CPATH as -I, which is searched
+# before every -isystem: on an Intel Mac that is Homebrew's prefix, and a brewed
+# spdlog replaces the vendored one with no trace of it in our flags. CMake filled
+# this in by default until 4.0.
+#
+# "macosx" rather than a path: CMake resolves it on each configure, so it
+# survives an SDK update. FORCE because a tree configured before this has the
+# variable cached empty. Must precede project(). An SDK the caller named, and a
+# cross build, are left alone.
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_SYSROOT AND NOT DEFINED ENV{SDKROOT}
+   AND NOT CMAKE_TOOLCHAIN_FILE AND NOT CMAKE_SYSTEM_NAME)
+    set(CMAKE_OSX_SYSROOT macosx CACHE STRING "macOS SDK to build against" FORCE)
+endif()
+
 # project name
 project(dashboard LANGUAGES C CXX)
 
