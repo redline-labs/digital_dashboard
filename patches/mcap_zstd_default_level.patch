@@ -1,0 +1,19 @@
+Restore zstd level 1 as the default.
+
+mcap 2.2.0 raised CompressionLevel::Default from zstd 1 to 3 and names no level
+for 1. Level 3 costs a recorder nearly twice the CPU for a file about 3%
+smaller, and CPU is what the vehicle is short of.
+
+diff --git a/cpp/mcap/include/mcap/writer.inl b/cpp/mcap/include/mcap/writer.inl
+index 4a3f0a6..5d329ed 100644
+--- a/cpp/mcap/include/mcap/writer.inl
++++ b/cpp/mcap/include/mcap/writer.inl
+@@ -245,7 +245,7 @@ int ZStdCompressionLevel(CompressionLevel level) {
+       return -3;
+     case CompressionLevel::Default:
+     default:
+-      return 3;
++      return 1;
+     case CompressionLevel::Slow:
+       return 5;
+     case CompressionLevel::Slowest:

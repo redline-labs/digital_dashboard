@@ -9,7 +9,7 @@
 # chunks as they arrive -- "keeps nothing, so the cap does not apply" -- so the
 # bundle streams to /data and never exists in RAM. It also has binary WebSocket
 # frames, SSE and TLS backends, all of which this console needs eventually.
-set(CPP_HTTPLIB_GIT_TAG v0.56.0)
+set(CPP_HTTPLIB_GIT_TAG v0.73.0)
 
 # Header-only -- httplib.h sits at the repository root -- but the repo's own
 # CMakeLists builds a test suite and pulls dependencies to do it. SOURCE_SUBDIR

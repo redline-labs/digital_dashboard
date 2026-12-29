@@ -2,7 +2,7 @@
 FetchContent_Declare(
     libusb
     GIT_REPOSITORY https://github.com/libusb/libusb-cmake.git
-    GIT_TAG v1.0.27
+    GIT_TAG v1.0.30-0
     GIT_SHALLOW TRUE
 )
 
@@ -17,7 +17,7 @@ file(COPY ${libusb_SOURCE_DIR}/LICENSE ${libusb_SOURCE_DIR}/README.md
 file(WRITE ${CMAKE_BINARY_DIR}/licenses/libusb/fetch_info.txt
 "Library: libusb
 Repository: https://github.com/libusb/libusb-cmake.git
-Tag/Version: v1.0.27
+Tag/Version: v1.0.30-0
 Shallow Clone: TRUE
 Patches Applied: None
 ")

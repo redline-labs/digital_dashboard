@@ -2,7 +2,7 @@
 FetchContent_Declare(
     hidapi
     GIT_REPOSITORY https://github.com/libusb/hidapi.git
-    GIT_TAG d6b2a97 # hidapi-0.15.0
+    GIT_TAG hidapi-0.16.0
     GIT_SHALLOW TRUE
 )
 
@@ -24,7 +24,7 @@ file(COPY ${hidapi_SOURCE_DIR}/LICENSE.txt ${hidapi_SOURCE_DIR}/LICENSE-bsd.txt
 file(WRITE ${CMAKE_BINARY_DIR}/licenses/hidapi/fetch_info.txt
 "Library: hidapi
 Repository: https://github.com/libusb/hidapi.git
-Tag/Version: hidapi-0.15.0
+Tag/Version: hidapi-0.16.0
 Shallow Clone: TRUE
 Patches Applied: None
 ") 

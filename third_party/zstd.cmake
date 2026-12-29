@@ -4,7 +4,7 @@
 # default because its ratio/speed curve is tunable: level 1 is fast enough to
 # keep up with a full bus while still roughly halving a recording, and a higher
 # level can be asked for when archiving.
-set(ZSTD_GIT_TAG v1.5.7)
+set(ZSTD_GIT_TAG v1.6.0)
 
 FetchContent_Declare(
     zstd

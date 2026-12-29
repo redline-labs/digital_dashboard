@@ -128,6 +128,11 @@ add_subdirectory(third_party)
 # links map_render and Qt's dependency walker warns that GuiPrivate "is
 # mentioned as a dependency but not declared". Declaring it at the root is what
 # makes that walk complete.
+#
+# Qt warns that private headers tie the build to one Qt version. We know, and
+# accept it: QRhi has no public API, and the dashboard is always built against
+# the Qt it runs with.
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg Multimedia GuiPrivate)
 get_target_property(QT_PLATFORM_INCLUDES Qt6::Platform INTERFACE_INCLUDE_DIRECTORIES)
 foreach(prefix IN LISTS CMAKE_SYSTEM_PREFIX_PATH CMAKE_PREFIX_PATH)

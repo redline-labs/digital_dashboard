@@ -36,6 +36,9 @@
 #pragma GCC diagnostic ignored "-Wswitch-enum"
 #pragma GCC diagnostic ignored "-Wsuggest-override"
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
+#ifdef __clang__ // GCC does not know the flag, and says so
+#pragma GCC diagnostic ignored "-Wconditional-uninitialized"
+#endif
 
 #include <httplib.h>
 

@@ -9,7 +9,7 @@
 # MCAP_COMPRESSION_NO_LZ4, and a reader built that way cannot open a file
 # somebody else recorded with lz4. Being able to READ every codec the format
 # defines matters more than which one we write.
-set(LZ4_GIT_TAG v1.10.0)
+set(LZ4_GIT_TAG v1.12.0)
 
 FetchContent_Declare(
     lz4

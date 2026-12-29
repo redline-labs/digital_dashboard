@@ -14,7 +14,7 @@ compile:
 
     platform.h:136:31: error: unknown type name 'size_t'
 
-Still present on 1.10.1, so this is not fixed by moving the pin. Upstreamable
+Still present on 1.10.2, so this is not fixed by moving the pin. Upstreamable
 as-is.
 
 --- a/include/zenoh-pico/system/platform/emscripten.h

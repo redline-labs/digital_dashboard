@@ -15,9 +15,11 @@
 
 #include <spdlog/spdlog.h>
 
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -283,6 +285,82 @@ void testUnwritableDirectoryIsReported()
                                  std::filesystem::perm_options::replace, error);
 }
 
+// A disk that fills up, played by a limit on how large a file may grow: past it
+// a write fails with EFBIG, as one on a full disk does with ENOSPC. Scoped, so
+// that nothing after the test inherits it.
+class FileSizeLimit
+{
+  public:
+    explicit FileSizeLimit(rlim_t bytes)
+    {
+        // The default action of SIGXFSZ ends the process before write() returns.
+        previous_handler_ = std::signal(SIGXFSZ, SIG_IGN);
+        ::getrlimit(RLIMIT_FSIZE, &previous_);
+        rlimit limit = previous_;
+        limit.rlim_cur = bytes;
+        ::setrlimit(RLIMIT_FSIZE, &limit);
+    }
+    ~FileSizeLimit()
+    {
+        ::setrlimit(RLIMIT_FSIZE, &previous_);
+        std::signal(SIGXFSZ, previous_handler_);
+    }
+    FileSizeLimit(const FileSizeLimit&) = delete;
+    FileSizeLimit& operator=(const FileSizeLimit&) = delete;
+
+  private:
+    rlimit previous_ {};
+    void (*previous_handler_)(int) = SIG_DFL;
+};
+
+// The disk fills while messages are going in: write() says so, and neither it
+// nor the destructor throws.
+void testDiskFullWhileWriting()
+{
+    const TempDir dir("diskfull_write");
+    const FileSizeLimit limit(64 * 1024);
+
+    bag::WriterOptions options;
+    options.name = "e";
+    options.compression = "none";
+    options.chunk_bytes = 4 * 1024;
+    bag::BagWriter writer(dir.str(), options);
+    expect(writer.isValid(), "the recording starts");
+
+    int accepted = 0;
+    while (accepted < 1000 && writer.write("a/one", "EngineRpm", payloadFor(accepted, 1024),
+                                           kBase + static_cast<std::uint64_t>(accepted),
+                                           std::nullopt, ""))
+    {
+        ++accepted;
+    }
+    expect(accepted > 0 && accepted < 1000, "a write past the end of the disk is refused");
+    expect(!writer.write("a/one", "EngineRpm", payloadFor(0, 32), kBase, std::nullopt, ""),
+           "and so is every one after it");
+    expect(!writer.close(), "and close reports the failure");
+}
+
+// The disk fills with everything still buffered, so close() is what finds out.
+void testDiskFullWhileClosing()
+{
+    const TempDir dir("diskfull_close");
+    const FileSizeLimit limit(64 * 1024);
+
+    bag::WriterOptions options;
+    options.name = "e";
+    options.compression = "none";
+    bag::BagWriter writer(dir.str(), options);
+    for (int i = 0; i < 256; ++i)
+    {
+        expect(writer.write("a/one", "EngineRpm", payloadFor(i, 1024),
+                            kBase + static_cast<std::uint64_t>(i), std::nullopt, ""),
+               "a buffered write succeeds");
+    }
+    expect(!writer.close(), "close reports what could not be written");
+    expect(writer.metadata().parts.size() == 1 && !writer.metadata().parts.front().complete,
+           "and the part is listed as incomplete");
+}
+
 // ---------------------------------------------------------- reader lifecycle
 
 // A backwards range. Nonsense input, and it must return nothing rather than
@@ -423,6 +501,8 @@ int main()
     testRollingByDuration();
     testWriteAfterCloseIsRefused();
     testUnwritableDirectoryIsReported();
+    testDiskFullWhileWriting();
+    testDiskFullWhileClosing();
     testBackwardsRangeReturnsNothing();
     testForEachOnAnInvalidReader();
     testRepeatedAndConcurrentReads();

@@ -1,12 +1,13 @@
 # asmjit, pinned to a master commit by archive hash: it has had no release
 # carrying the AArch64 assembler the HC08 JIT needs.
-set(ASMJIT_COMMIT 0464e1c8f1f43c861a0c73d4e59437fff255cdd9)
+set(ASMJIT_COMMIT dffe1b42b876b15014b0c4b5fb54b125e331ebdb)
 
 FetchContent_Declare(
     asmjit
     URL https://github.com/asmjit/asmjit/archive/${ASMJIT_COMMIT}.tar.gz
-    URL_HASH SHA256=2b6301e4179e782c676ec50a1ff4d58fac88f5e20ba630103ece5d2b6ea38243
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    URL_HASH SHA256=6c98c6cebb60df85ab5d99c5b953e9eac6a734d5bb345f4d164d90cf369157fa
+    # FALSE so that moving the pin rebuilds; see sqlite3.cmake.
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
     SYSTEM
 )
 

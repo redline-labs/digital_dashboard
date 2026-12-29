@@ -10,7 +10,7 @@
 # over its own island, or a spike across a park, and it only shows up on the one
 # concave polygon nobody screenshotted. A fan triangulation -- the obvious
 # shortcut -- gets every concave shape wrong.
-set(EARCUT_GIT_TAG v3.2.3)
+set(EARCUT_GIT_TAG v3.2.5)
 
 # Header-only, but its own CMakeLists builds tests, benchmarks and a viewer and
 # pulls dependencies to do it. SOURCE_SUBDIR pointed at a directory with no

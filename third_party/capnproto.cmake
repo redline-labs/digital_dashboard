@@ -1,5 +1,5 @@
 # Fetch capnproto
-set(CAPNPROTO_GIT_TAG v1.5.0)
+set(CAPNPROTO_GIT_TAG v1.6.1)
 
 FetchContent_Declare(
     capnproto

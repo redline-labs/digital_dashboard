@@ -7,7 +7,7 @@
 # (_deps/zenoh-cpp-src/zenoh-pico): it tracks a branch and is 1.9.0.
 get_filename_component(REDLINE_PATCH_DIR "${CMAKE_CURRENT_LIST_DIR}/../patches" ABSOLUTE)
 
-set(ZENOH_PICO_GIT_TAG 1.10.0)
+set(ZENOH_PICO_GIT_TAG 1.10.2)
 set(ZENOH_PICO_PATCHES
     zenoh_pico_emscripten_stddef.patch
     zenoh_pico_emscripten_ws_closed_link.patch

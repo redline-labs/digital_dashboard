@@ -10,7 +10,8 @@
 # per-chunk compression, and a summary section carrying ChunkIndex (time range
 # -> file offset) plus Statistics -- so `bag info` reads counts and duration
 # without scanning, and seeking is a seek rather than a skip.
-set(MCAP_GIT_TAG releases/cpp/v2.1.3)
+get_filename_component(REDLINE_PATCH_DIR "${CMAKE_CURRENT_LIST_DIR}/../patches" ABSOLUTE)
+set(MCAP_GIT_TAG releases/cpp/v2.2.0)
 
 # Populate WITHOUT configuring. mcap's repository is a monorepo -- Go, Python,
 # Rust, TypeScript, docs and conformance suites -- and nothing in it builds with
@@ -33,6 +34,7 @@ FetchContent_Declare(
     GIT_TAG ${MCAP_GIT_TAG}
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR cpp/mcap
+    PATCH_COMMAND git apply ${REDLINE_PATCH_DIR}/mcap_zstd_default_level.patch
 )
 
 FetchContent_MakeAvailable(mcap)
@@ -64,6 +66,7 @@ file(WRITE ${CMAKE_BINARY_DIR}/licenses/mcap/fetch_info.txt
 Repository: https://github.com/foxglove/mcap.git
 Tag/Version: ${MCAP_GIT_TAG}
 Shallow Clone: TRUE
-Patches Applied: None
+Patches Applied: mcap_zstd_default_level.patch
 Note: header-only; MCAP_IMPLEMENTATION is defined in libs/bag/mcap_impl.cpp.
 ")
+file(COPY ${REDLINE_PATCH_DIR}/mcap_zstd_default_level.patch DESTINATION ${CMAKE_BINARY_DIR}/licenses/mcap/patches)

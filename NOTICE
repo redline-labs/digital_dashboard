@@ -12,7 +12,7 @@ Qt6 Framework:
 libusb:
 - Official source: https://github.com/libusb/libusb
 - License: LGPL v2.1+
-- Used version: v1.0.27
+- Used version: v1.0.30
 - Git commit: See licenses/libusb/fetch_info.txt
 
 For a copy of the LGPL licenses, see the respective license files in this directory.

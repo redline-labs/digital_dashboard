@@ -223,13 +223,10 @@ bool BagReader::forEach(std::uint64_t start_ns, std::uint64_t end_ns,
             { SPDLOG_DEBUG("'{}' while indexing: {}", path, problem.message); });
 
         mcap::ReadMessageOptions options;
-        options.startTime = start_ns;
 
-        // MCAP's range is half-open at the top and ours is closed, because a
-        // caller asking for "up to t" means "including anything stamped exactly
-        // t". Guarded against overflow: the default end is UINT64_MAX.
-        options.endTime = end_ns == std::numeric_limits<std::uint64_t>::max() ? end_ns
-                                                                             : end_ns + 1;
+        // Closed at both ends, where MCAP's default is half-open: a caller asking
+        // for "up to t" means "including anything stamped exactly t".
+        options.startingAt(start_ns).endingAt(end_ns);
 
         // Sorted by log time WHEN THERE IS A MESSAGE INDEX TO SORT BY, and
         // sequentially otherwise.

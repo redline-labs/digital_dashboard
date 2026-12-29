@@ -16,12 +16,13 @@ namespace bag
 struct WriterOptions
 {
     // "none", "lz4" or "zstd". zstd by default: its ratio/speed curve is
-    // tunable, and level 1 keeps up with a full bus while roughly halving the
-    // file.
+    // tunable, and it roughly halves the file. lz4 is the one for a recorder
+    // short of CPU.
     std::string compression = "zstd";
 
-    // 0 means the codec's default. Higher costs CPU on the recorder, which on
-    // the embedded target is the scarce resource -- not disk.
+    // 0 means the codec's default: level 1 for zstd, the fast mode for lz4.
+    // Higher costs CPU on the recorder, which on the embedded target is the
+    // scarce resource -- not disk.
     int compression_level = 0;
 
     // Uncompressed bytes buffered before a chunk is flushed. Bigger compresses

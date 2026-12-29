@@ -17,14 +17,18 @@
 # perfectly genuine -- which reads like a corrupted download or a tampered
 # mirror.  CMake understands SHA3_256, so the pin is the published string
 # verbatim with no conversion step to get wrong.
-set(SQLITE3_VERSION 3.53.4)
-set(SQLITE3_URL https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip)
-set(SQLITE3_SHA3_256 628a44cfe82c66aed1ccbbe85a562d2e33ebe64b3288981ed76285612227934e)
+set(SQLITE3_VERSION 3.55.0)
+set(SQLITE3_URL https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip)
+set(SQLITE3_SHA3_256 d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214)
 
 FetchContent_Declare(
     sqlite3
     URL ${SQLITE3_URL}
     URL_HASH SHA3_256=${SQLITE3_SHA3_256}
+    # Stamp files when extracted, not when upstream packed them: with archive
+    # times a new pin looks older than the objects already built from the last
+    # one, and an existing build tree quietly keeps those.
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
 )
 
 # The archive contains no CMakeLists.txt, so this populates and skips configure

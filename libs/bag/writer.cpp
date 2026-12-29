@@ -38,7 +38,9 @@ mcap::CompressionLevel levelFromInt(int level)
 {
     // mcap's levels are named rather than numeric, so this maps a familiar
     // 0-9 scale onto them. Zero means "the codec's default", which for zstd is
-    // level 3 -- fast enough for a full bus.
+    // level 1 -- fast enough for a full bus -- and for lz4 its fast mode. mcap
+    // itself would use zstd 3, at nearly twice the CPU;
+    // patches/mcap_zstd_default_level.patch puts it back.
     switch (level)
     {
         case 1:
@@ -174,12 +176,31 @@ struct BagWriter::Impl
         return true;
     }
 
-    void finishPart()
+    // mcap reports a failed file write -- a full disk -- by throwing, out of
+    // its destructor too, since that closes. So write() and close() go through
+    // here: the failure becomes false, and terminate() drops the state the
+    // destructor would otherwise try to write out.
+    template <typename Call>
+    bool guarded(Call&& call)
     {
-        if (writer)
+        try
         {
-            writer->close();
+            call();
+            return true;
         }
+        catch (const std::system_error& failure)
+        {
+            SPDLOG_ERROR("Write to '{}' failed: {}", part_path, failure.what());
+            writer->terminate();
+            return false;
+        }
+    }
+
+    // False if the end of the part could not be written. The part is listed
+    // either way, as incomplete.
+    bool finishPart()
+    {
+        const bool written = !writer || guarded([this] { writer->close(); });
 
         bag_part_t part;
         part.path = partName(part_index);
@@ -202,6 +223,7 @@ struct BagWriter::Impl
         }
 
         metadata.parts.push_back(std::move(part));
+        return written;
     }
 
     // metadata.topics, rebuilt from the accumulated per-topic state. Cheap, and
@@ -224,7 +246,7 @@ struct BagWriter::Impl
 
     bool roll()
     {
-        finishPart();
+        const bool written = finishPart();
         ++part_index;
 
         // WRITTEN HERE, not only at close(). A recorder gets killed -- that is
@@ -241,7 +263,7 @@ struct BagWriter::Impl
         syncTopics();
         (void)saveMetadata(metadata, directory);
 
-        return openPart();
+        return written && openPart();
     }
 
     bool shouldRoll()
@@ -433,7 +455,12 @@ bool BagWriter::write(std::string_view key, std::string_view schema_name,
     message.dataSize = payload.size();
     message.data = reinterpret_cast<const std::byte*>(payload.data());
 
-    const mcap::Status status = impl_->writer->write(message);
+    mcap::Status status;
+    if (!impl_->guarded([&] { status = impl_->writer->write(message); }))
+    {
+        impl_->valid = false;
+        return false;
+    }
     if (!status.ok())
     {
         SPDLOG_ERROR("Write to '{}' failed: {}", impl_->part_path, status.message);
@@ -509,10 +536,10 @@ bool BagWriter::close()
         return false;
     }
 
-    impl_->finishPart();
+    const bool written = impl_->finishPart();
     impl_->syncTopics();
 
-    return saveMetadata(impl_->metadata, impl_->directory);
+    return saveMetadata(impl_->metadata, impl_->directory) && written;
 }
 
 const bag_metadata_t& BagWriter::metadata() const
