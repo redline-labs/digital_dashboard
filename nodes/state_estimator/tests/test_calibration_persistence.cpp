@@ -338,10 +338,18 @@ int main()
         drive(config, sc8, db8, "session 8");
         auto store = calibration_store::Store::open(db8);
         const auto mag = store->history("magnetometer");
-        const auto lever_rows = store->history("lever_arm");
-        check(lever_rows && !lever_rows->empty() && lever_rows->back().drive_s > 60.0, "a drive of over a minute");
+        // Its own row, written well after the heading went: a row is only
+        // written when something moved or tightened, so no group's last row
+        // says how long the drive was, and which ones come late is the noise's
+        // choice (std::normal_distribution differs between standard libraries).
         double evidence = 0.0;
-        if (mag && !mag->empty()) evidence = mag->back().evidence_s;
+        double driven = 0.0;
+        if (mag && !mag->empty())
+        {
+            evidence = mag->back().evidence_s;
+            driven = mag->back().drive_s;
+        }
+        check(driven > 30.0, fmt::format("a magnetometer row written {:.0f} s into the drive", driven));
         check(evidence < 20.0, fmt::format("but the magnetometer's row counts only its {:.0f} s of heading", evidence));
     }
 
