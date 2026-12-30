@@ -107,14 +107,18 @@ class MapSurface : public QWidget
     // host the drawing happens later, when Qt gets round to the frame, and
     // by then the caller's projection and batch list are long gone. The copies
     // are shared_ptrs and a few hundred ids, not geometry.
+    //
+    // CALL IT FROM THE EMBEDDER'S paintEvent. Qt paints the map and the overlay
+    // straight after, in the same pass, so this asks for no repaint of its own;
+    // called from anywhere else, follow it with an update() on the embedder.
     void setFrame(const map_render::Projection& projection, std::vector<GpuBatch> batches,
                   const MapStyle_t& style, const QColor& background,
                   const Highlight& highlight = Highlight {});
     void setText(std::vector<map_render::TextQuad> quads, const QImage& atlasPage,
                  bool atlasDirty);
 
-    // Repaint the overlay alone. The marker moved; the map did not. setFrame()
-    // already repaints it, so this is only for the case where nothing was
+    // Repaint the overlay alone. The marker moved; the map did not. A frame
+    // repaints it anyway, so this is only for the case where nothing was
     // handed to the map -- and with the QRhiWidget host it costs no GPU work
     // whatsoever, which is the common case on a vehicle standing still.
     void refreshOverlay();
@@ -144,8 +148,11 @@ class MapSurface : public QWidget
 
   private:
     void build(Host host);
+    void fallBack();
 
     std::unique_ptr<MapHost> mHost;
+    // Kept for fallBack().
+    QImage mAtlasPage;
     // Owned by the MapHost's widget, so it is a CHILD of the render-to-texture
     // widget rather than a sibling -- the arrangement Qt is documented and
     // measured to composite.

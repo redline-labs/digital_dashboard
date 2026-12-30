@@ -25,8 +25,10 @@ OffscreenHost::~OffscreenHost() = default;
 
 void OffscreenHost::submit(MapContent content)
 {
+    // No update(): this is called from the embedder's paint, and Qt paints this
+    // widget next in the same pass. Asking for another would repaint the
+    // embedder underneath, which submits again: a frame loop.
     mContent = std::move(content);
-    update();
 }
 
 void OffscreenHost::setText(std::vector<map_render::TextQuad> quads, const QImage& atlasPage,

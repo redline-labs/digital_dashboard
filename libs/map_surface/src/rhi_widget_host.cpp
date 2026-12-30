@@ -23,13 +23,34 @@ RhiWidgetHost::RhiWidgetHost(QWidget* parent) : QRhiWidget(parent)
     // Hit tests fall through to the surface and from there to the embedder,
     // whose gestures are untouched by which host it got.
     setAttribute(Qt::WA_TransparentForMouseEvents);
+    // With no device at all, initialize() is never called. Nor is there one for
+    // a widget rendered before it is shown, which is no failure.
+    connect(this, &QRhiWidget::renderFailed, this, [this] {
+        if (isVisible())
+        {
+            fail();
+        }
+    });
 }
 
 RhiWidgetHost::~RhiWidgetHost() = default;
 
+void RhiWidgetHost::fail()
+{
+    if (mInitialiseFailed)
+    {
+        return;
+    }
+    mInitialiseFailed = true;
+    emit failed();
+}
+
 void RhiWidgetHost::submit(MapContent content)
 {
     mContent = std::move(content);
+    // Needed even inside the embedder's paint: Qt only renders a
+    // render-to-texture widget that is itself dirty. It does not repaint the
+    // widgets underneath, so unlike a plain widget's this is not a loop.
     update();
 }
 
@@ -50,7 +71,7 @@ void RhiWidgetHost::initialize(QRhiCommandBuffer* /*cb*/)
     QRhiRenderTarget* target = renderTarget();
     if (!device || !target)
     {
-        mInitialiseFailed = true;
+        fail();
         return;
     }
 
@@ -65,7 +86,7 @@ void RhiWidgetHost::initialize(QRhiCommandBuffer* /*cb*/)
     if (!mPass.createResources(device, target->renderPassDescriptor(), sampleCount()))
     {
         SPDLOG_ERROR("[map] the map surface's GPU resources could not be created");
-        mInitialiseFailed = true;
+        fail();
         mBuiltFor = nullptr;
         mBuiltAgainst = nullptr;
         return;

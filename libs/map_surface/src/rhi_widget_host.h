@@ -29,7 +29,6 @@ class RhiWidgetHost : public QRhiWidget, public MapHost
     void submit(MapContent content) override;
     void setText(std::vector<map_render::TextQuad> quads, const QImage& atlasPage,
                  bool atlasDirty) override;
-    bool repaintsOverlay() const override { return false; }
     double lastMapMs() const override { return mLastRecordMs; }
     std::uint64_t framesDrawn() const override { return mFramesRecorded; }
     bool isUsable() const override { return !mInitialiseFailed; }
@@ -42,7 +41,13 @@ class RhiWidgetHost : public QRhiWidget, public MapHost
     void render(QRhiCommandBuffer* cb) override;
     void releaseResources() override;
 
+  signals:
+    // It will never draw. Emitted while painting, so not the moment to delete it.
+    void failed();
+
   private:
+    void fail();
+
     map_render::MapPass mPass;
     MapContent mContent;
 

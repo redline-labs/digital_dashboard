@@ -50,7 +50,8 @@ class MapHost
     // The widget to put in the layout. Owned by the host.
     virtual QWidget* widget() = 0;
 
-    // New content. The host takes it and schedules whatever redraw it needs.
+    // New content, handed over from inside the embedder's paint, which goes on to
+    // paint this widget and the layer over it in the same pass.
     virtual void submit(MapContent content) = 0;
     virtual void setText(std::vector<map_render::TextQuad> quads, const QImage& atlasPage,
                          bool atlasDirty) = 0;
@@ -65,17 +66,6 @@ class MapHost
     // own overlay in both cases.
     virtual double lastMapMs() const = 0;
     virtual std::uint64_t framesDrawn() const = 0;
-
-    // Whether redrawing the map already repaints the transparent layer over it.
-    //
-    // The two do NOT agree, and it is the one behavioural difference an embedder
-    // would otherwise notice. Repainting a plain QWidget repaints the
-    // transparent child on top of it; a QRhiWidget's render() never touches its
-    // children, so its marker would freeze while the map moved underneath. The
-    // surface asks this and issues the extra repaint only where it is needed --
-    // asking unconditionally cost the offscreen host TWO overlay paints per
-    // frame, which is measurable.
-    virtual bool repaintsOverlay() const = 0;
 
     virtual bool isUsable() const = 0;
     virtual bool usesRhi() const = 0;

@@ -52,7 +52,10 @@ void MapSurface::build(Host host)
         auto rhi = std::make_unique<RhiWidgetHost>(this);
         // isUsable() is only meaningful after Qt has tried to initialise, which
         // has not happened yet -- so this is optimistic, and the surface falls
-        // back on the first frame if it turns out wrong. See setFrame().
+        // back if it turns out wrong. Queued: the host says so from inside its
+        // own paint, and deleting it there crashes Qt.
+        connect(rhi.get(), &RhiWidgetHost::failed, this, &MapSurface::fallBack,
+                Qt::QueuedConnection);
         mHost = std::move(rhi);
     }
     else
@@ -67,6 +70,29 @@ void MapSurface::build(Host host)
     mOverlay = new MapOverlay(widget);
     mOverlay->setGeometry(widget->rect());
     mOverlay->raise();
+}
+
+void MapSurface::fallBack()
+{
+    // Swapping rather than leaving a widget that draws nothing is the whole
+    // reason an embedder never has to ask which host it got.
+    SPDLOG_WARN("[map] the RHI map surface did not come up; falling back to the offscreen "
+                "renderer");
+    OverlayPainter painter;
+    if (mOverlay)
+    {
+        painter = mOverlay->takePainter();
+    }
+    mOverlay = nullptr;
+    mHost.reset();
+    build(Host::offscreen);
+    setOverlayPainter(std::move(painter));
+    // The embedder only sends the atlas when it changes, and has sent this one.
+    mHost->setText({}, mAtlasPage, true);
+    // A child added to a visible parent starts hidden.
+    mHost->widget()->show();
+    // Repaints the embedder underneath too, which hands the new host a frame.
+    update();
 }
 
 void MapSurface::setOverlayPainter(OverlayPainter painter)
@@ -86,30 +112,6 @@ void MapSurface::setFrame(const map_render::Projection& projection, std::vector<
         return;
     }
 
-    // The one place the choice can still be wrong: QRhiWidget only reports
-    // failure once Qt has tried to bring it up, which is after the first paint.
-    // Swapping here rather than leaving a widget that draws nothing is the
-    // whole reason an embedder never has to ask which host it got.
-    if (mHost->usesRhi() && !mHost->isUsable())
-    {
-        SPDLOG_WARN("[map] the RHI map surface did not come up; falling back to the offscreen "
-                    "renderer");
-        OverlayPainter painter;
-        if (mOverlay)
-        {
-            painter = mOverlay->takePainter();
-        }
-        mOverlay = nullptr;
-        mHost.reset();
-        build(Host::offscreen);
-        setOverlayPainter(std::move(painter));
-        mHost->widget()->setGeometry(rect());
-        if (mOverlay)
-        {
-            mOverlay->setGeometry(mHost->widget()->rect());
-        }
-    }
-
     MapContent content;
     content.projection = std::make_unique<map_render::Projection>(projection);
     content.batches = std::move(batches);
@@ -117,20 +119,15 @@ void MapSurface::setFrame(const map_render::Projection& projection, std::vector<
     content.background = background;
     content.highlight = highlight;
     mHost->submit(std::move(content));
-
-    // Only where the host will not do it for us. See
-    // MapHost::repaintsOverlay(): hiding this difference is the whole job of
-    // this class, and issuing the repaint unconditionally would cost the
-    // offscreen host a second overlay paint every frame.
-    if (mOverlay && !mHost->repaintsOverlay())
-    {
-        mOverlay->update();
-    }
 }
 
 void MapSurface::setText(std::vector<map_render::TextQuad> quads, const QImage& atlasPage,
                          bool atlasDirty)
 {
+    if (atlasDirty)
+    {
+        mAtlasPage = atlasPage;
+    }
     if (mHost)
     {
         mHost->setText(std::move(quads), atlasPage, atlasDirty);

@@ -276,10 +276,9 @@ Run drive(QApplication& app, const Scene& scene, map_surface::MapSurface::Host h
         run.prepare.add(double(prepareTimer.nsecsElapsed()) / 1.0e6);
 
         surface.setFrame(projection, std::move(batches), scene.style, scene.background);
-        // NOT also refreshOverlay(): setFrame() repaints the overlay itself,
-        // and calling both cost the offscreen host two overlay paints per
-        // frame -- the layer is a child, so Qt repaints it whenever the map
-        // beneath it is repainted.
+        // There is no paintEvent here to call it from, so ask for the pass that
+        // paints the map and the overlay.
+        embedder.update();
         app.processEvents();
 
         // Sampled only when a frame actually got drawn. The QRhiWidget host

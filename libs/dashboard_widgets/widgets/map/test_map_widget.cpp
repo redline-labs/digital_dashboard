@@ -25,6 +25,7 @@
 #include "road_graph/format.h"
 #include "map/map_widget.h"
 #include "map_render/labels.h"
+#include "map_surface/map_surface.h"
 
 #include "config_codec/config_apply_limits.h"
 #include "config_codec/config_json.h"
@@ -2128,6 +2129,53 @@ void test_highlight_way_ids_come_out_of_a_horizon()
           "no position, no highlight");
 }
 
+void test_an_idle_map_does_not_repaint()
+{
+    // A widget that asks for a repaint from inside its own paint runs at event
+    // rate for ever. It also hides a missing repaint anywhere else in here,
+    // because the next one is never more than a moment away.
+    const std::string tile_key = uniqueKey("test/map_idle/tile");
+    FakeTileServer server(tile_key);
+
+    MapConfig_t config;
+    config.tile_zenoh_key = tile_key;
+    config.zoom = 14.0;
+
+    MapWidget widget(config);
+    widget.resize(256, 256);
+    widget.show();
+    check(pumpUntil([&] { return allDrawn(widget) && widget.status().tilesFading == 0; }),
+          "the map settles");
+
+    auto* surface = widget.findChild<map_surface::MapSurface*>();
+    check(surface != nullptr, "the map has a surface");
+    if (surface == nullptr)
+    {
+        return;
+    }
+
+    // Quiet is a run of event loop turns with no paint. Not at once: the tiles
+    // around the edge are still arriving, and each batch is worth one.
+    std::uint64_t painted = surface->overlayFramesPainted();
+    int quiet = 0;
+    check(pumpUntil([&] {
+              const std::uint64_t now = surface->overlayFramesPainted();
+              quiet = now == painted ? quiet + 1 : 0;
+              painted = now;
+              return quiet >= 50;
+          }),
+          "and then stops painting");
+
+    // And one change is one paint.
+    widget.setHighlightWayIds({ 1 });
+    pumpUntil([&] { return surface->overlayFramesPainted() > painted; });
+    for (int turn = 0; turn < 50; ++turn)
+    {
+        QCoreApplication::processEvents();
+    }
+    check(surface->overlayFramesPainted() == painted + 1, "until something changes, and then once");
+}
+
 void test_a_viewport_bigger_than_one_request_defers_its_tail()
 {
     // How the count is made is map_test_tile_requests' to check; this is that
@@ -2653,6 +2701,7 @@ int main(int argc, char** argv)
     test_a_failed_tile_backs_off_instead_of_being_asked_for_every_frame();
     test_a_new_tile_fades_in_and_the_ticker_stops();
     test_a_fading_tile_keeps_its_stand_in();
+    test_an_idle_map_does_not_repaint();
     test_recentre_flies_back_and_lands_following();
     test_a_drag_cancels_the_fly_back();
     test_highlight_way_ids_come_out_of_a_horizon();

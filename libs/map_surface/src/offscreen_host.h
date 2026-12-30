@@ -33,7 +33,6 @@ class OffscreenHost : public QWidget, public MapHost
     void submit(MapContent content) override;
     void setText(std::vector<map_render::TextQuad> quads, const QImage& atlasPage,
                  bool atlasDirty) override;
-    bool repaintsOverlay() const override { return true; }
     double lastMapMs() const override { return mLastPaintMs; }
     // Counts paints that actually RENDERED. A repaint served from the frame
     // memo drew no map, and in this arrangement there are a great many of them

@@ -83,6 +83,12 @@ be called` and draws nothing. The embedder's marker is painted on a transparent
 child layer above the map, and `refreshOverlay()` repaints that layer without
 redrawing the map, which with the `QRhiWidget` host costs no GPU work at all.
 
+**`setFrame()` belongs in the embedder's `paintEvent`.** Qt paints the surface
+and its overlay straight after, in the same pass, so `setFrame()` schedules
+nothing itself. An `update()` from in there repaints the embedder underneath,
+which hands over another frame: an idle map that redraws forever. From anywhere
+else, follow `setFrame()` with an `update()` on the embedder.
+
 **Frames are copied.** With the `QRhiWidget` host the drawing happens when Qt
 gets round to the frame, and by then the caller's projection and batch list are
 gone; the copies are shared pointers and a few hundred ids, not geometry.
