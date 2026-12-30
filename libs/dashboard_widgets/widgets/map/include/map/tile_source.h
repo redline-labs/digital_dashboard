@@ -38,8 +38,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "mvt/tile.h"
@@ -49,6 +47,7 @@
 #include "map_render/tile_workers.h"
 #include "map_render/style.h"
 #include "map_render/tessellator.h"
+#include "map/tile_requests.h"
 
 namespace pub_sub
 {
@@ -240,7 +239,7 @@ class TileSource
     // next drain. Separate from the mailbox because there is nothing to cache
     // -- only the fact of the failure.
     std::vector<map_render::TileId> mFailures;
-    std::unordered_set<map_render::TileId, map_render::TileIdHash> mInFlight;
+    TileIdSet mInFlight;
     TileSourceStats mStats;
     // Learned from the first reply and unchanged after -- an archive does not
     // grow levels under a running server. Guarded by mMutex because it is
@@ -253,22 +252,8 @@ class TileSource
     // without a zenoh session.
     map_render::TileCache mCache;
 
-    // A failed tile is not cached -- there is nothing to draw -- so without
-    // this it is re-requested on the very next paint, forever. Against a
-    // server that is down, that is a permanent kMaxInFlight-deep queue of
-    // queries at fix rate, each waiting out the full timeout.
-    //
-    // Absence of a tile is NOT a failure: that answer is cached as an empty
-    // tile and never lands here. This is only for a reply that errored or
-    // never came, which is the case that can recover -- so it backs off rather
-    // than giving up.
-    struct Backoff
-    {
-        // Consecutive failures, for the doubling.
-        unsigned attempts { 0 };
-        std::chrono::steady_clock::time_point retryAt;
-    };
-    std::unordered_map<map_render::TileId, Backoff, map_render::TileIdHash> mBackoff;
+    // Failed tiles and when to ask again. GUI thread only, like the cache.
+    TileBackoff mBackoff;
 };
 
 } // namespace map_widget

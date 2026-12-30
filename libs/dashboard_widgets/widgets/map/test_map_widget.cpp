@@ -1431,18 +1431,60 @@ void drag(MapWidget& widget, const QPointF& from, const QPointF& to)
     QApplication::sendEvent(&widget, &release);
 }
 
+// Turn the event loop until `done`. Nothing here may depend on how long the
+// machine takes, so a test waits for the thing itself, never for a while: the
+// limit only bounds a failing one.
+template <typename Done>
+bool pumpUntil(Done&& done)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!done())
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+// Every tile asked for so far has failed AND been folded into its backoff.
+bool allBackingOff(const MapWidget& widget)
+{
+    const auto tiles = widget.status().tiles;
+    return tiles.requested > 0 && tiles.inFlight == 0 && tiles.backingOff == tiles.requested;
+}
+
+// Every visible tile has arrived and been painted.
+bool allDrawn(const MapWidget& widget)
+{
+    const MapWidget::Status status = widget.status();
+    return status.tilesVisible > 0 && status.tilesDrawn == status.tilesVisible;
+}
+
 // Drive a camera ease to completion. Eases advance in paintEvent, and a
 // hidden test widget gets no paints on its own -- so the test paints, the
 // way the ticker would in a shown one.
+//
+// `eachFrame` runs after every paint, for what must hold all the way through.
+// How many of those are mid-ease is up to the machine: a slow one may land in
+// the first.
+template <typename EachFrame>
+void settleCamera(MapWidget& widget, EachFrame&& eachFrame)
+{
+    check(pumpUntil([&] {
+              render(widget);
+              eachFrame();
+              return !widget.status().animating;
+          }),
+          "the ease lands");
+}
+
 void settleCamera(MapWidget& widget)
 {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    render(widget);
-    while (widget.status().animating && std::chrono::steady_clock::now() < deadline)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        render(widget);
-    }
+    settleCamera(widget, [] {});
 }
 
 void scroll(MapWidget& widget, const QPointF& at, int notches)
@@ -1603,22 +1645,19 @@ void test_the_wheel_zooms_about_the_pointer()
 
     scroll(widget, at, 2);
 
-    // Mid-ease: paint once, some of the way in. The anchor property must hold
-    // DURING the glide, not just at its ends -- a zoom that wanders off the
-    // pointer and comes back is worse than one that snaps.
-    std::this_thread::sleep_for(std::chrono::milliseconds(40));
-    render(widget);
-    const double midZoom = widget.status().camera.zoom;
-    check(midZoom > 12.0, "the wheel eases the zoom upward, got " + std::to_string(midZoom));
-    check(widget.status().animating, "and is still easing after one frame");
-    const map_render::Coordinate midway =
-        projectionOf(widget).coordinateForScreen(map_render::ScreenPoint { at.x(), at.y() });
-    check(sameCoordinate(before, midway), "the pointer keeps its place mid-ease");
+    check(widget.status().animating && widget.status().camera.zoom == 12.0,
+          "the wheel starts an ease rather than snapping");
 
-    settleCamera(widget);
+    // The anchor property must hold DURING the glide, not just at its ends --
+    // a zoom that wanders off the pointer and comes back is worse than one
+    // that snaps.
+    settleCamera(widget, [&] {
+        check(sameCoordinate(before, projectionOf(widget).coordinateForScreen(
+                                         map_render::ScreenPoint { at.x(), at.y() })),
+              "the pointer keeps its place mid-ease");
+    });
     check(widget.status().camera.zoom == 13.0, "and lands exactly on the target, got " +
                                                    std::to_string(widget.status().camera.zoom));
-    check(!widget.status().animating, "with the ease finished");
 
     const map_render::Coordinate after =
         projectionOf(widget).coordinateForScreen(map_render::ScreenPoint { at.x(), at.y() });
@@ -1693,15 +1732,11 @@ void test_the_wheel_does_not_stop_the_map_following_the_vehicle()
 
     // At EVERY step of the ease, not just at the end: the centre must never
     // be written while following, or a single wheel notch quietly suspends it.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    do
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        render(widget);
+    settleCamera(widget, [&] {
         check(sameCoordinate(widget.status().camera.center, centre),
               "the centre never moves during the ease");
         check(!widget.status().cameraMoved, "and following is never suspended");
-    } while (widget.status().animating && std::chrono::steady_clock::now() < deadline);
+    });
 
     check(widget.status().camera.zoom == 13.0, "the wheel still zooms, landing on target");
 
@@ -1817,20 +1852,6 @@ void test_a_zero_sized_widget_asks_for_nothing()
     check(widget.status().tiles.requested == 0, "and has asked for none");
 }
 
-// Let queued invokes run. The tile source hands failures to the GUI thread
-// through QMetaObject::invokeMethod, so nothing is folded into the backoff
-// until the event loop turns.
-void pump(std::chrono::milliseconds duration)
-{
-    const auto until = std::chrono::steady_clock::now() + duration;
-    while (std::chrono::steady_clock::now() < until)
-    {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-}
-
 void test_a_failed_tile_backs_off_instead_of_being_asked_for_every_frame()
 {
     // With no server, every request times out. A failed tile is not cached --
@@ -1848,22 +1869,16 @@ void test_a_failed_tile_backs_off_instead_of_being_asked_for_every_frame()
     const std::uint64_t firstRound = widget.status().tiles.requested;
     check(firstRound > 0, "the first paint asks for tiles");
 
-    // Long enough for the requests to time out and for the drain to fold the
-    // failures in, but well inside the 500 ms first retry.
-    pump(std::chrono::milliseconds(320));
+    check(pumpUntil([&] { return allBackingOff(widget); }),
+          "and they fail with no server running, which puts them in backoff");
 
-    const MapWidget::Status afterFailure = widget.status();
-    check(afterFailure.tiles.failed > 0, "and they fail with no server running");
-    check(afterFailure.tiles.backingOff > 0, "which puts them in backoff");
-
-    render(widget);
-    check(widget.status().tiles.requested == firstRound,
-          "so the next paint asks for NOTHING new while the backoff holds");
-
-    // Past the first retry, it must try again -- a map that gave up for good
-    // would stay blank after map_server finally came up.
-    pump(std::chrono::milliseconds(500));
-    render(widget);
+    // It must try again -- a map that gave up for good would stay blank after
+    // map_server finally came up. That it asks for nothing until then is
+    // map_test_tile_requests' to check, where no paint can be too slow for it.
+    pumpUntil([&] {
+        render(widget);
+        return widget.status().tiles.requested > firstRound;
+    });
     check(widget.status().tiles.requested > firstRound,
           "and once the backoff expires it asks again");
 }
@@ -1945,21 +1960,11 @@ void test_a_new_tile_fades_in_and_the_ticker_stops()
     // the heal test.
     widget.show();
 
-    // Wait for the first arrivals to be DRAWN (not merely cached): the expose
-    // paint requests, replies decode on the workers, the drain repaints.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (widget.status().tilesDrawn == 0 && std::chrono::steady_clock::now() < deadline)
-    {
-        pump(std::chrono::milliseconds(20));
-    }
-    const MapWidget::Status arriving = widget.status();
-    check(arriving.tilesDrawn > 0, "tiles arrive through the fake server");
-    check(arriving.tilesFading > 0, "and draw mid-fade, not popped in");
-
-    // Past the fade, with NO manual paints: the ticker must carry it home.
-    pump(std::chrono::milliseconds(700));
+    // With NO manual paints: the expose paint requests, the drain repaints,
+    // and the ticker must carry the fades home.
+    check(pumpUntil([&] { return allDrawn(widget) && widget.status().tilesFading == 0; }),
+          "tiles arrive through the fake server and every fade settles");
     const MapWidget::Status settled = widget.status();
-    check(settled.tilesFading == 0, "every fade settles");
     check(settled.tilesDrawn > 0, "with the tiles still on screen");
 
     // Quiet: two identical paints in a row are served from the memo, which is
@@ -1986,41 +1991,24 @@ void test_a_fading_tile_keeps_its_stand_in()
     config.zoom = 14.0;
     config.interactive = true;
     config.follow_vehicle = false;
-    config.tile_fade_ms = 400;
+    // Longer than the test: a tile once drawn is fading whenever we look.
+    config.tile_fade_ms = 60000;
 
     MapWidget widget(config);
     widget.resize(256, 256);
     widget.show();
 
-    // Settle at z14: tiles arrive, fade, and go quiet.
-    const auto settleDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while ((widget.status().tilesDrawn == 0 || widget.status().tilesFading > 0) &&
-           std::chrono::steady_clock::now() < settleDeadline)
-    {
-        pump(std::chrono::milliseconds(20));
-    }
-    check(widget.status().tilesDrawn > 0 && widget.status().tilesFading == 0,
-          "the map settles at z14 first");
+    check(pumpUntil([&] { return allDrawn(widget); }), "the z14 tiles arrive");
+    check(widget.status().tilesFading == widget.status().tilesDrawn,
+          "and draw mid-fade, not popped in");
 
     // Zoom out a level. The z13 tiles are new: they arrive, and while they
     // FADE the cached z14 children must stand in underneath.
     scroll(widget, QPointF(128.0, 128.0), -2);
-    bool sawStandInUnderFade = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (std::chrono::steady_clock::now() < deadline)
-    {
-        pump(std::chrono::milliseconds(10));
-        const MapWidget::Status status = widget.status();
-        if (status.tilesFading > 0 && status.tilesStandIn > 0)
-        {
-            sawStandInUnderFade = true;
-            break;
-        }
-        if (status.tilesDrawn > 0 && status.tilesFading == 0 && status.camera.zoom < 14.0)
-        {
-            break; // faded out completely without ever showing a stand-in
-        }
-    }
+    check(pumpUntil([&] { return widget.status().camera.zoom == 13.0 && allDrawn(widget); }),
+          "the z13 tiles arrive");
+    check(widget.status().tilesFading > 0, "and are fading");
+    const bool sawStandInUnderFade = widget.status().tilesStandIn > 0;
     check(sawStandInUnderFade, "a fading z13 tile keeps its z14 children underneath");
 }
 
@@ -2054,16 +2042,19 @@ void test_recentre_flies_back_and_lands_following()
 
     check(button->isHidden(), "the button hides the moment the fly-back starts");
 
-    // Mid-flight: strictly between the two, still counted as camera-moved.
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-    render(widget);
-    const MapWidget::Status midway = widget.status();
-    check(midway.animating, "the fly-back is in flight");
-    check(!sameCoordinate(midway.camera.center, away) &&
-              !sameCoordinate(midway.camera.center, home),
-          "and the camera is strictly between where it was and home");
+    check(widget.status().animating && sameCoordinate(widget.status().camera.center, away),
+          "and it flies rather than teleporting");
 
-    settleCamera(widget);
+    // All the way home: never back towards where it came from, and still
+    // counted as moved until it lands.
+    double remaining = std::abs(away.latitude - home.latitude);
+    settleCamera(widget, [&] {
+        const MapWidget::Status now = widget.status();
+        const double left = std::abs(now.camera.center.latitude - home.latitude);
+        check(left <= remaining, "every frame is closer to home");
+        check(now.cameraMoved == now.animating, "following resumes on landing, not before");
+        remaining = left;
+    });
     const MapWidget::Status landed = widget.status();
     check(sameCoordinate(landed.camera.center, home), "the camera lands on the target");
     check(!landed.cameraMoved, "and control is handed back -- following resumes");
@@ -2089,13 +2080,14 @@ void test_a_drag_cancels_the_fly_back()
     auto* button = widget.findChild<QAbstractButton*>(QStringLiteral("mapRecentreButton"));
     check(button != nullptr && !button->isHidden(), "dragged away, button showing");
     button->click();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    render(widget);
+    // No paint in between: the flight has begun, and cannot have landed.
     check(widget.status().animating, "the fly-back is in flight");
 
     drag(widget, QPointF(100.0, 100.0), QPointF(120.0, 110.0));
     check(!widget.status().animating, "a drag cancels it on the spot");
     check(widget.status().cameraMoved, "and the camera stays suspended where the hand put it");
+    render(widget);
+    check(widget.status().cameraMoved, "through the next paint too");
 }
 
 void test_highlight_way_ids_come_out_of_a_horizon()
@@ -2136,41 +2128,18 @@ void test_highlight_way_ids_come_out_of_a_horizon()
           "no position, no highlight");
 }
 
-void test_deferred_counts_only_tiles_that_would_have_been_asked()
+void test_a_viewport_bigger_than_one_request_defers_its_tail()
 {
-    // A viewport bigger than one request defers its tail to the next paint,
-    // and the deferred counter is how that shows up in status(). It must
-    // count only tiles the cap actually pushed out: the second paint walks
-    // the same list with the first round's tiles skipped -- backing off here,
-    // since with no server they fail on the spot -- and charging skipped
-    // tiles to the cap again made the number read as a viewport permanently
-    // too big when it was filling in normally.
+    // How the count is made is map_test_tile_requests' to check; this is that
+    // it reaches status().
     MapConfig_t config;
     config.zoom = 14.0;
-    config.request_timeout_ms = 150;
 
-    // Large enough that the walk wants more than two full requests, so the
-    // cap still bites on the second paint.
     MapWidget widget(config);
     widget.resize(6400, 4000);
-
     render(widget);
-    const MapWidget::Status first = widget.status();
-    check(first.tiles.deferred > 0, "a huge viewport defers part of its first round");
-
-    // Let the first round's failures fold into backoff, but stay inside the
-    // 500 ms first retry so the second paint skips them rather than
-    // re-asking. The widget is never shown, so nothing paints in between.
-    pump(std::chrono::milliseconds(320));
-    check(widget.status().tiles.backingOff > 0, "the first round is backing off");
-
-    render(widget);
-    const MapWidget::Status second = widget.status();
-    const std::uint64_t firstIncrement = first.tiles.deferred;
-    const std::uint64_t secondIncrement = second.tiles.deferred - first.tiles.deferred;
-    check(secondIncrement > 0, "the cap still bites on the second paint");
-    check(secondIncrement < firstIncrement,
-          "but tiles already in flight are not charged to the cap again");
+    const MapWidget::Status status = widget.status();
+    check(status.tiles.deferred > 0, "a huge viewport defers part of its first round");
 }
 
 void test_a_failed_map_heals_itself_without_a_position_stream()
@@ -2198,22 +2167,16 @@ void test_a_failed_map_heals_itself_without_a_position_stream()
     // come back almost at once (no queryable reads as NoReply immediately,
     // not after the timeout), fold into backoff on the drain -- and the
     // failure repaint arms the timer.
-    pump(std::chrono::milliseconds(320));
+    pumpUntil([&] { return widget.status().retryPending; });
     const MapWidget::Status afterFailure = widget.status();
     const std::uint64_t firstRound = afterFailure.tiles.requested;
     check(firstRound > 0, "the expose paint asks for tiles");
     check(afterFailure.tiles.backingOff > 0, "with no server they end up backing off");
     check(afterFailure.retryPending, "and the failure repaint armed the retry timer");
 
-    // Past the 500 ms first retry: the timer repaints, the paint asks again.
-    // Deadline-polled rather than one fixed wait -- retry plus scheduling
-    // jitter on a loaded machine must not read as the mechanism being broken.
-    const auto retryDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (widget.status().tiles.requested == firstRound &&
-           std::chrono::steady_clock::now() < retryDeadline)
-    {
-        pump(std::chrono::milliseconds(50));
-    }
+    // The timer repaints, the paint asks again. If a stall let the first
+    // retry by before we looked, this is the next one.
+    pumpUntil([&] { return widget.status().tiles.requested > firstRound; });
     check(widget.status().tiles.requested > firstRound,
           "the timer repaints on its own and the paint asks again");
 }
@@ -2383,7 +2346,7 @@ void test_the_compass_button_cycles_orientation()
     MapWidget widget(config);
     widget.resize(512, 512);
     widget.show();
-    pump(std::chrono::milliseconds(30));
+    QCoreApplication::processEvents();
 
     auto* compass = widget.findChild<QAbstractButton*>(QStringLiteral("mapCompassButton"));
     check(compass != nullptr, "an interactive map has a compass button");
@@ -2418,7 +2381,7 @@ void test_the_compass_needle_tracks_the_bearing()
     MapWidget widget(config);
     widget.resize(512, 512);
     widget.show();
-    pump(std::chrono::milliseconds(30));
+    QCoreApplication::processEvents();
     widget.repaint();
 
     auto* needle = widget.findChild<map_controls::CompassButton*>(
@@ -2437,7 +2400,7 @@ void test_the_view_button_toggles_perspective()
     MapWidget widget(config);
     widget.resize(512, 512);
     widget.show();
-    pump(std::chrono::milliseconds(30));
+    QCoreApplication::processEvents();
 
     auto* view = widget.findChild<QAbstractButton*>(QStringLiteral("mapViewModeButton"));
     check(view != nullptr, "an interactive map has a view-mode button");
@@ -2471,7 +2434,7 @@ void test_the_zoom_buttons_step_the_camera()
     MapWidget widget(config);
     widget.resize(512, 512);
     widget.show();
-    pump(std::chrono::milliseconds(30));
+    QCoreApplication::processEvents();
 
     auto* zoomIn = widget.findChild<QAbstractButton*>(QStringLiteral("mapZoomInButton"));
     auto* zoomOut = widget.findChild<QAbstractButton*>(QStringLiteral("mapZoomOutButton"));
@@ -2482,27 +2445,14 @@ void test_the_zoom_buttons_step_the_camera()
     }
 
     zoomIn->click();
-    // The zoom eases in over ~140 ms; poll the paint until it lands.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (std::abs(widget.status().camera.zoom - 13.0) > 1e-6 &&
-           std::chrono::steady_clock::now() < deadline)
-    {
-        pump(std::chrono::milliseconds(30));
-        widget.repaint();
-    }
+    settleCamera(widget);
     check(std::abs(widget.status().camera.zoom - 13.0) < 1e-6,
           "one press of plus zooms in a level, got " +
               std::to_string(widget.status().camera.zoom));
     check(!widget.status().cameraMoved, "and Follow Vehicle is not suspended by it");
 
     zoomOut->click();
-    const auto deadline2 = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (std::abs(widget.status().camera.zoom - 12.0) > 1e-6 &&
-           std::chrono::steady_clock::now() < deadline2)
-    {
-        pump(std::chrono::milliseconds(30));
-        widget.repaint();
-    }
+    settleCamera(widget);
     check(std::abs(widget.status().camera.zoom - 12.0) < 1e-6, "and minus steps back out");
 }
 
@@ -2517,7 +2467,7 @@ void test_the_compass_drag_spins_and_a_click_straightens()
     MapWidget widget(config);
     widget.resize(512, 512);
     widget.show();
-    pump(std::chrono::milliseconds(30));
+    QCoreApplication::processEvents();
 
     auto* compass = widget.findChild<map_controls::CompassButton*>(
         QStringLiteral("mapCompassButton"));
@@ -2706,7 +2656,7 @@ int main(int argc, char** argv)
     test_recentre_flies_back_and_lands_following();
     test_a_drag_cancels_the_fly_back();
     test_highlight_way_ids_come_out_of_a_horizon();
-    test_deferred_counts_only_tiles_that_would_have_been_asked();
+    test_a_viewport_bigger_than_one_request_defers_its_tail();
     test_a_failed_map_heals_itself_without_a_position_stream();
     test_a_large_glyph_is_not_clipped_by_its_image();
 

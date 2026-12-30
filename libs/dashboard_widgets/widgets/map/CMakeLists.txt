@@ -15,10 +15,12 @@ set(MAP_WIDGET_LIB map_widget)
 add_dashboard_widget(${MAP_WIDGET_LIB}
     SOURCES
         map_widget.cpp
+        tile_requests.cpp
         tile_source.cpp
         include/map/config.h
         include/map/highlight_ids.h
         include/map/map_widget.h
+        include/map/tile_requests.h
         include/map/tile_source.h
     QT_COMPONENTS Core Gui
     PUBLIC_LIBS
@@ -41,6 +43,19 @@ add_dashboard_widget(${MAP_WIDGET_LIB}
 )
 
 # ------------------------------------------------------------------- tests
+
+# What to ask for and when to ask again, on made-up times.
+add_executable(map_test_tile_requests
+    test_tile_requests.cpp
+)
+
+target_link_libraries(map_test_tile_requests
+    PRIVATE
+        ${MAP_WIDGET_LIB}
+        spdlog::spdlog
+)
+
+add_project_test(TARGET map_test_tile_requests LABELS dashboard map unit)
 
 # The widget through the paths the apps and the agent interface use: the config
 # surface, and that it paints offscreen.

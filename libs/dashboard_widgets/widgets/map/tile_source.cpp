@@ -22,33 +22,6 @@ namespace map_widget
 namespace
 {
 
-// How many tiles one request may name.
-//
-// A viewport plus its prefetch ring is a few dozen, so this is normally the
-// whole screen in one query. The cap is not about the wire -- it is about a
-// fast pan queuing more than anybody will look at: whatever does not fit is
-// asked for on the next drain, at most a frame away, and because the request
-// list is ordered centre-outward what gets left behind is what is furthest
-// from where the driver is looking.
-constexpr std::size_t kMaxTilesPerRequest = 64;
-
-// How long to wait before asking again for a tile whose request FAILED, and
-// the ceiling the doubling stops at. The first wait is deliberately short: the
-// common failure is map_server not being up yet when the dashboard starts, and
-// a driver should not wait 30 s for the map once it does come up.
-constexpr std::chrono::milliseconds kFirstRetry { 500 };
-constexpr std::chrono::milliseconds kMaxRetry { 30000 };
-
-std::chrono::milliseconds retryDelay(unsigned attempts)
-{
-    std::chrono::milliseconds delay = kFirstRetry;
-    for (unsigned i = 1; i < attempts && delay < kMaxRetry; ++i)
-    {
-        delay *= 2;
-    }
-    return std::min(delay, kMaxRetry);
-}
-
 using Client = pub_sub::ZenohAsyncClient<::MapTileRequest, ::MapTileResponse>;
 
 } // namespace
@@ -79,58 +52,18 @@ TileSource::~TileSource()
 
 void TileSource::request(const std::vector<map_render::TileId>& wanted)
 {
-    const auto now = std::chrono::steady_clock::now();
-
     // ONE request for the whole viewport, not one per tile. A pan used to
     // issue a few dozen zenoh queries to fill one screen, each with its own
     // capnp message, its own round trip and its own reply -- and needed a
     // 32-slot in-flight budget to stop a fast pan queuing thousands.
     std::vector<map_render::TileId> ask;
-    ask.reserve(std::min(wanted.size(), kMaxTilesPerRequest));
-
     {
         const std::lock_guard<std::mutex> guard(mMutex);
-        for (const map_render::TileId& id : wanted)
-        {
-            if (mCache.contains(id))
-            {
-                continue;
-            }
-            if (const auto backoff = mBackoff.find(id); backoff != mBackoff.end())
-            {
-                if (now < backoff->second.retryAt)
-                {
-                    continue;
-                }
-                // Due for another go. The entry stays until the retry
-                // succeeds, so a second failure doubles the wait rather than
-                // restarting it.
-            }
-            if (ask.size() >= kMaxTilesPerRequest)
-            {
-                // Not dropped -- deferred. The rest is asked for on the next
-                // paint, at most a frame away, and because the list is ordered
-                // centre-outward what waits is what is furthest from where the
-                // driver is looking. Counted so that a cap which is biting
-                // every single frame is visible rather than inferred from a
-                // map that fills in slowly -- which is why the count keeps
-                // applying the filters above and this one below: a tile that
-                // is cached or already in flight was never going to be asked,
-                // and charging it to the cap made the number read as a
-                // viewport permanently too big when it was not.
-                if (!mInFlight.contains(id))
-                {
-                    ++mStats.deferred;
-                }
-                continue;
-            }
-            if (!mInFlight.insert(id).second)
-            {
-                continue;
-            }
-            ask.push_back(id);
-        }
+        RequestPlan plan =
+            planRequest(wanted, mCache, mBackoff, mInFlight, std::chrono::steady_clock::now());
+        ask = std::move(plan.ask);
         mStats.requested += ask.size();
+        mStats.deferred += plan.deferred;
     }
 
     if (ask.empty())
@@ -415,16 +348,14 @@ TileSource::Drained TileSource::drain()
     const auto now = std::chrono::steady_clock::now();
     for (const map_render::TileId& id : failures)
     {
-        Backoff& backoff = mBackoff[id];
-        ++backoff.attempts;
-        backoff.retryAt = now + retryDelay(backoff.attempts);
+        mBackoff.failed(id, now);
     }
 
     for (auto& [id, tile] : arrived)
     {
         // Anything that arrived is working again, including the absent-tile
         // answer -- that is the server talking, not a failure.
-        mBackoff.erase(id);
+        mBackoff.arrived(id);
 
         // What the entry being replaced weighed, read BEFORE insert_or_assign
         // overwrites it. Without this the running total only ever grows.
@@ -437,26 +368,8 @@ TileSource::Drained TileSource::drain()
 
 std::optional<std::chrono::steady_clock::time_point> TileSource::nextRetryAt() const
 {
-    const auto now = std::chrono::steady_clock::now();
     const std::lock_guard<std::mutex> guard(mMutex);
-    std::optional<std::chrono::steady_clock::time_point> due;
-    for (const auto& [id, backoff] : mBackoff)
-    {
-        // Already asked again: its reply (or timeout) is the wake-up.
-        if (mInFlight.contains(id))
-        {
-            continue;
-        }
-        // Due, and the last paint did not ask: the tile has left the viewport.
-        // If it scrolls back in, that paint's request() retries it on the
-        // spot; a timer for it here would fire, paint, skip it and spin.
-        if (backoff.retryAt <= now)
-        {
-            continue;
-        }
-        due = due ? std::min(*due, backoff.retryAt) : backoff.retryAt;
-    }
-    return due;
+    return mBackoff.nextRetryAt(std::chrono::steady_clock::now(), mInFlight);
 }
 
 
