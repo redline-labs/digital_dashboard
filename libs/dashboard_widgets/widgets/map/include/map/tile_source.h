@@ -36,6 +36,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -182,9 +183,10 @@ class TileSource
     // stayed on "Waiting for tiles" until something else happened to move it.
     //
     // Excludes tiles already in flight (their reply is the wake-up) and tiles
-    // already due (the last paint chose not to ask, so they have left the
+    // already due at the last request() (it did not ask, so they have left the
     // viewport; a timer for those would fire, paint, skip them again and
-    // spin). GUI thread only, like drain().
+    // spin). One that came due since is returned although it is past: a slow
+    // paint can straddle it. GUI thread only, like drain().
     std::optional<std::chrono::steady_clock::time_point> nextRetryAt() const;
 
 
@@ -213,6 +215,14 @@ class TileSource
     void deliverResult(const map_render::TileId& id, Outcome outcome, std::span<const std::uint8_t> bytes);
     // Mark every tile of a batch failed -- the request itself did not land.
     void failBatch(const std::vector<map_render::TileId>& ids);
+
+    // Held by every request's callback, which may outlive this object.
+    struct Gate
+    {
+        std::shared_mutex mutex;
+        bool open { true };
+    };
+    std::shared_ptr<Gate> mGate { std::make_shared<Gate>() };
 
     std::string mTileset;
     // Read from zenoh threads during tessellation and never written after
@@ -254,6 +264,8 @@ class TileSource
 
     // Failed tiles and when to ask again. GUI thread only, like the cache.
     TileBackoff mBackoff;
+    // When request() last looked at the backoffs. GUI thread only.
+    TimePoint mAskedAt;
 };
 
 } // namespace map_widget

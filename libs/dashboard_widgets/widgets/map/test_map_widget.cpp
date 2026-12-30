@@ -19,11 +19,13 @@
 
 #include "map_tiles.capnp.h"
 #include "mvt/encode.h"
+#include "pub_sub/session_manager.h"
 #include "pub_sub/zenoh_service.h"
 
 #include "map/highlight_ids.h"
 #include "road_graph/format.h"
 #include "map/map_widget.h"
+#include "map/tile_source.h"
 #include "map_render/labels.h"
 #include "map_surface/map_surface.h"
 
@@ -42,8 +44,10 @@
 #include <QWheelEvent>
 
 #include <spdlog/spdlog.h>
+#include <zenoh.hxx>
 
 #include <chrono>
+#include <optional>
 #include <thread>
 
 #include <memory>
@@ -1940,6 +1944,44 @@ class FakeTileServer
     std::unique_ptr<pub_sub::ZenohService<::MapTileRequest, ::MapTileResponse>> mService;
 };
 
+void test_a_query_that_ends_after_the_source_is_gone_is_dropped()
+{
+    // A layout change destroys a map with requests in flight, and in the apps
+    // something else still holds the session, so they end later. The server
+    // here keeps the query instead of answering it, and letting go ends it.
+    const auto session = pub_sub::SessionManager::getOrCreate();
+    check(session != nullptr, "there is a session");
+    if (!session)
+    {
+        return;
+    }
+    const std::string tile_key = uniqueKey("test/map_late/tile");
+    std::optional<zenoh::Query> held;
+    const auto queryable = session->declare_queryable(
+        zenoh::KeyExpr(tile_key), [&held](const zenoh::Query& query) { held = query.clone(); },
+        zenoh::closures::none);
+
+    const std::vector<map_render::TileId> wanted { { 14, 1, 1 }, { 14, 1, 2 } };
+    int calls = 0;
+    const auto askThenEnd = [&](bool destroyFirst) {
+        calls = 0;
+        auto source = std::make_unique<map_widget::TileSource>("t", tile_key, 60000, MapStyle_t {},
+                                                               [&calls] { ++calls; });
+        source->request(wanted);
+        check(held.has_value() && calls == 0, "the request is in flight");
+        if (destroyFirst)
+        {
+            source.reset();
+        }
+        held.reset();
+    };
+
+    askThenEnd(false);
+    check(calls == 2, "a source that is there hears that both tiles failed");
+    askThenEnd(true);
+    check(calls == 0, "one that is gone is not called");
+}
+
 void test_a_new_tile_fades_in_and_the_ticker_stops()
 {
     // The crossfade, end to end: a tile that just arrived draws translucent,
@@ -2227,6 +2269,32 @@ void test_a_failed_map_heals_itself_without_a_position_stream()
     pumpUntil([&] { return widget.status().tiles.requested > firstRound; });
     check(widget.status().tiles.requested > firstRound,
           "the timer repaints on its own and the paint asks again");
+}
+
+void test_a_retry_that_comes_due_during_a_paint_is_not_lost()
+{
+    // A paint asks for tiles first and arms the retry timer last. When a slow
+    // one straddles the retry, the asking half finds it not yet due, and the
+    // arming half must not then take it for one nobody wants.
+    map_widget::TileSource source("t", uniqueKey("test/map_straddle/tile"), 150, MapStyle_t {}, [] {});
+    const std::vector<map_render::TileId> wanted { { 14, 1, 1 } };
+    source.request(wanted);
+    check(pumpUntil([&] { return source.drain().failed > 0; }), "with no server the tile fails");
+
+    source.request(wanted);
+    check(source.stats().requested == 1, "it is not due yet, so it is not asked for");
+    const auto due = source.nextRetryAt();
+    check(due.has_value(), "but there is a retry to wake up for");
+    if (!due)
+    {
+        return;
+    }
+
+    std::this_thread::sleep_until(*due + std::chrono::milliseconds(1));
+    check(source.nextRetryAt() == due, "and still is once it has gone by unasked");
+
+    source.request({});
+    check(!source.nextRetryAt().has_value(), "until a paint has seen it due and not wanted it");
 }
 
 void test_a_large_glyph_is_not_clipped_by_its_image()
@@ -2630,6 +2698,11 @@ int main(int argc, char** argv)
     spdlog::set_level(spdlog::level::warn);
     spdlog::set_pattern("[%^%l%$] %v");
 
+    // Every server here is in this process. A peer found by multicast is asked
+    // too, and a query then ends only when that peer, however busy, has
+    // answered.
+    pub_sub::SessionManager::insertConfig("scouting/multicast/enabled", "false");
+
     QApplication app(argc, argv);
 
     test_defaults_point_somewhere_real();
@@ -2699,6 +2772,7 @@ int main(int argc, char** argv)
     test_a_sized_widget_knows_which_tiles_it_needs();
     test_a_zero_sized_widget_asks_for_nothing();
     test_a_failed_tile_backs_off_instead_of_being_asked_for_every_frame();
+    test_a_query_that_ends_after_the_source_is_gone_is_dropped();
     test_a_new_tile_fades_in_and_the_ticker_stops();
     test_a_fading_tile_keeps_its_stand_in();
     test_an_idle_map_does_not_repaint();
@@ -2707,6 +2781,7 @@ int main(int argc, char** argv)
     test_highlight_way_ids_come_out_of_a_horizon();
     test_a_viewport_bigger_than_one_request_defers_its_tail();
     test_a_failed_map_heals_itself_without_a_position_stream();
+    test_a_retry_that_comes_due_during_a_paint_is_not_lost();
     test_a_large_glyph_is_not_clipped_by_its_image();
 
     spdlog::set_level(spdlog::level::info);

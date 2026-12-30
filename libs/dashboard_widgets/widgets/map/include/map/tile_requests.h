@@ -51,8 +51,10 @@ class TileBackoff
     // Failed, and not yet due for another go.
     bool waiting(const map_render::TileId& id, TimePoint now) const;
 
-    // The earliest retry still ahead that nothing else will wake us for.
-    std::optional<TimePoint> nextRetryAt(TimePoint now, const TileIdSet& inFlight) const;
+    // The earliest retry that nothing else will wake us for. `askedAt` is when
+    // planRequest() last ran, not the time now: a retry that came due since
+    // then has been seen by nobody, and may already be past.
+    std::optional<TimePoint> nextRetryAt(TimePoint askedAt, const TileIdSet& inFlight) const;
 
     std::size_t size() const { return mEntries.size(); }
 

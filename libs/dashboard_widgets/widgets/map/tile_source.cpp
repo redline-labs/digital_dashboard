@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
+#include <shared_mutex>
 #include <variant>
 
 namespace map_widget
@@ -37,16 +39,17 @@ TileSource::TileSource(std::string tilesetName, std::string tileKey, std::uint64
 
 TileSource::~TileSource()
 {
-    // The client goes FIRST, explicitly. Members destroy in reverse
-    // declaration order, which tears down the mailbox mutex BEFORE mClient --
-    // and destroying the client can drop the last session reference, which
-    // closes the session, which synchronously fires the drop handler of every
-    // query still in flight. That handler is failBatch -> deliver -> lock the
-    // mailbox mutex: a crash at shutdown, in the field as in the tests,
-    // whenever a widget dies with requests outstanding against a slow or
-    // absent server. Resetting the client here runs those handlers while
-    // every member is still alive. (mWorkers is declared before mClient for
-    // the same class of reason -- see the header.)
+    // A reply or a timeout can come long after this object is gone, for as long
+    // as anything else holds the zenoh session. Closing the gate waits out a
+    // callback that is already running and turns every later one away.
+    {
+        const std::unique_lock<std::shared_mutex> lock(mGate->mutex);
+        mGate->open = false;
+    }
+
+    // Not under the gate: this can drop the last session reference, which fires
+    // the drop handler of every query in flight on THIS thread, and each takes
+    // the gate to look.
     mClient.reset();
 }
 
@@ -59,8 +62,8 @@ void TileSource::request(const std::vector<map_render::TileId>& wanted)
     std::vector<map_render::TileId> ask;
     {
         const std::lock_guard<std::mutex> guard(mMutex);
-        RequestPlan plan =
-            planRequest(wanted, mCache, mBackoff, mInFlight, std::chrono::steady_clock::now());
+        mAskedAt = std::chrono::steady_clock::now();
+        RequestPlan plan = planRequest(wanted, mCache, mBackoff, mInFlight, mAskedAt);
         ask = std::move(plan.ask);
         mStats.requested += ask.size();
         mStats.deferred += plan.deferred;
@@ -83,8 +86,16 @@ void TileSource::request(const std::vector<map_render::TileId>& wanted)
                 coord.setY(ask[i].y);
             }
         },
-        [this, ask](Client::Status status, const ::MapTileResponse::Reader* reply) {
-            // ON A ZENOH THREAD. Nothing here may touch Qt.
+        [this, ask, gate = mGate](Client::Status status, const ::MapTileResponse::Reader* reply) {
+            // ON A ZENOH THREAD. Nothing here may touch Qt, or `this` before
+            // the gate says it is still there. Shared, so replies still run
+            // beside each other.
+            const std::shared_lock<std::shared_mutex> lock(gate->mutex);
+            if (!gate->open)
+            {
+                return;
+            }
+
             if (status != Client::Status::Ok || reply == nullptr)
             {
                 failBatch(ask);
@@ -98,7 +109,7 @@ void TileSource::request(const std::vector<map_render::TileId>& wanted)
                 // says the same thing. Learning it here is what stops the
                 // widget ever asking out of range again -- see map_tiles.capnp
                 // for why the per-tile answers cannot be used for this.
-                std::lock_guard<std::mutex> lock(mMutex);
+                const std::lock_guard<std::mutex> guard(mMutex);
                 if (!mArchiveZoom.has_value())
                 {
                     mArchiveZoom = ZoomRange { reply->getMinzoom(), reply->getMaxzoom() };
@@ -369,7 +380,7 @@ TileSource::Drained TileSource::drain()
 std::optional<std::chrono::steady_clock::time_point> TileSource::nextRetryAt() const
 {
     const std::lock_guard<std::mutex> guard(mMutex);
-    return mBackoff.nextRetryAt(std::chrono::steady_clock::now(), mInFlight);
+    return mBackoff.nextRetryAt(mAskedAt, mInFlight);
 }
 
 

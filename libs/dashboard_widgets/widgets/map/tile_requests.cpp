@@ -42,7 +42,7 @@ bool TileBackoff::waiting(const map_render::TileId& id, TimePoint now) const
     return entry != mEntries.end() && now < entry->second.retryAt;
 }
 
-std::optional<TimePoint> TileBackoff::nextRetryAt(TimePoint now, const TileIdSet& inFlight) const
+std::optional<TimePoint> TileBackoff::nextRetryAt(TimePoint askedAt, const TileIdSet& inFlight) const
 {
     std::optional<TimePoint> due;
     for (const auto& [id, entry] : mEntries)
@@ -52,10 +52,10 @@ std::optional<TimePoint> TileBackoff::nextRetryAt(TimePoint now, const TileIdSet
         {
             continue;
         }
-        // Due, and the last paint did not ask: the tile has left the viewport.
+        // Due when the last paint asked, and not asked for: the tile has left the viewport.
         // If it scrolls back in, that paint's request() retries it on the
         // spot; a timer for it here would fire, paint, skip it and spin.
-        if (entry.retryAt <= now)
+        if (entry.retryAt <= askedAt)
         {
             continue;
         }
