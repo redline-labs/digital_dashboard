@@ -1325,6 +1325,9 @@ json Study::applied(int64_t change) {
             functions.insert(split_key(s.key).first);
         }
     }
+    if (!functions.empty()) {
+        analyse_all();  // where a function ends depends on where others start
+    }
     json lost = json::array();
     for (const uint32_t address : functions) {
         for (const std::string& place : decompile(address).not_found) {

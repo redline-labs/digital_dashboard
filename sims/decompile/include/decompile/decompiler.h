@@ -167,7 +167,8 @@ class Decompiler {
     void add_types(std::vector<std::pair<std::string, std::string>> definitions);
 
     // Either may be empty. The prototype is C, and may say a convention: "library float f(float a, float b)". The name
-    // in it does not count.
+    // in it does not count. With "inline" before it, the function's code stands in place of a call of it, which has to
+    // have one way through it: decompiling one that calls it throws otherwise.
     void declare_function(uint32_t address, const std::string& name, const std::string& prototype = "");
     // Where functions start: a jump there from another one is a call, and the end of the function that jumps. Instead
     // of what was said before.

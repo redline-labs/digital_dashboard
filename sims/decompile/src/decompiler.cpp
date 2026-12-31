@@ -493,7 +493,7 @@ class Translator : public ghidra::Translate {
         if (into_next) {
             kept.turns = of(*into_next).turns;  // whether it ends there is for whoever knows what it calls
         }
-        emit(*in.meaning, to, at, getConstantSpace(), ram, [&](const pcode::Varnode& v) {
+        const auto place = [&](const pcode::Varnode& v) {
             switch (v.space) {
                 case pcode::Space::Const: return in_space(getConstantSpace(), v.offset, v.size);
                 case pcode::Space::Ram: return in_space(ram, v.offset, v.size);
@@ -501,7 +501,10 @@ class Translator : public ghidra::Translate {
                 case pcode::Space::Unique: return in_space(getUniqueSpace(), v.offset, v.size);
             }
             throw ghidra::LowlevelError("a varnode in no space");
-        });
+        };
+        for (const pcode::Block& block : with_inlined(*in.meaning, kept.inlined)) {
+            emit(block, to, at, getConstantSpace(), ram, place);
+        }
         return ghidra::int4(in.length);
     }
     ghidra::int4 printAssembly(ghidra::AssemblyEmit& to, const ghidra::Address& at) const override {
@@ -519,8 +522,108 @@ class Translator : public ghidra::Translate {
     mutable uint32_t within = 0;           // the one that is being looked at
     // Functions that are known to return, and the instructions that call them through a pointer
     mutable std::set<uint32_t> returning;
+    mutable std::set<uint32_t> inlined;  // functions whose code stands in place of a call of them
+
+    // What the function at `address` does, from its start to its return, an instruction in each. Throws
+    // std::runtime_error if there is more than one way through it.
+    std::vector<pcode::Block> straight(uint32_t address) const {
+        std::set<uint32_t> seen;
+        return straight(address, seen);
+    }
 
    private:
+    std::vector<pcode::Block> straight(uint32_t address, std::set<uint32_t>& calling) const {
+        const auto refuse = [address](uint32_t at, const char* why) {
+            std::ostringstream os;
+            os << std::hex << std::uppercase << address << " cannot be inline: at " << at << " it " << why;
+            return std::runtime_error(os.str());
+        };
+        if (!calling.insert(address).second) {
+            throw refuse(address, "calls itself");
+        }
+        std::vector<pcode::Block> out;
+        std::set<uint32_t> seen;
+        for (uint32_t at = address;;) {
+            const Program::Instruction in = program_.instruction(at);
+            if (!in.meaning) {
+                throw refuse(at, "is not described");
+            }
+            if (!seen.insert(at).second) {
+                throw refuse(at, "goes round");
+            }
+            const std::span<const pcode::Op> ops = in.meaning->ops();
+            const auto leaves = [](const pcode::Op& op) {
+                using pcode::OpCode;
+                return op.code == OpCode::Return || op.code == OpCode::BranchInd ||
+                       ((op.code == OpCode::Branch || op.code == OpCode::CBranch) && op.in[0].space == pcode::Space::Ram);
+            };
+            const auto way = std::ranges::find_if(ops, leaves);
+            if (way == ops.end()) {
+                append(out, *in.meaning, calling);
+                at += in.length;
+                continue;
+            }
+            const bool last = way + 1 == ops.end();
+            if (!last || way->code == pcode::OpCode::CBranch || way->code == pcode::OpCode::BranchInd) {
+                throw refuse(at, "branches");
+            }
+            pcode::Block rest = *in.meaning;
+            rest.remove_last();
+            if (way->code == pcode::OpCode::Return) {
+                const Language& l = program_.language();
+                if (const int pushed = l.conventions[program_.convention_of(address)].pushed_by_call; pushed != 0) {
+                    // what the caller has back by the convention, of a call
+                    const ghidra::VarnodeData& r = getRegister(str(l.stack_pointer));
+                    const pcode::Varnode stack{pcode::Space::Register, uint8_t(r.size), uint32_t(r.offset)};
+                    rest.add(pcode::OpCode::IntAdd, stack, {stack, pcode::constant(uint32_t(pushed), uint8_t(r.size))});
+                }
+                out.push_back(rest);
+                break;
+            }
+            const uint32_t to = way->in[0].offset;
+            if (functions->contains(to) && !inlined.contains(to)) {  // whose return is this one's
+                rest.add(pcode::OpCode::Call, {}, {way->in[0]});
+                out.push_back(rest);
+                break;
+            }
+            out.push_back(rest);
+            at = to;
+        }
+        calling.erase(address);
+        return out;
+    }
+    void append(std::vector<pcode::Block>& out, const pcode::Block& meaning, std::set<uint32_t>& calling) const {
+        out.push_back(meaning);
+        const auto ops = meaning.ops();
+        if (ops.empty() || ops.back().code != pcode::OpCode::Call || !inlined.contains(ops.back().in[0].offset)) {
+            return;
+        }
+        out.back().remove_last();
+        std::ranges::move(straight(ops.back().in[0].offset, calling), std::back_inserter(out));
+    }
+    // A call that ends the function has a return behind it.
+    std::vector<pcode::Block> with_inlined(const pcode::Block& meaning, bool& is_one) const {
+        const auto ops = meaning.ops();
+        const auto call = std::ranges::find_if(ops, [this](const pcode::Op& op) {
+            return op.code == pcode::OpCode::Call && op.in[0].offset != within && inlined.contains(op.in[0].offset);
+        });
+        const bool skips = std::ranges::contains(ops, pcode::OpCode::CBranch, &pcode::Op::code);
+        if (call == ops.end() || skips) {
+            return {meaning};
+        }
+        is_one = true;
+        pcode::Block before = meaning;
+        while (before.ops().size() > size_t(call - ops.begin())) {
+            before.remove_last();
+        }
+        std::vector<pcode::Block> out{before};
+        std::set<uint32_t> calling{within};
+        std::ranges::move(straight(call->in[0].offset, calling), std::back_inserter(out));
+        if (call + 1 != ops.end()) {
+            out.emplace_back().add(pcode::OpCode::Return, {}, {pcode::constant(0, 1)});
+        }
+        return out;
+    }
     int32_t pushed_by_call(const pcode::Block& meaning) const {
         size_t convention = 0;
         for (const pcode::Op& op : meaning.ops()) {
@@ -1493,9 +1596,10 @@ void add_code(const Code& code, const Jumps& tails, std::set<Reference>& referen
             out.code.push_back({at, at + length - 1});
         }
     }
-    // The decompiler makes a call of what the same code jumps to a jump too: only the instructions still have it.
+    // The decompiler makes a call of what the same code jumps to a jump too, and does not know of one that was inline:
+    // only the instructions still have it.
     for (const auto& [at, instruction] : code) {
-        if (instruction.calls_to && std::ranges::contains(out.jumps, *instruction.calls_to)) {
+        if (instruction.calls_to && (instruction.inlined || std::ranges::contains(out.jumps, *instruction.calls_to))) {
             references.insert({.kind = Reference::Kind::Call, .from = at, .to = *instruction.calls_to});
         }
     }
@@ -1853,7 +1957,16 @@ ghidra::Varnode* Decompiler::Impl::find(ghidra::Funcdata& f, const Place& p) {
     const ghidra::Address where(machine.getSpaceByName(p.space), p.offset);
     if (!p.at) {
         const auto first = f.beginLoc(p.size, where);
-        return first != f.endLoc(p.size, where) && !(*first)->isFree() ? *first : nullptr;
+        if (first != f.endLoc(p.size, where) && !(*first)->isFree()) {
+            return *first;
+        }
+        // The code has an array or a struct in parts, or only its address: any use of the variable that is there.
+        const ghidra::SymbolEntry* const entry = f.getScopeLocal()->findAddr(where, ghidra::Address());
+        if (entry == nullptr || entry->getSize() != p.size) {
+            return nullptr;
+        }
+        const auto use = std::find_if(f.beginLoc(), f.endLoc(), [&](ghidra::Varnode* v) { return symbol_of(v) == entry->getSymbol(); });
+        return use != f.endLoc() ? *use : nullptr;
     }
     // what the function starts with is set, to Ghidra, just before its first instruction
     return at(*p.at) == f.getAddress() + -1 ? f.findVarnodeInput(p.size, where) : f.findVarnodeWritten(p.size, where, at(*p.at));
@@ -2022,6 +2135,10 @@ void Decompiler::declare_function(uint32_t address, const std::string& name, con
             return;
         }
         std::string text = prototype;
+        if (constexpr std::string_view kInline = "inline "; text.starts_with(kInline)) {
+            text.erase(0, kInline.size());
+            impl_->machine.translator().inlined.insert(address);
+        }
         if (text.find(';') == std::string::npos) {
             text += ';';
         }

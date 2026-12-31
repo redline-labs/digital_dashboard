@@ -62,7 +62,11 @@ constexpr uint32_t kRunsOn = 0xC0'1210;   // likewise; it ends with a call that 
 constexpr uint32_t kInto = 0xC0'1214;     // likewise, and right behind that
 constexpr uint32_t kUpper = 0xC0'1220;    // by the next, and calls the one between
 constexpr uint32_t kUppermost = 0xC0'1230;  // by nothing that is known
+constexpr uint32_t kShared = 0xC0'1240;     // by the next, and ends in the one that calls itself
+constexpr uint32_t kShares = 0xC0'1250;     // by nothing that is known
 const std::map<uint32_t, std::vector<uint16_t>> kCode{
+    {kShared, {0xC0FA, 0x10D0}},          // JMPS ring
+    {kShares, {0xC0DA, 0x1240, 0x00DB}},  // CALLS shared; RETS
     {kStops, {0x022D, 0xC0DA, 0x11F0, 0xFF0D}},  // JMPR cc_Z, +2; CALLS fails; JMPR to itself
     {kFails, {0xC0DA, 0x11E0, 0x00DB}},          // CALLS stops; RETS
     {kChecks, {0xC0DA, 0x11F0}},                 // CALLS fails
@@ -547,6 +551,20 @@ TEST(a_local_variable_that_is_not_there_is_reported_and_kept) {
     CHECK_EQ(s("function", {{"at", "C01020"}})["not_found"].size(), 1U);
     const json problems = s("worklist", {{"what", "problems"}});
     CHECK_EQ(problems["items"][0]["at"], "C01020");
+}
+
+TEST(an_inline_function_is_still_one) {
+    Fixture s;
+    // The answer to the first change already knows that the ring, which branches, is a function and not more of this one.
+    const json done = s.annotate({{{"kind", "function"}, {"at", "C010D0"}, {"name", "ring"}},
+                                  {{"kind", "function"}, {"at", "C01240"}, {"name", "shared"}, {"prototype", "inline void shared(void)"}},
+                                  {{"kind", "function"}, {"at", "C01250"}, {"name", "shares"}},
+                                  {{"kind", "local"}, {"function", "C01250"}, {"at", "register:C@C01252:2"}, {"name", "ghost"}}});
+    CHECK_EQ(done["not_found"].size(), 1U);
+    const json f = s("function", {{"at", "shares"}});
+    says(f["c"], "ring(");
+    silent(f["c"], "shared(");
+    CHECK_EQ(s("function", {{"at", "shared"}})["called_by"].size(), 1U);
 }
 
 TEST(comments_types_and_what_is_volatile) {

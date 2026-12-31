@@ -42,6 +42,7 @@ struct Fetched {
     bool calls = false;
     bool calls_a_pointer = false;
     std::optional<uint32_t> calls_to;
+    bool inlined = false;                // that function's code stands here
     std::vector<uint32_t> jumps;         // where it can go, if that is not through a pointer
     bool goes_on = true;                 // to the next instruction
     bool unknown = false;                // what it does is not described

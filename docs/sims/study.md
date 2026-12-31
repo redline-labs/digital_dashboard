@@ -114,6 +114,14 @@ part of the caller. There is nothing to annotate for that.
 A prototype can start with the name of a calling convention, where a compiler's
 run-time library has its own: `library float subtract(float a, float b)`.
 
+A linker that saves space can take code that several functions share out of them and
+have it once, as a routine that works on the stack of whichever calls it. The C of
+those functions is then wrong in ways that do not show: a loop whose counter only the
+routine changes seems not to count. Say `inline void next_channel(void)` of the routine,
+and its code stands in place of each call. It has to have one way through it, though it
+may call others. If it branches, every function that calls it has that as its error in
+`problems`.
+
 ## What the simulator saw
 
 Code does not say which of its functions ever run, nor where a pointer goes. The

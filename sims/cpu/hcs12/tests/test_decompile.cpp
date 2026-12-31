@@ -20,6 +20,7 @@ namespace {
 constexpr uint16_t kBase = 0x8000;  // of the image
 constexpr uint16_t kAt = 0x8000;
 constexpr uint16_t kOther = 0x9000;
+constexpr uint16_t kThird = 0xA000;
 constexpr std::array<decompile::Range, 1> kIo{{{0x0000, 0x03FF}}};
 constexpr std::array<decompile::ChipRegister, 2> kNamed{{{"PORTA", 0x00, 1}, {"TC0", 0x50, 2}}};
 constexpr decompile::Language kLanguage = codewarrior_language("test", {kIo, kNamed, {0x0400, 0xFFFF}});
@@ -265,6 +266,102 @@ TEST(a_structure_through_a_pointer) {
         d.declare_function(kAt, "f", "uint8_t f(thing_t *p)");
     });
     says(c, "returnp->b;");
+}
+
+// The code has an array a byte at a time: no value is as long as all of it.
+TEST(an_array_on_the_stack_by_its_place) {
+    const Code code{
+        0x1B, 0x9C,        // LEAS -4,SP
+        0x6B, 0x80,        // STAB 0,SP
+        0x6B, 0x83,        // STAB 3,SP
+        0xB7, 0x74,        // TFR SP,D
+        0x16, 0x90, 0x00,  // JSR kOther
+        0x1B, 0x84, 0x3D,  // LEAS 4,SP; RTS
+    };
+    const auto with_local = [&code](const std::string& place, const std::string& name, const std::string& type) {
+        return function_of({{kAt, code}}, [&](decompile::Decompiler& d) {
+            d.declare_function(kAt, "f", "void f(uint8_t a)");
+            d.declare_function(kOther, "g", "void g(uint8_t *p)");
+            d.name_local(kAt, place, name, type);
+        });
+    };
+    const decompile::Function typed = with_local("stack:FFFC:4", "frame", "uint8_t[4]");
+    CHECK(typed.not_found.empty());
+    says(typed.c, "uint8_tframe[4];");
+    says(typed.c, "frame[3]=a;");
+    says(typed.c, "g(frame);");
+
+    const decompile::Function shown = with_local("stack:FFFE:1", "nobody", "");
+    CHECK_EQ(shown.not_found.size(), 1U);
+    const auto local = std::ranges::find_if(shown.locals, [](const auto& l) { return l.place.starts_with("stack:FFFC:"); });
+    CHECK(local != shown.locals.end());
+    const decompile::Function named = with_local(local->place, "frame", "");
+    CHECK(named.not_found.empty());
+    says(named.c, "g(frame);");
+}
+
+// What a linker takes out of functions to have it once works on the frame of whichever calls it.
+const Code kNextOfTheCallers{0xEE, 0x82, 0x08, 0x6E, 0x82, 0x3D};  // LDX 2,SP; INX; STX 2,SP; RTS
+Declare in_place(const std::string& prototype) {
+    return [prototype](decompile::Decompiler& d) {
+        d.declare_function(kAt, "f", "int16_t f(int16_t a)");
+        d.declare_function(kOther, "part", prototype);
+        d.declare_function(kThird, "g", "void g(void)");
+    };
+}
+const Code kCallsTwice{
+    0x3B,                                // PSHD
+    0x16, 0x90, 0x00, 0x16, 0x90, 0x00,  // JSR kOther; JSR kOther
+    0x3A, 0x3D,                          // PULD; RTS
+};
+
+TEST(a_function_that_is_inline) {
+    const Parts parts{{kAt, kCallsTwice}, {kOther, kNextOfTheCallers}};
+    const decompile::Function f = function_of(parts, in_place("inline void part(void)"));
+    says(f.c, "returna+2;");
+    does_not_say(f.c, "part");
+    // it is still a call, to whoever asks what calls what, and its code is its own
+    CHECK(std::ranges::contains(f.references, decompile::Reference{decompile::Reference::Kind::Call, kAt + 1, kOther}));
+    CHECK(std::ranges::contains(f.references, decompile::Reference{decompile::Reference::Kind::Call, kAt + 4, kOther}));
+    CHECK_EQ(f.code.size(), 1U);
+    CHECK_EQ(f.code.front().last, uint32_t(kAt + kCallsTwice.size() - 1));
+    // not said to be, it is a call
+    says(function_of(parts, in_place("void part(void)")).c, "part();part();");
+}
+
+TEST(an_inline_function_that_calls) {
+    // JSR kThird before, or JMP kThird instead of its RTS; a caller that ends with JMP kOther
+    const Code calls{0x16, 0xA0, 0x00, 0xEE, 0x82, 0x08, 0x6E, 0x82, 0x3D};
+    const Code goes_on{0xEE, 0x82, 0x08, 0x6E, 0x82, 0x06, 0xA0, 0x00};
+    for (const Code& part : {calls, goes_on}) {
+        const std::string c = function_of({{kAt, kCallsTwice}, {kOther, part}, {kThird, {0x3D}}}, [](decompile::Decompiler& d) {
+            in_place("inline void part(void)")(d);
+            d.expect_functions(std::make_shared<std::set<uint32_t>>(std::set<uint32_t>{kAt, kOther, kThird}));
+        }).c;
+        says(c, "g();g();");
+        says(c, "returna+2;");
+    }
+    const std::string c = function_of({{kAt, {0x06, 0x90, 0x00}}, {kOther, {0x7B, 0x04, 0x00, 0x3D}}}, [](decompile::Decompiler& d) {
+        d.declare_function(kAt, "f", "void f(uint8_t a)");
+        d.declare_function(kOther, "part", "inline void part(void)");
+        d.expect_functions(std::make_shared<std::set<uint32_t>>(std::set<uint32_t>{kAt, kOther}));
+    }).c;
+    says(c, "=a;return;");
+    does_not_say(c, "part");
+}
+
+TEST(what_cannot_be_inline) {
+    const auto refused = [](const Code& part) -> std::string {
+        try {
+            function_of({{kAt, kCallsTwice}, {kOther, part}}, in_place("inline void part(void)"));
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+        return "";
+    };
+    says(refused({0x27, 0x01, 0x08, 0x3D}), "9000cannotbeinline:at9000itbranches");  // BEQ past an INX
+    says(refused({0x20, 0xFE}), "goesround");                                        // BRA itself
+    says(refused({0x16, 0x90, 0x00, 0x3D}), "callsitself");                          // JSR kOther
 }
 
 TEST(registers_of_the_chip) {
