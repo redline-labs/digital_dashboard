@@ -547,12 +547,13 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     a JIT each for x86-64 and AArch64),
                     armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU), avr
                     (8-bit AVR; its JIT is x86-64 only), c166 (C166S V2;
-                    likewise). Each has its half of the debugger in target.h;
+                    likewise), hcs12 (CPU12; likewise). Each has its half of the debugger in target.h;
                     a board adds only its own names
   soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
-                    atmega32c1, xc2300d (XC2331D)
+                    atmega32c1, xc2300d (XC2331D), mc9s12p (MC9S12P32)
   peripherals/      on-die or soft IP more than one SoC carries: flexcan
-                    (FlexCAN2; a part is a constexpr Variant), ns16550
+                    (FlexCAN2; a part is a constexpr Variant), ns16550, mscan
+                    (what every MSCAN shares; each SoC has its own device)
   decompile/        C from a core's code: Ghidra's decompiler (vendored,
                     its bugs patched, no SLEIGH), fed P-code and constexpr
                     tables by the core
@@ -582,6 +583,9 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
     blackbox/       a Turbosmart Black Box wastegate controller (on
                     soc/xc2300d), sim serve|run|study blackbox --
                     docs/sims/blackbox.md
+    racegrade_tc8/  a RaceGrade TC8 thermocouple amplifier (on
+                    soc/mc9s12p), sim serve|run|study racegrade_tc8 --
+                    docs/sims/racegrade_tc8.md
   app/              `sim`, the one executable: sim serve|run BOARD, one board
                     per process; its table of boards is boards.h
   tools/            check_layers.py (the boards' include direction, by hand)

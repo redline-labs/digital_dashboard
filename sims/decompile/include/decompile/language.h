@@ -45,6 +45,9 @@ struct RegisterPair {
 // Where a function takes its arguments and leaves its result, and what it may change.
 struct Convention {
     std::string_view name;  // as a prototype gives it: "library float f(float a)"
+    // The places below are given out from the last argument to the first: the compiler pushed them as they came, and kept
+    // the last in a register.
+    bool from_the_last = false;
     std::span<const std::string_view> arguments;
     std::span<const RegisterPair> long_arguments;
     // Of a float and of a double, if there are registers for those alone: one of the latter may be two of the former.

@@ -15,14 +15,15 @@ line too.
 
 The C comes from Ghidra's decompiler, built in with one bug fixed. What the
 instructions mean comes from the simulator's own definitions ([c166](c166.html),
-[avr](avr.html), [hc08](hc08.html), [e200](e200.html), [armv7](armv7.html)), so
+[avr](avr.html), [hc08](hc08.html), [hcs12](hcs12.html), [e200](e200.html),
+[armv7](armv7.html)), so
 there is no Ghidra processor module, no SLEIGH and no project. Nothing runs
 here, but what the firmware did in the board's simulator can be [recorded and
 shown beside it](#what-the-simulator-saw).
 
 Every board has it: [blackbox](blackbox.html), whose examples are used here,
-[grayhill3k](grayhill3k.html), [m150](m150.html), [pdm32](pdm32.html) and
-[bd992](bd992.html).
+[grayhill3k](grayhill3k.html), [m150](m150.html), [pdm32](pdm32.html),
+[racegrade_tc8](racegrade_tc8.html) and [bd992](bd992.html).
 
 ## Running it
 
@@ -138,11 +139,11 @@ Record one thing at a time. `only_in` then leads straight to the code behind a
 message, an input or a fault. What never ran is not dead: nobody has done what it
 is for.
 
-Only the Black Box can be recorded for this so far. The cores of the keypad, the
+The Black Box and the TC8 can be recorded for this. The cores of the keypad, the
 M150 and the PDM32 have no recorder, and what the BD992's `sim_profile` saves is
 [another format](index.html), for disassemblers.
 
-Variables on the compiler's own stack are not recorded. Recordings are kept beside
+Variables on the stack are not recorded. Recordings are kept beside
 the annotations, in `BOARD-HASH.runs`; they can be made again, so there is no undo.
 One of another firmware is refused.
 
@@ -237,6 +238,11 @@ On an HC08, page zero has the chip's registers and the compiler's own scratch
 places. A small constant there is more likely a number, so no table is looked for
 below 100h.
 
+On an HCS12 the last argument is in a register and the others are on the stack in
+front of it; a prototype has them in the order of the source. Calls of the
+library's long comparisons, shifts and `switch` show as those
+([hcs12](hcs12.html#the-decompilers-half)).
+
 Functions are found from the vector table, from calls, and from the annotations. One
 that is only called through a pointer has to be annotated to be seen, or recorded
 while it is called.
@@ -277,5 +283,6 @@ Where a function reaches an instruction that is not described, the C says
 | `sim_study_test_findings` | The kept file as written and read, and that a damaged one or another build's is ignored. |
 | `c166_test_decompile` | The decompiler with types, prototypes, conventions, expected parameters, registers a call leaves alone and known page pointers applied. |
 | `avr_test_decompile` | The same over the AVR and avr-gcc's convention, and tables by their names. |
+| `hcs12_test_decompile` | The same over the CPU12 and CodeWarrior's convention, its library's routines, and `switch` tables. |
 | `e200_test_decompile` | The same over the e200 and the embedded PowerPC convention, structs that point to each other, jumps to functions, and handlers found from the vectors. |
 | `tests/test_re_tools.py` in `tools/mcp_dashboard` | The MCP tools on a real firmware, where one is present, and both boards debugged by their C. |

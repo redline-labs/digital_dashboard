@@ -1,6 +1,5 @@
 #include "c166/target.h"
 
-#include <fstream>
 #include <utility>
 
 #include "c166/cpu.h"
@@ -66,9 +65,8 @@ std::string firmware_hash(const Core& core) {
 }
 
 Target::Target(Machine& machine, common::Symbols symbols, std::string board)
-    : CoreTarget(machine, kRegisters, std::move(symbols)),
-      board_(std::move(board)),
-      firmware_(firmware_hash(machine.core())) {
+    : RecordingTarget(machine, kRegisters, std::move(symbols),
+                      {.board = std::move(board), .firmware = firmware_hash(machine.core())}) {
 }
 
 uint64_t Target::pc() const {
@@ -136,43 +134,6 @@ std::vector<uint64_t> Target::return_addresses() {
         }
     }
     return out;
-}
-
-bool Target::set_profiling(bool on) {
-    if (on && !recorder_) {
-        recorder_ = std::make_unique<Recorder>();
-    }
-    m_.record(on ? recorder_.get() : nullptr);
-    return true;
-}
-void Target::clear_profile() {
-    if (recorder_) {
-        recorder_->clear();
-    }
-}
-nlohmann::json Target::profile_status() const {
-    const Recorder* const r = recorder_.get();
-    return {{"recording", m_.recorder() != nullptr},
-            {"instructions", r != nullptr ? r->instructions() : 0},
-            {"branches", r != nullptr ? r->branches() : 0},
-            {"accesses", r != nullptr ? r->accesses() : 0}};
-}
-bool Target::write_profile(const std::string& path, std::string& error) const {
-    if (!recorder_) {
-        error = "nothing was recorded";
-        return false;
-    }
-    common::Profile profile = recorder_->profile();
-    profile.board = board_;
-    profile.firmware = firmware_;
-    std::ofstream out(path, std::ios::binary);
-    out << common::to_text(profile);
-    out.close();
-    if (!out) {
-        error = "cannot write " + path;
-        return false;
-    }
-    return true;
 }
 
 }  // namespace sim::c166

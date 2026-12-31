@@ -172,7 +172,7 @@ class Decompiler {
     void declare_data(uint32_t address, const std::string& name, const std::string& type);
     // Its size in bytes, for a type as declare_data takes it.
     uint32_t size_of(const std::string& type);
-    // Names in it are as this takes them. One it could not take is given as the "undefined" of its size.
+    // Names in it are as this takes them. One it could not take is given as so many "undefined" bytes.
     Type describe(const std::string& type);
     // Interrupts or the hardware change it. Before the data there is declared.
     void declare_volatile(Range range);

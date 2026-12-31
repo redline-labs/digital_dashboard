@@ -48,8 +48,12 @@ add_library(sim_common_debug_test INTERFACE)
 target_include_directories(sim_common_debug_test INTERFACE tests)
 target_link_libraries(sim_common_debug_test INTERFACE sim_common_debug mctest)
 
-# What a firmware did while it was watched, as text: from any core's recorder to `sim study`.
-add_library(sim_common_profile STATIC src/profile.cpp)
+# What a firmware did while it was watched: what every core's recorder is made of, and the text that goes from there to
+# `sim study`.
+add_library(sim_common_profile STATIC
+    src/profile.cpp
+    src/recorder.cpp
+)
 target_link_libraries(sim_common_profile PUBLIC sim_common)
 
 add_executable(sim_common_test_profile tests/test_profile.cpp)

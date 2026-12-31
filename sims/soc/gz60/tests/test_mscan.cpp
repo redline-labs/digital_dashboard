@@ -136,21 +136,6 @@ TEST(mscan_sleep_and_wakeup_on_bus_activity) {
     CHECK((b.soc.m.irq_lines() & (1u << irq::kMscanWakeup)) == 0);
 }
 
-TEST(mscan_id_encoding_round_trips) {
-    for (const bool ext : {false, true}) {
-        CanFrame f;
-        f.isExtended = ext;
-        f.id = ext ? 0x1ABCDEF5 : 0x5A5;
-        f.isRTR = true;
-        const auto idr = Mscan::encode_id(f);
-        CanFrame g;
-        Mscan::decode_id(idr.data(), g);
-        CHECK_EQ(g.id, f.id);
-        CHECK(g.isExtended == ext);
-        CHECK(g.isRTR);
-    }
-}
-
 TEST(mscan_takes_classic_frames_only) {
     // The bus between simulated nodes carries the tree's frame type, which can be CAN FD; to a classic controller an
     // FD frame is a form error, never data in a buffer.

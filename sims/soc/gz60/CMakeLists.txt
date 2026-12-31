@@ -16,7 +16,7 @@ add_library(gz60 STATIC
     src/timebase.cpp
 )
 target_include_directories(gz60 PUBLIC include)
-target_link_libraries(gz60 PUBLIC hc08 can)
+target_link_libraries(gz60 PUBLIC hc08 can sim_mscan)
 
 # The modules register by register, and MSCAN's acceptance filter, buffers and
 # frame timing against a bus.

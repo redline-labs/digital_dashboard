@@ -94,21 +94,25 @@ class Schedule {
     }
 
     // Syncs every device due at `t`, in repeated passes: a device synced may make another due (the stimulus sets an
-    // input the ADC samples).
-    void sync_due(uint64_t t) {
+    // input the ADC samples). Returns earliest() as it is then, which the last pass has just found.
+    uint64_t sync_due(uint64_t t) {
         for (int pass = 0; pass < kMaxPasses; pass++) {
             bool any = false;
+            uint64_t next = kNever;
             for (Timed* device : order_) {
-                if (device->next_event() <= t) {
+                const uint64_t event = device->next_event();
+                if (event <= t) {
                     device->sync(t);
                     any = true;
                 }
+                next = std::min(next, event);
             }
             if (!any) {
-                return;
+                return next;
             }
         }
         SPDLOG_WARN("devices still due after {} passes at t={}", kMaxPasses, t);
+        return earliest();
     }
 
     const std::vector<Timed*>& order() const {

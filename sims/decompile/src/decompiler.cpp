@@ -310,6 +310,40 @@ struct ReachVarnode {
 template struct ReachVarnode<&ghidra::Varnode::setFlags>;
 void set_flags(ghidra::Varnode& v, ghidra::uint4 flags);
 
+template <auto kInput>
+struct ReachInput {
+    friend ghidra::ParamList*& input_of(ghidra::ProtoModel& model) { return model.*kInput; }
+};
+template struct ReachInput<&ghidra::ProtoModel::input>;
+ghidra::ParamList*& input_of(ghidra::ProtoModel& model);
+
+template <auto kTrials>
+struct ReachTrials {
+    friend std::vector<ghidra::ParamTrial>& trials_of(ghidra::ParamActive& active) { return active.*kTrials; }
+};
+template struct ReachTrials<&ghidra::ParamActive::trial>;
+std::vector<ghidra::ParamTrial>& trials_of(ghidra::ParamActive& active);
+
+// Convention::from_the_last. Of a function without a prototype the arguments that were found are in the same order as with
+// one, so that what the C shows can be made into it.
+class FromTheLast : public ghidra::ParamListStandard {
+   public:
+    explicit FromTheLast(const ghidra::ParamListStandard& list) : ParamListStandard(list) {}
+    void assignMap(const ghidra::PrototypePieces& prototype, ghidra::TypeFactory& types,
+                   std::vector<ghidra::ParameterPieces>& result) const override {
+        ghidra::PrototypePieces backwards = prototype;
+        std::ranges::reverse(backwards.intypes);
+        ParamListStandard::assignMap(backwards, types, result);
+        // (before them are the result and, for one too large for registers, the pointer to where it goes)
+        std::reverse(result.end() - std::ptrdiff_t(prototype.intypes.size()), result.end());
+    }
+    void fillinMap(ghidra::ParamActive* active) const override {
+        ParamListStandard::fillinMap(active);  // (which sorts them each time)
+        std::ranges::reverse(trials_of(*active));
+    }
+    ghidra::ParamList* clone() const override { return new FromTheLast(*this); }
+};
+
 class Image : public ghidra::LoadImage {
    public:
     explicit Image(const Program& program) : LoadImage("program"), program_(program) {}
@@ -1483,6 +1517,12 @@ struct Decompiler::Impl {
         machine.setPrintLanguage("c-language");
         for (const auto& [name, model] : machine.protoModels) {
             sort_effects(effects_of(*model));
+            if (std::ranges::any_of(program.language().conventions,
+                                    [&](const Convention& c) { return c.name == name && c.from_the_last; })) {
+                ghidra::ParamList*& input = input_of(*model);
+                const std::unique_ptr<ghidra::ParamList> forwards(input);
+                input = new FromTheLast(dynamic_cast<const ghidra::ParamListStandard&>(*forwards));  // (the model's)
+            }
         }
         auto recorder = std::make_unique<LineRecorder>();
         lines = recorder.get();
@@ -1527,7 +1567,10 @@ struct Decompiler::Impl {
             readable = type(text.str()) == &t;
         } catch (const ghidra::LowlevelError&) {
         }
-        return readable ? text.str() : "undefined" + std::to_string(t.getSize());
+        const auto size = unsigned(t.getSize());
+        return readable                              ? text.str()
+               : std::has_single_bit(size) && size <= 8 ? "undefined" + std::to_string(size)
+                                                     : "undefined1[" + std::to_string(size) + "]";
     }
 
     ghidra::Varnode* find(ghidra::Funcdata& f, const Place& p);

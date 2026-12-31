@@ -15,11 +15,12 @@
 #include "grayhill3k/verbs.h"
 #include "m150/verbs.h"
 #include "pdm32/verbs.h"
+#include "racegrade_tc8/verbs.h"
 
 namespace sim::app {
 
-inline constexpr std::array<const common::BoardSpec*, 5> kBoards{&pdm32::kSpec, &m150::kSpec, &grayhill3k::kSpec,
-                                                                &bd992::kSpec, &blackbox::kSpec};
+inline constexpr std::array<const common::BoardSpec*, 6> kBoards{&pdm32::kSpec, &m150::kSpec, &grayhill3k::kSpec,
+                                                                &bd992::kSpec, &blackbox::kSpec, &racegrade_tc8::kSpec};
 
 template <size_t... N>
 constexpr auto concat(const std::array<cli::Verb, N>&... tables) {
@@ -30,7 +31,7 @@ constexpr auto concat(const std::array<cli::Verb, N>&... tables) {
 }
 
 inline constexpr auto kBoardVerbs = concat(pdm32::cli::kVerbs, m150::cli::kVerbs, grayhill3k::cli::kVerbs,
-                                           bd992::cli::kVerbs, blackbox::cli::kVerbs);
+                                           bd992::cli::kVerbs, blackbox::cli::kVerbs, racegrade_tc8::cli::kVerbs);
 
 // "serve pdm32" -> "serve", "pdm32"
 constexpr std::string_view verb_of(std::string_view row) {

@@ -4,6 +4,8 @@
 // priority, sleep with wake-up on bus activity, and the four interrupt sources. Error counters and error states are
 // not modelled (the bus here never errs): CRXERR/CTXERR read 0.
 //
+// The message buffer, the filters and the timing are common to every MSCAN (mscan/buffer.h).
+//
 // The controller is a CanNode on a wire CanBus (the same bus type as mk60e5's, so the two sims can share one later).
 // A transmission takes the frame's time on the wire at the programmed bit rate; the frame reaches the other nodes when
 // it completes. A frame from the bus is received at the moment it is sent (the sender has already spent its time).
@@ -52,10 +54,6 @@ class Mscan final : public hc08::Periph, public common::CanNode {
         return dropped_;
     }
 
-    // The MSCAN's IDR bytes for a frame, and back.
-    static std::array<uint8_t, 4> encode_id(const common::CanFrame& frame);
-    static void decode_id(const uint8_t* idr, common::CanFrame& frame);
-
     // CanNode
     bool receive(const common::CanFrame& frame, const common::CanNode& from, uint64_t now) override;
 
@@ -73,8 +71,9 @@ class Mscan final : public hc08::Periph, public common::CanNode {
     void wr(uint16_t offset, uint8_t value) override;
 
    private:
-    bool accepts(const common::CanFrame& frame, uint8_t& hit) const;
+    std::optional<uint8_t> accepts(const common::CanFrame& frame) const;
     void deliver_to_foreground(const common::CanFrame& frame, uint8_t hit);
+    common::CanFrame frame_in_buffer(int buffer) const;
     void start_next_transmission(uint64_t now);
     uint64_t frame_ticks(const common::CanFrame& frame) const;
     void update_irqs(uint64_t now);

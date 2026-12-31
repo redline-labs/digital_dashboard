@@ -7,6 +7,7 @@
 #include "hc08/machine.h"
 #include "gz60/clocks.h"
 #include "common/snapshot_io.h"
+#include "mscan/buffer.h"
 
 namespace sim::gz60 {
 
@@ -26,8 +27,6 @@ constexpr uint16_t kCidar = 0x10;
 constexpr uint16_t kCidmr = 0x14;
 constexpr uint16_t kRxBuffer = 0x40;
 constexpr uint16_t kTxBuffer[3] = {0x50, 0x60, 0x70};
-constexpr uint16_t kDlr = 0x0C;
-constexpr uint16_t kTbpr = 0x0D;
 
 // CMCR0
 constexpr uint8_t kSynch = 0x10;
@@ -69,91 +68,21 @@ bool Mscan::sleeping() const {
 uint32_t Mscan::bit_rate() const {
     // CLKSRC: CGMOUT (twice the bus clock) or CGMXCLK / 2. The PDM uses CGMOUT: 16 MHz, so 1 Mbit/s at CBTR0=$01.
     const uint64_t clock = (regs_[kCmcr1] & 0x01) ? 2 * (m ? m->bus_hz() : 8'000'000) : kCrystalHz / 2;
-    const uint32_t prescaler = (regs_[kCbtr0] & 0x3F) + 1;
-    const uint32_t tseg1 = (regs_[kCbtr1] & 0x0F) + 1;
-    const uint32_t tseg2 = ((regs_[kCbtr1] >> 4) & 0x07) + 1;
-    return uint32_t(clock / (uint64_t(prescaler) * (1 + tseg1 + tseg2)));
+    return mscan::bit_rate(clock, regs_[kCbtr0], regs_[kCbtr1]);
 }
 
 uint64_t Mscan::frame_ticks(const common::CanFrame& frame) const {
-    // SOF..EOF + intermission, without stuff bits: 47 bits + 8 per data byte (standard), 67 + 8n (extended)
-    const uint64_t bits = (frame.isExtended ? 67 : 47) + 8ull * common::classic_payload_bytes(frame);
     const uint32_t rate = std::max<uint32_t>(1, bit_rate());
-    return bits * m->cfg.tick_hz / rate;
+    return mscan::frame_bits(frame) * m->cfg.tick_hz / rate;
 }
 
-std::array<uint8_t, 4> Mscan::encode_id(const common::CanFrame& frame) {
-    std::array<uint8_t, 4> idr{};
-    if (frame.isExtended) {
-        const uint32_t id = frame.id & 0x1FFFFFFF;
-        idr[0] = uint8_t(id >> 21);
-        idr[1] = uint8_t(((id >> 13) & 0xE0) | 0x18 | ((id >> 15) & 0x07));
-        idr[2] = uint8_t(id >> 7);
-        idr[3] = uint8_t(((id & 0x7F) << 1) | (frame.isRTR ? 1 : 0));
-    } else {
-        const uint32_t id = frame.id & 0x7FF;
-        idr[0] = uint8_t(id >> 3);
-        idr[1] = uint8_t(((id & 7) << 5) | (frame.isRTR ? 0x10 : 0));
-    }
-    return idr;
-}
-
-void Mscan::decode_id(const uint8_t* idr, common::CanFrame& frame) {
-    frame.isExtended = (idr[1] & 0x08) != 0;
-    if (frame.isExtended) {
-        frame.id = (uint32_t(idr[0]) << 21) | (uint32_t(idr[1] & 0xE0) << 13) | (uint32_t(idr[1] & 0x07) << 15) |
-                   (uint32_t(idr[2]) << 7) | (uint32_t(idr[3]) >> 1);
-        frame.isRTR = (idr[3] & 1) != 0;
-    } else {
-        frame.id = (uint32_t(idr[0]) << 3) | (idr[1] >> 5);
-        frame.isRTR = (idr[1] & 0x10) != 0;
-    }
-}
-
-bool Mscan::accepts(const common::CanFrame& frame, uint8_t& hit) const {
-    const std::array<uint8_t, 4> idr = encode_id(frame);
-    const uint8_t* ar = &regs_[kCidar];
-    const uint8_t* mr = &regs_[kCidmr];
-    const auto match = [&](size_t filter_byte, size_t id_byte) {
-        return ((idr[id_byte] ^ ar[filter_byte]) & ~mr[filter_byte]) == 0;
-    };
-
-    switch ((regs_[kCidac] >> 4) & 3) {
-        case 0: {  // one 32-bit filter (a standard frame compares IDR0/IDR1)
-            hit = 0;
-            const bool high = match(0, 0) && match(1, 1);
-            return frame.isExtended ? high && match(2, 2) && match(3, 3) : high;
-        }
-        case 1:  // two 16-bit filters
-            for (size_t f = 0; f < 2; f++) {
-                if (match(2 * f, 0) && match(2 * f + 1, 1)) {
-                    hit = uint8_t(f);
-                    return true;
-                }
-            }
-            return false;
-        case 2:  // four 8-bit filters on IDR0
-            for (size_t f = 0; f < 4; f++) {
-                if (match(f, 0)) {
-                    hit = uint8_t(f);
-                    return true;
-                }
-            }
-            return false;
-        default:  // closed
-            return false;
-    }
+std::optional<uint8_t> Mscan::accepts(const common::CanFrame& frame) const {
+    return mscan::filter_hit(frame, mscan::FilterMode((regs_[kCidac] >> 4) & 3), std::span(regs_).subspan(kCidar, 4),
+                             std::span(regs_).subspan(kCidmr, 4));
 }
 
 void Mscan::deliver_to_foreground(const common::CanFrame& frame, uint8_t hit) {
-    const std::array<uint8_t, 4> idr = encode_id(frame);
-    for (size_t k = 0; k < 4; k++) {
-        regs_[kRxBuffer + k] = idr[k];
-    }
-    for (size_t k = 0; k < 8; k++) {
-        regs_[kRxBuffer + 4 + k] = frame.data[k];
-    }
-    regs_[kRxBuffer + kDlr] = std::min<uint8_t>(frame.len, 8);
+    mscan::put_frame(std::span(regs_).subspan<kRxBuffer, mscan::kBufferBytes>(), frame);
     regs_[kCidac] = uint8_t((regs_[kCidac] & 0xFC) | (hit & 3));
     regs_[kCrflg] = uint8_t(regs_[kCrflg] | kRxf);
 }
@@ -180,16 +109,16 @@ bool Mscan::receive(const common::CanFrame& frame, const common::CanNode& from, 
         return false;
     }
 
-    uint8_t hit = 0;
-    if (!accepts(frame, hit)) {
+    const std::optional<uint8_t> hit = accepts(frame);
+    if (!hit) {
         return false;
     }
 
     received_++;
     if (!(regs_[kCrflg] & kRxf)) {
-        deliver_to_foreground(frame, hit);
+        deliver_to_foreground(frame, *hit);
     } else if (!background_) {
-        background_ = std::make_pair(frame, hit);
+        background_ = std::make_pair(frame, *hit);
     } else {
         regs_[kCrflg] = uint8_t(regs_[kCrflg] | kOvrif);
         dropped_++;
@@ -203,22 +132,13 @@ void Mscan::start_next_transmission(uint64_t now) {
         return;
     }
 
-    // the queued buffer with the lowest local priority value; ties to the lowest buffer
-    int best = -1;
-    for (int b = 0; b < 3; b++) {
-        if (!(queued_ & (1 << b))) {
-            continue;
-        }
-        if (best < 0 || regs_[kTxBuffer[b] + kTbpr] < regs_[kTxBuffer[best] + kTbpr]) {
-            best = b;
-        }
-    }
+    const auto priority = [&](size_t b) { return regs_[kTxBuffer[b] + mscan::kTbpr]; };
+    tx_buffer_ = mscan::next_to_send(queued_, {priority(0), priority(1), priority(2)});
+    tx_done_ = now + frame_ticks(frame_in_buffer(tx_buffer_));
+}
 
-    common::CanFrame frame;
-    decode_id(&regs_[kTxBuffer[best]], frame);
-    frame.len = std::min<uint8_t>(regs_[kTxBuffer[best] + kDlr] & 0x0F, 8);
-    tx_buffer_ = best;
-    tx_done_ = now + frame_ticks(frame);
+common::CanFrame Mscan::frame_in_buffer(int buffer) const {
+    return mscan::frame_in(std::span<const uint8_t, mscan::kBufferBytes>(&regs_[kTxBuffer[buffer]], mscan::kBufferBytes));
 }
 
 uint64_t Mscan::next_event() const {
@@ -229,12 +149,7 @@ void Mscan::sync(uint64_t now) {
     while (tx_buffer_ >= 0 && now >= tx_done_) {
         const int b = tx_buffer_;
         const uint64_t done = tx_done_;
-        common::CanFrame frame;
-        decode_id(&regs_[kTxBuffer[b]], frame);
-        frame.len = std::min<uint8_t>(regs_[kTxBuffer[b] + kDlr] & 0x0F, 8);
-        for (size_t k = 0; k < 8; k++) {
-            frame.data[k] = regs_[kTxBuffer[b] + 4 + k];
-        }
+        const common::CanFrame frame = frame_in_buffer(b);
 
         tx_buffer_ = -1;
         tx_done_ = kNever;

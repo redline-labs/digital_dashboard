@@ -151,6 +151,11 @@ which says where the chip's registers and its RAM are. If its pointers are near,
 the core's `Target` overrides `data_address()` and `pointed_to()`; without them
 the debugger reads another memory and shows a plausible wrong value.
 
+For `run --profile`, which `sim study` shows beside the C, a core derives its
+recorder from `common::Recorder` and its target from `common::RecordingTarget`
+(`hcs12/recorder.h`). A run that is recorded has to end as one that is not, which
+its `engine_diff` checks.
+
 Its half of the debugger is `target.h`: a class derived from
 `common::CoreTarget`, given a constexpr `CoreInfo` and a table of registers. The
 machine has to meet the `DebuggedMachine` concept, so a missing member is a
