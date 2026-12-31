@@ -107,7 +107,7 @@ struct Language {
     std::string_view system_stack;    // where it saves registers, if that is another; else empty
     std::string_view return_address;
 
-    // the calling conventions; the first is that of a function of which nothing is said
+    // the calling conventions; the first is that of a function of which nothing is said (Program::convention_of)
     std::span<const Convention> conventions;
 };
 

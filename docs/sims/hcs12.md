@@ -81,8 +81,21 @@ works on its caller's stack frame. The decompiler does not see through that: in
 such a function `in_stack_` variables appear, or a loop seems endless because its
 counter is changed in the routine.
 
-The fuzzy logic instructions, `CALL` and `RTC` have no P-code. No firmware that
-uses them has been studied.
+A function that ends in `RTC` is a far one, and its C says `__far`. Its caller's
+page is on the stack below its arguments. A prototype need not say so: the
+decompiler goes by the code.
+
+Addresses are 16 bits, so a banked program can be studied only as far as the one
+page that the image shows. These calls have no P-code, and the decompiler warns
+and stops there instead of guessing:
+
+- a `CALL` to a page that the image does not have;
+- a `CALL` whose address or page is computed or in memory;
+- a call that does not match its function: `CALL` to one that ends in `RTS`, or
+  `JSR` to one that ends in `RTC`.
+
+No firmware that uses `CALL` has been studied: this has been tried only on code
+written for the tests. The fuzzy logic instructions have no P-code either.
 
 Differences from the part: the fuzzy logic instructions cannot be interrupted, and
 run to their end; `STOP` leaves the clocks running, as `WAI` does; `BGND` does

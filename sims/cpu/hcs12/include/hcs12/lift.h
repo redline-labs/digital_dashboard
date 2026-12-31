@@ -9,7 +9,8 @@
 // The return address is the register `retaddr`. A call moves SP by its size, for that is where the arguments behind it are
 // counted from, and has the caller's SP back when it returns.
 //
-// The fuzzy logic and the paged calls, CALL and RTC, have no P-code: no firmware that uses them has been studied.
+// Of CALL only the form with an address and a page has P-code, and that calls the address: whether that page is the one
+// there is for Program to say. The fuzzy logic has none.
 #pragma once
 
 #include <array>
@@ -23,6 +24,9 @@
 #include "hcs12/semantics.h"
 
 namespace sim::hcs12 {
+
+// What a call pushes: the return address, and for CALL the page to go back to.
+inline constexpr int kNearFrame = 2, kFarFrame = 3;
 
 // The register space.
 namespace pcode_register {
@@ -275,9 +279,9 @@ struct PcodeDomain {
         }
     }
     constexpr void jump(Varnode to) { go(OpCode::Branch, OpCode::BranchInd, to); }
-    constexpr void call(Varnode to) {
+    constexpr void call(Varnode to, int pushed = kNearFrame) {
         const Varnode sp = place_of(Reg::Sp);
-        set_place(sp, step<2>(sp, -2));
+        set_place(sp, step<2>(sp, -pushed));
         go(OpCode::Call, OpCode::CallInd, to);
     }
     constexpr void go(OpCode direct, OpCode indirect, Varnode to) {
@@ -293,7 +297,13 @@ constexpr std::optional<pcode::Block> lift(const Insn& in) {
     switch (in.op) {
         case Op::Jsr: d.call(semantics::address(d, in, in.src)); return block;
         case Op::Bsr: d.call(d.constant<2>(in.target)); return block;
-        case Op::Rts: case Op::Rti: d.return_(); return block;
+        case Op::Call:
+            if (in.src.mode != Mode::Extended) {
+                return std::nullopt;
+            }
+            d.call(d.constant<2>(in.src.value), kFarFrame);
+            return block;
+        case Op::Rts: case Op::Rtc: case Op::Rti: d.return_(); return block;
         case Op::Swi: d.tell(UserOp::SoftwareInterrupt); return block;
         case Op::Trap: d.tell(UserOp::Trap); return block;
         case Op::Stop: d.tell(UserOp::Stop); return block;
@@ -312,7 +322,7 @@ constexpr std::optional<pcode::Block> lift(const Insn& in) {
                 return block;
             }
             break;
-        case Op::Call: case Op::Rtc: case Op::Mem: case Op::Rev: case Op::Revw: case Op::Wav: case Op::Wavr:
+        case Op::Mem: case Op::Rev: case Op::Revw: case Op::Wav: case Op::Wavr:
             return std::nullopt;
         case Op::Nop: case Op::Bra: case Op::Brn: case Op::Bhi: case Op::Bls: case Op::Bcc: case Op::Bcs: case Op::Bne:
         case Op::Beq: case Op::Bvc: case Op::Bvs: case Op::Bpl: case Op::Bmi: case Op::Bge: case Op::Blt: case Op::Bgt:

@@ -28,6 +28,8 @@ using Code = std::vector<uint8_t>;
 using Parts = std::map<uint16_t, Code>;
 using Declare = std::function<void(decompile::Decompiler&)>;
 
+constexpr PageWindow kWindow{0x8000, 0xBFFF, 0x0E};
+
 std::vector<uint8_t> image_of(const Parts& parts) {
     std::vector<uint8_t> image;
     for (const auto& [at, bytes] : parts) {
@@ -39,7 +41,7 @@ std::vector<uint8_t> image_of(const Parts& parts) {
 
 // The function at kAt, with what `declare` says first; its C without spaces.
 decompile::Function function_of(const Parts& parts, const Declare& declare = {}) {
-    hcs12::Program program(kLanguage, kBase, image_of(parts));
+    hcs12::Program program(kLanguage, kBase, image_of(parts), kWindow);
     decompile::Decompiler decompiler(program);
     if (declare) {
         declare(decompiler);
@@ -58,7 +60,8 @@ Declare is(const std::string& prototype) {
 Declare calls(const std::string& prototype) {
     return [prototype](decompile::Decompiler& d) { d.declare_function(kOther, "g", prototype); };
 }
-void says(const std::string& c, const std::string& what) {
+void says(std::string c, const std::string& what) {
+    std::erase_if(c, [](char each) { return each == ' ' || each == '\n'; });
     mctest::check(c.contains(what), "\"" + what + "\" in " + c);
 }
 void does_not_say(const std::string& c, const std::string& what) {
@@ -136,6 +139,103 @@ TEST(arguments_for_another_function) {
     const decompile::Function f = function_of({{kAt, code}}, calls("void g(uint16_t a, uint8_t b, uint16_t c)"));
     says(f.c, "g(0x1234,7,0x302);");
     CHECK(f.warnings.empty());  // (nothing about a stack pointer that was set)
+}
+
+namespace {
+// f(): g(0x1234, 0x302), with CALL to `to` in `page`
+Code calls_far(uint16_t to, uint8_t page) {
+    return {
+        0xCC, 0x12, 0x34, 0x3B,                       // LDD #1234; PSHD
+        0xCC, 0x03, 0x02,                             // LDD #302
+        0x4A, uint8_t(to >> 8), uint8_t(to), page,    // CALL
+        0x7C, 0x05, 0x00, 0x1B, 0x82, 0x3D,           // STD 500; LEAS 2,SP; RTS
+    };
+}
+const Code kFarSub{0xB7, 0xC5, 0xEC, 0x83, 0x34, 0xA3, 0xB1, 0x0A};  // XGDX; LDD 3,SP; PSHX; SUBD 2,SP+; RTC
+const Code kNearSub{0xB7, 0xC5, 0xEC, 0x82, 0x34, 0xA3, 0xB1, 0x3D};  // the same with 2,SP and RTS
+}  // namespace
+
+TEST(a_far_function_has_the_page_below_its_arguments) {
+    const std::string c = c_of(kFarSub, is("int16_t f(int16_t a, int16_t b)"));
+    says(c, "__farf(");
+    says(c, "returna-b;");
+    const std::string found = c_of(kFarSub);  // and without a prototype
+    says(found, "param_1-param_2;");
+    does_not_say(found, "in_stack");
+}
+
+TEST(arguments_for_a_far_function) {
+    const Parts parts{{kAt, calls_far(kOther, 0x0E)}, {kOther, kFarSub}};
+    for (const Declare& declare : {calls("int16_t g(int16_t a, int16_t b)"), Declare{}}) {
+        const decompile::Function f = function_of(parts, declare);
+        says(f.c, "(0x1234,0x302);");
+        CHECK(f.warnings.empty());
+        CHECK_EQ(f.references.empty(), false);
+    }
+}
+
+TEST(what_a_far_function_was_found_to_take) {
+    hcs12::Program program(kLanguage, kBase, image_of({{kAt, calls_far(kOther, 0x0E)}, {kOther, kFarSub}}), kWindow);
+    decompile::Decompiler decompiler(program);
+    decompiler.declare_function(kOther, "g");
+    const std::string alone = decompiler.decompile(kAt).c;
+    says(alone, "g(0x1234,0x302)");
+    says(decompiler.decompile(kAt, {{.address = kOther, .parameters = {{"int16_t", "int16_t"}}}}).c, "g(0x1234,0x302)");
+    CHECK(decompiler.decompile(kAt, {{.address = kOther, .parameters = {{"int16_t"}}}}).c != alone);
+    CHECK_EQ(decompiler.decompile(kAt).c, alone);
+    const auto g = decompiler.decompile(kOther);
+    CHECK_EQ(g.parameters.size(), 2u);
+    CHECK_EQ(decompiler.decompile(kAt, {{.address = kOther, .parameters = g.parameters}}).warnings.size(), 0u);
+}
+
+TEST(a_far_function_that_does_not_come_back) {
+    // g(a, b): for (;;) word at 500 = a;  only the CALL says that a is at 3,SP
+    const Code forever{0xEC, 0x83, 0x7C, 0x05, 0x00, 0x20, 0xF9};
+    hcs12::Program program(kLanguage, kBase, image_of({{kAt, calls_far(kOther, 0x0E)}, {kOther, forever}}), kWindow);
+    CHECK_EQ(program.convention_of(kOther), language::kFar);
+    CHECK_EQ(program.convention_of(kAt), language::kNear);
+    CHECK(program.instruction(kAt + 7).meaning.has_value());
+    hcs12::Program nobody(kLanguage, kBase, image_of({{kOther, forever}}), kWindow);
+    CHECK_EQ(nobody.convention_of(kOther), language::kNear);
+}
+
+TEST(a_far_function_that_comes_back_only_by_a_branch) {
+    hcs12::Program program(kLanguage, kBase, image_of({{kOther, {0x27, 2, 0x20, 0xFE, 0x0A}}}), kWindow);  // BEQ over; BRA *; RTC
+    CHECK_EQ(program.convention_of(kOther), language::kFar);
+}
+
+TEST(a_far_call_through_a_jump) {
+    // A000: JMP 9000, which ends in RTC
+    const Parts parts{{kAt, calls_far(0xA000, 0x0E)}, {kOther, kFarSub}, {0xA000, {0x06, 0x90, 0x00}}};
+    const decompile::Function f = function_of(parts);
+    says(f.c, "(0x1234,0x302);");
+    CHECK(f.warnings.empty());
+}
+
+TEST(a_call_to_what_the_image_does_not_show) {
+    const auto is_described = [](const Code& call, const Parts& others, std::optional<PageWindow> window = kWindow) {
+        Parts parts = others;
+        parts[kAt] = call;
+        hcs12::Program program(kLanguage, kBase, image_of(parts), window);
+        const auto in = program.instruction(kAt);
+        CHECK_EQ(size_t{in.length}, call.size());
+        return in.meaning.has_value();
+    };
+    const Parts far{{kOther, kFarSub}, {0xC000, kFarSub}};
+    CHECK(is_described({0x4A, 0x90, 0x00, 0x0E}, far));
+    CHECK(!is_described({0x4A, 0x90, 0x00, 0x0D}, far));  // another page
+    CHECK(is_described({0x4A, 0xC0, 0x00, 0x0D}, far));   // always there, whatever the page
+    CHECK(!is_described({0x4A, 0x90, 0x00, 0x0E}, far, std::nullopt));
+    CHECK(!is_described({0x4B, 0xE3, 0x05, 0x00}, far));  // CALL [500,X]
+    CHECK(!is_described({0x4B, 0x00, 0x0E}, far));        // CALL 0,X,E
+    // the page would stay on the stack, or something else be taken for it
+    CHECK(!is_described({0x4A, 0x90, 0x00, 0x0E}, {{kOther, kNearSub}}));
+    CHECK(!is_described({0x16, 0x90, 0x00}, far));
+    CHECK(is_described({0x16, 0x90, 0x00}, {{kOther, kNearSub}}));
+
+    const decompile::Function f = function_of({{kAt, calls_far(kOther, 0x0D)}, {kOther, kFarSub}});
+    CHECK(!f.warnings.empty());
+    does_not_say(f.c, "0x302)");
 }
 
 TEST(a_function_without_a_prototype_has_its_arguments_in_the_same_order) {
@@ -309,6 +409,17 @@ TEST(where_the_debugger_finds_an_argument) {
     CHECK_EQ(holder_at("first", 0).offset, 2);
     CHECK_EQ(holder_at("first", 1).offset, 4);  // X was pushed
     CHECK_EQ(holder_at("first", 7).offset, 2);
+}
+
+TEST(where_the_debugger_finds_an_argument_after_a_far_call) {
+    const Code code{0x4A, 0x90, 0x00, 0x0E, 0xEC, 0x82, 0x7C, 0x05, 0x00, 0x3D};  // CALL 9000,E; LDD 2,SP; STD 500; RTS
+    const decompile::Function f = function_of({{kAt, code}, {kOther, {0x0A}}}, is("void f(int16_t first, int16_t last)"));
+    const auto first = std::ranges::find(f.locals, "first", &decompile::Local::name);
+    CHECK(first != f.locals.end());
+    CHECK(std::ranges::any_of(first->holders, [](const decompile::Holder& h) {
+        return h.stack == "SP" && h.offset == 2 &&
+               std::ranges::any_of(h.code, [](const decompile::Range& r) { return r.first <= kAt + 4u && kAt + 4u <= r.last; });
+    }));
 }
 
 TEST(code_that_stops_short) {

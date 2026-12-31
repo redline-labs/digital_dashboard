@@ -39,6 +39,10 @@ class Program {
     // The address of what else such a pointer is to, and a pointer to what the function was seen to lead to.
     virtual uint32_t code_at(uint32_t pointer) { return pointer; }
     virtual uint32_t pointer_to(uint32_t address) const { return address; }
+
+    // Which of the language's conventions the function there has, by its code. A prototype that names none has this one.
+    // The P-code of a call has to push what that convention says.
+    virtual size_t convention_of(uint32_t /*function*/) { return 0; }
 };
 
 // A function that another one calls, and what was found out about it, if anything was.

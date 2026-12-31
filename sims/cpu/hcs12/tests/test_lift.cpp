@@ -22,7 +22,7 @@ Insn decoded(const Code& code, uint16_t pc = 0) {
 }
 
 bool has_no_pcode(Op op) {
-    return op == Op::Call || op == Op::Rtc || op == Op::Mem || op == Op::Rev || op == Op::Revw || op == Op::Wav || op == Op::Wavr;
+    return op == Op::Mem || op == Op::Rev || op == Op::Revw || op == Op::Wav || op == Op::Wavr;
 }
 
 }  // namespace
@@ -78,10 +78,25 @@ TEST(what_is_the_machines_lifts_to_what_the_decompiler_shows) {
     CHECK(shows({0x14, 0x10}, UserOp::DisableInterrupts));  // SEI
 }
 
+TEST(a_far_call_pushes_the_page_too) {
+    // The machine's own CALL and RTC are in test_semantics.cpp: three bytes, and back.
+    std::mt19937 random(20250103);
+    const auto pair = std::make_unique<Pair>(random);
+    std::vector<uint16_t> written;
+    LiftedMemory memory{{pair->lifted, written}, 0};
+    sim::pcode::Evaluator<LiftedMemory, std::endian::big> p(memory);
+    const auto sp = pcode_register::word(pcode_register::kSp);
+    p.set(sp, 0x2000);
+    p.run(*lift(decoded({0x4A, 0x90, 0x00, 0x0E})));  // CALL 9000,E
+    CHECK(p.flow == decltype(p)::Flow::Call && p.target == 0x9000 && p.get(sp) == 0x1FFD);
+    CHECK(lift(decoded({0x0A}))->ops().back().code == sim::pcode::OpCode::Return);
+}
+
 TEST(what_has_no_pcode_says_so) {
     for (unsigned opcode = 0; opcode < 0x200; opcode++) {
         const Insn in = decoded({uint8_t(opcode < 0x100 ? opcode : 0x18), uint8_t(opcode)});
-        CHECK_EQ(lift(in).has_value(), !has_no_pcode(in.op));
+        const bool computed_far = in.op == Op::Call && in.src.mode != Mode::Extended;
+        CHECK_EQ(lift(in).has_value(), !has_no_pcode(in.op) && !computed_far);
     }
 }
 

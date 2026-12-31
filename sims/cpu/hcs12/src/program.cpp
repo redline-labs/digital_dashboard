@@ -1,16 +1,20 @@
 #include "hcs12/program.h"
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 #include "hcs12/disasm.h"
 #include "hcs12/fuse.h"
 #include "hcs12/isa.h"
+#include "hcs12/language.h"
 #include "hcs12/lift.h"
 
 namespace sim::hcs12 {
 
-Program::Program(const decompile::Language& language, uint16_t base, std::span<const uint8_t> image) : language_(language) {
+Program::Program(const decompile::Language& language, uint16_t base, std::span<const uint8_t> image,
+                 std::optional<PageWindow> window)
+    : language_(language), window_(window) {
     if (image.size() > kSize - base) {
         throw std::invalid_argument("the image goes past $FFFF");
     }
@@ -54,7 +58,83 @@ const Program::Known& Program::known_at(uint16_t function) {
     return found->second;
 }
 
+bool Program::shows(const Insn& call) const {
+    const uint16_t to = call.src.value;
+    return window_ && (to < window_->first || to > window_->last || call.mask == window_->page);
+}
+
+Program::Leaves Program::leaves(uint16_t function) {
+    std::set<uint32_t> seen;
+    std::vector<uint32_t> pending{function};
+    bool by_rts = false;
+    bool by_rtc = false;
+    while (!pending.empty()) {
+        const uint32_t at = pending.back();
+        pending.pop_back();
+        const auto in = seen.insert(at).second ? insn_at(at) : std::nullopt;
+        if (!in) {
+            continue;
+        }
+        by_rts |= in->op == Op::Rts;
+        by_rtc |= in->op == Op::Rtc;
+        const Instruction what = described(at);
+        bool goes_on = true;
+        if (what.meaning) {
+            for (const pcode::Op& op : what.meaning->ops()) {
+                using pcode::OpCode;
+                const bool leaves_it = op.in[0].space == pcode::Space::Ram;  // or only skips some of its own operations
+                if (leaves_it && (op.code == OpCode::Branch || op.code == OpCode::CBranch)) {
+                    pending.push_back(op.in[0].offset);
+                }
+                goes_on &= (op.code != OpCode::Branch || !leaves_it) && op.code != OpCode::BranchInd && op.code != OpCode::Return;
+            }
+        }
+        if (goes_on) {
+            pending.push_back(at + what.length);
+        }
+    }
+    return by_rts == by_rtc ? Leaves::Unknown : by_rtc ? Leaves::ByRtc : Leaves::ByRts;
+}
+
+bool Program::has_call_to(uint16_t function) const {
+    for (uint32_t at = 0; at < kSize; at++) {
+        if (known_[at] && bytes_.at(at) == 0x4A) {
+            const auto in = insn_at(at);
+            if (in && in->src.value == function && shows(*in)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+size_t Program::convention_of(uint32_t function) {
+    const auto [found, is_new] = conventions_.try_emplace(uint16_t(function), language::kNear);
+    if (is_new && window_) {
+        // One that does not come back shows only by its callers which it is.
+        const Leaves how = leaves(uint16_t(function));
+        if (how == Leaves::ByRtc || (how == Leaves::Unknown && has_call_to(uint16_t(function)))) {
+            found->second = language::kFar;
+        }
+    }
+    return found->second;
+}
+
 decompile::Program::Instruction Program::instruction(uint32_t address) {
+    Instruction out = described(address);
+    const auto in = insn_at(address);
+    if (!in || !out.meaning || out.length != in->length || out.meaning->ops().empty()) {
+        return out;
+    }
+    const pcode::Op& last = out.meaning->ops().back();
+    if (last.code == pcode::OpCode::Call &&
+        convention_of(last.in[0].offset) != (in->op == Op::Call ? language::kFar : language::kNear)) {
+        out.meaning.reset();
+    }
+    return out;
+}
+
+decompile::Program::Instruction Program::described(uint32_t address) {
     const auto first = insn_at(address);
     if (!first) {
         return {};
@@ -67,6 +147,9 @@ decompile::Program::Instruction Program::instruction(uint32_t address) {
         }
     }
     Instruction out{.length = first->length, .text = disassemble(*first), .meaning = lift(*first)};
+    if (first->op == Op::Call && !shows(*first)) {
+        out.meaning.reset();
+    }
     const bool calls_known = first->op == Op::Bsr || (first->op == Op::Jsr && first->src.mode == Mode::Extended);
     if (!calls_known) {
         return out;

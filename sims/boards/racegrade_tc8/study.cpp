@@ -30,6 +30,8 @@ constexpr auto kNamed = [] {
 constexpr decompile::Range kRamToFlash{0x3800, 0xFFFF};
 constexpr decompile::Language kLanguage =
     hcs12::codewarrior_language("MC9S12P32, CodeWarrior", {kRegisterArea, kNamed, kRamToFlash});
+// $8000-$FFFF is pages $E and $F.
+constexpr hcs12::PageWindow kWindow{mc9s12p::kPageWindow, uint16_t(mc9s12p::kPageWindow + mc9s12p::kPageSize - 1), 0x0E};
 constexpr uint16_t kFirstVector = 0xFF80;
 
 }  // namespace
@@ -52,7 +54,7 @@ int runStudy(::cli::Context& context) {
         SPDLOG_ERROR("{}", e.what());
         return ::cli::kFailure;
     }
-    hcs12::Program program(kLanguage, mc9s12p::kPageWindow, tc8->flash());
+    hcs12::Program program(kLanguage, mc9s12p::kPageWindow, tc8->flash(), kWindow);
     return study::run(context, {.app = kApp,
                                 .firmware = {std::string(kSpec.name), hcs12::firmware_hash(code_of(*tc8))},
                                 .program = program,

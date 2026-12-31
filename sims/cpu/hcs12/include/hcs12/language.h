@@ -3,7 +3,8 @@
 //
 // CodeWarrior pushes the arguments as they come and keeps the last in registers: a char in B, an int or a pointer in D, a
 // long in X:D. On the stack each is as long as its type, and the caller takes them off again. A result is in B, D or X:D.
-// No register is kept over a call.
+// No register is kept over a call. A far function, which is called with CALL and ends in RTC, has its caller's page on the
+// stack too, so its arguments there are one byte further up.
 //
 // The routines of its library that take or leave anything elsewhere are known by themselves (routines.h).
 #pragma once
@@ -38,11 +39,13 @@ inline constexpr std::array<decompile::RegisterPair, 1> kLongArguments{{{"X", "D
 inline constexpr std::array kPreserved{"SP"sv};
 inline constexpr std::array kClobbered{"X"sv, "D"sv, "Y"sv, "CF"sv, "VF"sv, "ZF"sv, "NF"sv, "HF"sv};
 
-inline constexpr std::array<decompile::Convention, 1> kConventions{{
-    {.name = "codewarrior", .from_the_last = true, .arguments = kArguments, .long_arguments = kLongArguments,
-     .stack_arguments = 2, .pushed_by_call = 2, .result = "D", .long_result = {"X", "D"}, .preserved = kPreserved,
-     .clobbered = kClobbered},
-}};
+constexpr decompile::Convention convention(std::string_view name, uint8_t frame) {
+    return {.name = name, .from_the_last = true, .arguments = kArguments, .long_arguments = kLongArguments,
+            .stack_arguments = frame, .pushed_by_call = frame, .result = "D", .long_result = {"X", "D"},
+            .preserved = kPreserved, .clobbered = kClobbered};
+}
+inline constexpr size_t kNear = 0, kFar = 1;
+inline constexpr std::array kConventions{convention("codewarrior", kNearFrame), convention("__far", kFarFrame)};
 }  // namespace language
 
 // What differs between chips.

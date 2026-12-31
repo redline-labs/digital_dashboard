@@ -487,7 +487,7 @@ class Translator : public ghidra::Translate {
         const ghidra::VarnodeData& stack = getRegister(str(program_.language().stack_pointer));
         const auto of = [&](const pcode::Block& meaning) {
             return fetched_from(in.length, meaning, {uint32_t(stack.offset), uint32_t(stack.offset) + stack.size - 1},
-                                program_.language().conventions.front().pushed_by_call);
+                                pushed_by_call(meaning));
         };
         Fetched& kept = fetched[uint32_t(at.getOffset())] = of(*in.meaning);
         if (into_next) {
@@ -521,6 +521,15 @@ class Translator : public ghidra::Translate {
     mutable std::set<uint32_t> returning;
 
    private:
+    int32_t pushed_by_call(const pcode::Block& meaning) const {
+        size_t convention = 0;
+        for (const pcode::Op& op : meaning.ops()) {
+            if (op.code == pcode::OpCode::Call) {
+                convention = program_.convention_of(op.in[0].offset);
+            }
+        }
+        return program_.language().conventions[convention].pushed_by_call;
+    }
     static bool goes_to(const pcode::Block& meaning, uint32_t next) {
         const Fetched does = fetched_from(0, meaning, {}, 0);
         return does.goes_on || std::ranges::contains(does.jumps, next);  // (a condition that is not met is a jump)
@@ -1543,7 +1552,18 @@ struct Decompiler::Impl {
         if (name.empty()) {
             machine.nameFunction(at(address), name);
         }
-        return *globals().addFunction(at(address), name)->getFunction();
+        ghidra::Funcdata& f = *globals().addFunction(at(address), name)->getFunction();
+        set_convention(f.getFuncProto(), address);
+        return f;
+    }
+    ghidra::ProtoModel* convention(uint32_t function) {
+        return machine.getModel(str(language.conventions[program.convention_of(function)].name));
+    }
+    // Locked, or the decompiler goes back to the first of them; but for that one, which needs no lock.
+    void set_convention(ghidra::FuncProto& prototype, uint32_t function) {
+        ghidra::ProtoModel* const model = convention(function);
+        prototype.setModel(model);
+        prototype.setModelLock(model != machine.defaultfp);
     }
     ghidra::Funcdata& declared_function(uint32_t address, std::string name = {}) {
         ghidra::Funcdata& f = function(address, std::move(name));
@@ -1580,14 +1600,14 @@ struct Decompiler::Impl {
     void locals(ghidra::Funcdata& f, Function& out);
     void analyse(ghidra::Funcdata& f, const char* how = Machine::kAll);
     std::vector<std::string> parameters(const ghidra::FuncProto& prototype);
-    void expect(ghidra::FuncProto& prototype, const std::vector<std::string>& types);
-    static void expect_nothing(ghidra::FuncProto& prototype);
+    void expect(ghidra::Funcdata& f, const std::vector<std::string>& types);
+    void expect_nothing(ghidra::Funcdata& f);
     void expect_kept(ghidra::FuncProto& prototype, const std::vector<std::string>& registers);
     std::vector<std::string> kept();
     // Symbols for what constants point to and nobody declared, as there would be had it been used directly.
     bool add_pointed_to(ghidra::Funcdata& f);
     // Functions for what is called through a constant (it is a call like any other, that only took more instructions),
-    // and for those it has pointers to.
+    // for those it has pointers to, and for those whose convention is not the first.
     bool add_functions(ghidra::Funcdata& f);
     std::set<Reference> called_through_constants(ghidra::Funcdata& f);
     // Takes back a warning of names with '_' where there are none: of a read that came to nothing.
@@ -1630,9 +1650,10 @@ std::vector<std::string> Decompiler::Impl::parameters(const ghidra::FuncProto& p
     return out;
 }
 
-void Decompiler::Impl::expect(ghidra::FuncProto& prototype, const std::vector<std::string>& types) {
+void Decompiler::Impl::expect(ghidra::Funcdata& f, const std::vector<std::string>& types) {
+    ghidra::FuncProto& prototype = f.getFuncProto();
     ghidra::PrototypePieces pieces;
-    pieces.model = machine.defaultfp;
+    pieces.model = convention(uint32_t(f.getAddress().getOffset()));
     pieces.outtype = machine.types->getTypeVoid();
     for (const std::string& text : types) {
         pieces.intypes.push_back(type(text));
@@ -1645,9 +1666,10 @@ void Decompiler::Impl::expect(ghidra::FuncProto& prototype, const std::vector<st
     prototype.clearUnlockedOutput();
 }
 
-void Decompiler::Impl::expect_nothing(ghidra::FuncProto& prototype) {
+void Decompiler::Impl::expect_nothing(ghidra::Funcdata& f) {
+    ghidra::FuncProto& prototype = f.getFuncProto();
     prototype.setInputLock(false);
-    prototype.setModelLock(false);
+    set_convention(prototype, uint32_t(f.getAddress().getOffset()));
     prototype.clearUnlockedInput();
 }
 
@@ -1750,6 +1772,13 @@ bool Decompiler::Impl::add_functions(ghidra::Funcdata& f) {
     for (const Reference& r : called_through_constants(f)) {
         if (globals().findFunction(at(r.to)) == nullptr) {
             function(r.to);
+            added = true;
+        }
+    }
+    for (const auto& [from, instruction] : machine.fetched()) {  // (a call has its function's convention, if there is one)
+        if (instruction.calls_to && program.convention_of(*instruction.calls_to) != 0 &&
+            globals().findFunction(at(*instruction.calls_to)) == nullptr) {
+            function(*instruction.calls_to);
             added = true;
         }
     }
@@ -1999,6 +2028,9 @@ void Decompiler::declare_function(uint32_t address, const std::string& name, con
         std::istringstream in(text);
         ghidra::PrototypePieces pieces;
         impl_->machine.parsed([&] { ghidra::parse_protopieces(pieces, in, &impl_->machine); });
+        if (pieces.model == impl_->machine.defaultfp) {
+            pieces.model = impl_->convention(address);
+        }
         f.getFuncProto().setPieces(pieces);
         if (f.getFuncProto().hasInputErrors()) {
             throw std::runtime_error("no place in the convention for its arguments");
@@ -2147,7 +2179,7 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
                     c.address != address ? impl_->globals().findFunction(impl_->at(c.address)) : nullptr;
                 if (known != nullptr) {
                     if (c.parameters) {
-                        Impl::expect_nothing(known->getFuncProto());
+                        impl_->expect_nothing(*known);
                     }
                     impl_->expect_kept(known->getFuncProto(), {});
                     known->getFuncProto().setNoReturn(false);
@@ -2167,9 +2199,10 @@ Function Decompiler::decompile(uint32_t pointer, const std::vector<Callee>& call
             if (c.address == address) {
                 continue;  // it is analysed as if nothing was known of it
             }
-            ghidra::FuncProto& prototype = impl_->function(c.address).getFuncProto();
+            ghidra::Funcdata& callee = impl_->function(c.address);
+            ghidra::FuncProto& prototype = callee.getFuncProto();
             if (c.parameters) {
-                impl_->expect(prototype, *c.parameters);
+                impl_->expect(callee, *c.parameters);
             }
             impl_->expect_kept(prototype, c.kept);
             prototype.setNoReturn(c.returns == false);
