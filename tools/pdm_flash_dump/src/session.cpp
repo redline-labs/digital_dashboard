@@ -1,5 +1,6 @@
 #include "pdm_flash_dump/session.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 
@@ -26,6 +27,12 @@ constexpr std::array<Range, 9> kSafeRanges{{
 // The discovery beacon's first two bytes (an extended frame): 03 11 serHi serLo rx tx counter.
 constexpr uint8_t kBeaconTag0 = 0x03;
 constexpr uint8_t kBeaconTag1 = 0x11;
+
+// How often discover() repeats its wake frame: one can be lost before a zenoh: channel has found its peer.
+constexpr std::chrono::milliseconds kWakePeriod{500};
+
+// The lowest-priority identifier there is, which nothing here listens for.
+constexpr uint32_t kWakeId = 0x1FFFFFFF;
 
 std::string read_status(uint8_t status) {
     switch (status) {
@@ -114,18 +121,31 @@ void Session::send(Request request, std::span<const uint8_t> payload) {
 }
 
 uint16_t Session::discover(std::chrono::milliseconds wait) {
-    const auto deadline = Clock::now() + wait;
-    while (const auto frame = link_.receive(deadline)) {
-        if (frame->isExtended && frame->len >= 6 && frame->data[0] == kBeaconTag0 && frame->data[1] == kBeaconTag1) {
-            serial_ = static_cast<uint16_t>((frame->data[2] << 8) | frame->data[3]);
-            rx_node_ = frame->data[4];
-            tx_node_ = frame->data[5];
-            return *serial_;
+    const auto started = Clock::now();
+    for (std::chrono::milliseconds elapsed{0}; elapsed < wait; elapsed += kWakePeriod) {
+        send_wake();
+        const auto deadline = started + std::min(elapsed + kWakePeriod, wait);
+        while (const auto frame = link_.receive(deadline)) {
+            if (frame->isExtended && frame->len >= 6 && frame->data[0] == kBeaconTag0 &&
+                frame->data[1] == kBeaconTag1) {
+                serial_ = static_cast<uint16_t>((frame->data[2] << 8) | frame->data[3]);
+                rx_node_ = frame->data[4];
+                tx_node_ = frame->data[5];
+                return *serial_;
+            }
         }
     }
     throw ProtocolError(
-        "no discovery beacon seen: give --serial (the unit beacons only with CAN transmission enabled in its "
-        "configuration, or in its error mode)");
+        "no discovery beacon seen: check the unit's power and wiring, or give --serial (the unit beacons only with "
+        "CAN transmission enabled in its configuration, or in its error mode)");
+}
+
+void Session::send_wake() {
+    // Only the bus activity matters, so the frame is empty. It is no request, and stays out of sent().
+    helpers::CanFrame frame;
+    frame.id = kWakeId;
+    frame.isExtended = true;
+    link_.send(frame);
 }
 
 void Session::connect(uint8_t rx_node, uint8_t tx_node) {

@@ -39,6 +39,7 @@ class FakeUnit final : public Link {
     int extra_bytes = 0;            // more data than asked
     bool chatter = false;           // unrelated traffic between every frame
     bool refuse_connect = false;
+    int quiet = 0;                  // silent until it has heard this many frames, then beacons
 
     std::vector<helpers::CanFrame> heard;
 
@@ -48,6 +49,12 @@ class FakeUnit final : public Link {
 
     void send(const helpers::CanFrame& frame) override {
         heard.push_back(frame);
+        if (quiet > 0) {
+            if (--quiet == 0) {
+                beacon();
+            }
+            return;
+        }
         if (frame.isExtended || (frame.id >> 4) != rx) {
             return;
         }
@@ -87,10 +94,12 @@ class FakeUnit final : public Link {
     void on_connect(const helpers::CanFrame& frame) {
         const auto body = frame.data_span();
         const uint16_t crc = sim::pdm32::config::crc16_ccitt(body.first(6));
-        const bool ok = !refuse_connect && body.size() == 8 && body[2] == (serial >> 8) && body[3] == uint8_t(serial) &&
-                        body[6] == (crc >> 8) && body[7] == uint8_t(crc);
-        push(make((uint32_t{tx} << 4) | 0x0F, {9, 0, uint8_t(ok ? 0 : 1)}));
-        if (ok) {
+        if (body.size() != 8 || body[2] != (serial >> 8) || body[3] != uint8_t(serial) || body[6] != (crc >> 8) ||
+            body[7] != uint8_t(crc)) {
+            return;  // not for this unit: the real one says nothing
+        }
+        push(make((uint32_t{tx} << 4) | 0x0F, {9, 0, uint8_t(refuse_connect ? 1 : 0)}));
+        if (!refuse_connect) {
             rx = body[4];
             tx = body[5];
         }
@@ -185,6 +194,37 @@ TEST(session_discovers_connects_and_reads) {
     session.close_session();
 }
 
+TEST(session_wakes_a_quiet_unit) {
+    // Three frames: the first ones can be lost, so discovery has to repeat it.
+    for (const int quiet : {1, 3}) {
+        FakeUnit unit = unit_with_pattern();
+        unit.quiet = quiet;
+        Session session(unit, std::nullopt, std::chrono::milliseconds(50));
+        CHECK_EQ(session.discover(std::chrono::seconds(3)), 1717);
+        CHECK_EQ(unit.heard.size(), static_cast<size_t>(quiet));
+        session.connect();
+        CHECK_EQ(session.read(0x8000, 100).size(), 100);
+    }
+}
+
+TEST(session_wake_frame_is_empty_and_no_request) {
+    FakeUnit unit = unit_with_pattern();
+    Session session(unit, std::nullopt, std::chrono::milliseconds(20));
+    CHECK(throws([&] { (void)session.discover(std::chrono::milliseconds(20)); }));
+    CHECK_EQ(unit.heard.size(), 1);
+    CHECK(unit.heard.front().isExtended);
+    CHECK_EQ(unit.heard.front().len, 0);
+    CHECK(session.sent().empty());
+}
+
+TEST(session_with_a_serial_sends_no_wake_frame) {
+    FakeUnit unit = unit_with_pattern();
+    Session session(unit, 1717, std::chrono::milliseconds(50));
+    session.connect();
+    CHECK_EQ(unit.heard.size(), 1);
+    CHECK_EQ(unit.rx, 0x3E);
+}
+
 TEST(session_sends_only_read_only_requests) {
     FakeUnit unit = unit_with_pattern();
     Session session(unit, 1717, std::chrono::milliseconds(50));
@@ -217,6 +257,7 @@ TEST(session_connect_needs_a_serial_and_sane_nodes) {
     Session no_serial(unit, std::nullopt, std::chrono::milliseconds(20));
     CHECK(throws([&] { no_serial.connect(); }));
     CHECK(throws([&] { (void)no_serial.discover(std::chrono::milliseconds(20)); }));  // no beacon
+    unit.heard.clear();  // the wake frame
     Session session(unit, 1717, std::chrono::milliseconds(20));
     CHECK(throws([&] { session.connect(0x3F, 0x3E); }));  // '?' is the pre-session node
     CHECK(throws([&] { session.connect(0x80, 0x3F); }));  // would not fit an 11-bit id

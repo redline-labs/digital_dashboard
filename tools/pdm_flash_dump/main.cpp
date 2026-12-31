@@ -106,7 +106,7 @@ int runDump(::cli::Context& context) {
     Session session(link, serial, std::chrono::milliseconds(context.uintOr("timeout-ms", 1000)));
     try {
         if (!session.serial()) {
-            SPDLOG_INFO("waiting for the discovery beacon");
+            SPDLOG_INFO("waking the unit and waiting for its discovery beacon");
             session.discover(std::chrono::seconds(3));
         }
         SPDLOG_INFO("unit serial {}: connecting (read-only session)", *session.serial());

@@ -29,11 +29,20 @@ build/tools/pdm_flash_dump/pdm_flash_dump dump --channel zenoh:vehicle/can0 --ou
 |---|---|
 | `--channel` | Any channel id: `pcan:0`, `socketcan:can0`, `motec:...`, `zenoh:<prefix>`. |
 | `--out` | The output directory. |
-| `--serial` | The unit's serial. Without it the tool waits for the unit's discovery beacon. |
+| `--serial` | The unit's serial. Without it the tool wakes the unit and waits for its discovery beacon. |
 | `--bitrate` | Set the adapter to this rate first. The PDM32 normally runs at 1 Mbit/s. |
 | `--timeout-ms` | How long to wait for a reply. Default 1000. |
-| `--with-rom` | Also read the monitor ROM. |
+| `--with-rom` | Also read the monitor ROM: the microcontroller's own factory-programmed boot and debug code, not MoTeC's. |
 | `--range FROM-TO` | Only these ranges, hex and inclusive; repeatable. Each must lie in RAM, flash or ROM. |
+
+A PDM32 left alone on a bus, with nothing acknowledging it, goes quiet until it
+sees a frame. Without `--serial` the tool therefore sends an empty one
+(`1FFFFFFF`, no data), every half second until the beacon arrives. With
+`--serial` nothing extra is sent.
+
+If no beacon comes within three seconds, check the unit's power, the wiring and
+the bit rate. A unit whose configuration has CAN transmission disabled does not
+beacon either; give its serial.
 
 ## Output
 
@@ -51,7 +60,8 @@ build/tools/pdm_flash_dump/pdm_flash_dump dump --channel zenoh:vehicle/can0 --ou
 The tool can make three kinds of request: open a comms session, read memory,
 and the flow control a read needs. Those are the only values of the type its
 frames are built from, so a request that writes or erases cannot be expressed,
-not merely refused. Opening a session changes only the unit's volatile comms
+not merely refused. The only other frame it sends is the empty one that wakes a
+quiet unit. Opening a session changes only the unit's volatile comms
 state, and the tool hands it back at the end; the unit also returns to its
 defaults on a power cycle. Reads are confined to RAM, flash and the monitor ROM,
 because reading some peripheral registers clears status flags.
@@ -75,10 +85,10 @@ the committed header to each other byte for byte.
 
 | Target | Proves |
 | --- | --- |
-| `pdm_flash_dump_test_session` | The session against a fake unit: discovery, connect, reads of every length, only read-only requests on the wire, refused ranges sent nothing, retries after a stall, and a unit that answers out of order, refuses, or sends too much. |
+| `pdm_flash_dump_test_session` | The session against a fake unit: discovery, waking a quiet unit, connect, reads of every length, only read-only requests on the wire, refused ranges sent nothing, retries after a stall, and a unit that answers out of order, refuses, or sends too much. |
 | `pdm_flash_dump_test_cal_header` | The round trip above, and bad blocks refused. |
 | `pdm_flash_dump_test_sim` | A dump of `pdm32_sim` over `zenoh:` returns the images the simulator loaded, and the simulated unit's flash is untouched (slow). |
 
 {: .note }
-As of 2026-11-08 this C++ tool has been run against the simulator only. The
-Python tool it replaces read a real unit.
+Run against a real PDM32 over a PCAN-USB Pro FD: both blocks' CRCs were good, and
+two dumps had identical flash.

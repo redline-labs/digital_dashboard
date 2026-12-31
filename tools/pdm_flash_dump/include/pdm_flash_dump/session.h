@@ -1,10 +1,10 @@
 // Reading a MoTeC PDM32's memory over CAN through the comms protocol PDM Manager uses, READ-ONLY by construction.
 //
 // Three requests exist here and no others: connect (type 9), read memory (type 14) and flow control (type 8). They
-// are the only enumerators of Request, so an erase (10) or a write (13) cannot be spelled, not merely refused. A
-// connect changes nothing but the unit's volatile comms state, which close_session() hands back; a read copies bytes
-// out with plain loads, and only RAM, flash and the monitor ROM are read, because reading some peripheral registers
-// clears status flags.
+// are the only enumerators of Request, so an erase (10) or a write (13) cannot be spelled, not merely refused. The
+// only other frame sent is discover()'s empty one. A connect changes nothing but the unit's volatile comms state,
+// which close_session() hands back; a read copies bytes out with plain loads, and only RAM, flash and the monitor ROM
+// are read, because reading some peripheral registers clears status flags.
 //
 // The transport is a Link: any can::Channel (an adapter, a remote bus over zenoh:, the simulator) through
 // ChannelLink, or a fake in a test.
@@ -79,7 +79,9 @@ class Session {
 
     Session(Link& link, std::optional<uint16_t> serial, std::chrono::milliseconds timeout);
 
-    // The unit's serial and comms nodes from its discovery beacon. Throws when none comes within `wait`.
+    // The unit's serial and comms nodes from its discovery beacon. A unit nobody has acknowledged for a while
+    // goes quiet until it sees a frame, so this sends an empty one, repeatedly, until the beacon. Throws when none
+    // comes within `wait`.
     uint16_t discover(std::chrono::milliseconds wait);
     void connect(uint8_t rx_node = kSessionRxNode, uint8_t tx_node = kSessionTxNode);
     // `length` (3..65535) bytes from `address`, asked again after a stall: the unit drops a read whose flow control
@@ -107,6 +109,7 @@ class Session {
     };
 
     void send(Request request, std::span<const uint8_t> payload);
+    void send_wake();
     std::vector<uint8_t> expect_response(uint8_t tx_node, Request request, Clock::time_point deadline);
     std::vector<uint8_t> read_once(uint16_t address, uint16_t length, uint8_t session_reload);
     void drain(std::chrono::milliseconds period);
