@@ -404,3 +404,48 @@ TEST(cpu_every_legal_opcode_has_a_plausible_entry) {
     // 256 - $32 $3E $82 $8D $96 $9E(prefix) $AC = 249
     CHECK_EQ(legal, 249);
 }
+
+TEST(cpu_cycles_are_the_data_sheets) {
+    // MC68HC908GZ60 data sheet, table 7-1: a digit per opcode, 0 where there is none; then the $9E page.
+    constexpr std::string_view kBase =
+        "5555555555555555"  // $0x
+        "4444444444444444"  // $1x
+        "3333333333333333"  // $2x
+        "4504444444454303"  // $3x
+        "1451131111131151"  // $4x
+        "1471141111131141"  // $5x
+        "4534434444454343"  // $6x
+        "3423343333343242"  // $7x
+        "7409212222221011"  // $8x
+        "3333220111221101"  // $9x
+        "2222222222220422"  // $Ax
+        "3333333333332433"  // $Bx
+        "4444444444443544"  // $Cx
+        "4444444444444644"  // $Dx
+        "3333333333333533"  // $Ex
+        "2222222222222422";  // $Fx
+    constexpr std::string_view kPage9E =
+        "0000000000000000"  // $9E0x
+        "0000000000000000"  // $9E1x
+        "0000000000000000"  // $9E2x
+        "0000000000000000"  // $9E3x
+        "0000000000000000"  // $9E4x
+        "0000000000000000"  // $9E5x
+        "5605505555565404"  // $9E6x
+        "0000000000000000"  // $9E7x
+        "0000000000000000"  // $9E8x
+        "0000000000000000"  // $9E9x
+        "0000000000000000"  // $9EAx
+        "0000000000000000"  // $9EBx
+        "0000000000000000"  // $9ECx
+        "5555555555550055"  // $9EDx
+        "4444444444440044"  // $9EEx
+        "0000000000000000";  // $9EFx
+    for (size_t op = 0; op < 256; op++) {
+        for (const auto& [table, expected] : {std::pair{&kOpcodes, kBase}, std::pair{&kOpcodes9E, kPage9E}}) {
+            const OpInfo& info = (*table)[op];
+            const int cycles = info.op == Op::Illegal ? 0 : info.cycles;
+            mctest::check(cycles == expected[op] - '0', (table == &kOpcodes ? "opcode " : "opcode $9E, ") + std::to_string(op));
+        }
+    }
+}

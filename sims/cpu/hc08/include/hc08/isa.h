@@ -206,7 +206,7 @@ constexpr std::array<OpInfo, 256> make_base() {
         t[0x30 + k] = info(op, Mode::Dir, 2, tst || clr ? 3 : 4);
         t[0x40 + k] = info(op, Mode::InhA, 1, 1);
         t[0x50 + k] = info(op, Mode::InhX, 1, 1);
-        t[0x60 + k] = info(op, Mode::Ix1, 2, tst ? 4 : (clr ? 3 : 5));
+        t[0x60 + k] = info(op, Mode::Ix1, 2, tst || clr ? 3 : 4);
         t[0x70 + k] = info(op, Mode::Ix, 1, tst || clr ? 2 : 3);
     }
 
@@ -303,7 +303,7 @@ constexpr std::array<OpInfo, 256> make_page9e() {
     for (size_t k = 0; k < 16; k++) {
         const Op op = kRmwOps[k];
         if (op != Op::Illegal) {
-            t[0x60 + k] = info(op, Mode::Sp1, 3, op == Op::Tst ? 5 : (op == Op::Clr ? 4 : 6));
+            t[0x60 + k] = info(op, Mode::Sp1, 3, op == Op::Tst || op == Op::Clr ? 4 : 5);
         }
     }
 
