@@ -83,7 +83,7 @@ json source_text(DebugTarget& t, const std::string& name, std::optional<uint64_t
     }
     std::string text;
     for (size_t k = first; k <= last; k++) {
-        char number[16];
+        char number[32];
         std::snprintf(number, sizeof number, "%s%4zu  ", k == line ? "->" : "  ", k);
         text += number + f->lines[k - 1] + "\n";
     }
