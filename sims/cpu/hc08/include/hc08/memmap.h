@@ -29,7 +29,9 @@ enum class Region : uint8_t {
     Ram,
     Flash,  // reads as storage; writes go to the flash controller (program/erase), never straight to storage
     Rom,    // the monitor ROM and reserved: reads as storage, writes dropped
+    // from here on a read is never just storage
     Device,
+    Hidden,  // flash while the chip's security hides it: reads as one value, cannot be run, writes as Flash
 };
 
 class MemoryMap {
@@ -79,6 +81,15 @@ class MemoryMap {
 
     [[gnu::always_inline]] const Slot& slot(uint16_t addr) const {
         return slots_[slot_[addr]];
+    }
+
+    // Security (gz60/monitor.h): all of the flash, which keeps its contents.
+    void hide_flash(bool on) {
+        for (Region& region : region_) {
+            if (region == (on ? Region::Flash : Region::Hidden)) {
+                region = on ? Region::Hidden : Region::Flash;
+            }
+        }
     }
 
     // the device offset of `addr` (a Device region)

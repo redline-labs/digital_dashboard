@@ -14,6 +14,9 @@ class Cop final : public hc08::Periph {
     Cop() : hc08::Periph("cop", common::Timing::Timed) {
     }
 
+    // Monitor mode keeps it from running out, whatever CONFIG1 says.
+    void hold(bool on);
+
     void set_enabled(bool on);
     bool enabled() const {
         return enabled_;
@@ -39,6 +42,7 @@ class Cop final : public hc08::Periph {
    private:
     bool enabled_ = true;
     bool stopped_ = false;
+    bool held_ = false;
     uint64_t deadline_ = kNever;
     uint64_t remaining_ = 0;  // while stopped
     uint64_t feeds_ = 0;

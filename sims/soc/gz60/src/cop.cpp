@@ -14,17 +14,24 @@ uint64_t Cop::timeout_ticks() const {
     return cycles * (m->cfg.tick_hz / kCrystalHz);
 }
 
+void Cop::hold(bool on) {
+    if (held_ && !on) {
+        deadline_ = m->now() + timeout_ticks();
+    }
+    held_ = on;
+}
+
 void Cop::set_enabled(bool on) {
     enabled_ = on;
     deadline_ = on && m ? m->now() + timeout_ticks() : kNever;
 }
 
 uint64_t Cop::next_event() const {
-    return enabled_ && !stopped_ ? deadline_ : kNever;
+    return enabled_ && !stopped_ && !held_ ? deadline_ : kNever;
 }
 
 void Cop::sync(uint64_t now) {
-    if (enabled_ && !stopped_ && now >= deadline_) {
+    if (enabled_ && !stopped_ && !held_ && now >= deadline_) {
         SPDLOG_WARN("COP timeout at t={:.6f} s (pc=${:04x}): reset", common::to_seconds(now, m->cfg.tick_hz), m->cpu.pc);
         deadline_ = now + timeout_ticks();
         m->request_reset(hc08::ResetCause::Cop);
@@ -65,6 +72,7 @@ void Cop::wr(uint16_t offset, uint8_t value) {
 void Cop::save(std::vector<uint8_t>& out) const {
     common::put_value(out, enabled_);
     common::put_value(out, stopped_);
+    common::put_value(out, held_);
     common::put_value(out, deadline_);
     common::put_value(out, remaining_);
     common::put_value(out, feeds_);
@@ -73,6 +81,7 @@ void Cop::save(std::vector<uint8_t>& out) const {
 void Cop::load(const uint8_t*& in) {
     common::get_value(in, enabled_);
     common::get_value(in, stopped_);
+    common::get_value(in, held_);
     common::get_value(in, deadline_);
     common::get_value(in, remaining_);
     common::get_value(in, feeds_);

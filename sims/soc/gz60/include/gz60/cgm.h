@@ -27,6 +27,9 @@ class Cgm final : public hc08::Periph {
     // The bootloader's setting (32 MHz VCO, 8 MHz bus), applied by the boot stand-in (board/boot_hle).
     void set_bootloader_state();
 
+    // Monitor mode can bypass a divider by two between the crystal and the bus (gz60/monitor.h).
+    void set_half_divided(bool on);
+
     void reset() override;
     std::span<const hc08::DeviceRegister> registers() const override;
 
@@ -40,6 +43,7 @@ class Cgm final : public hc08::Periph {
    private:
     void apply();
     std::array<uint8_t, 5> regs_{};
+    bool half_divided_ = false;
 };
 
 }  // namespace sim::gz60

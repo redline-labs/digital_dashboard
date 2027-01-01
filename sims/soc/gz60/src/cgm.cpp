@@ -22,12 +22,17 @@ std::span<const hc08::DeviceRegister> Cgm::registers() const {
 uint64_t Cgm::bus_hz() const {
     const uint8_t pctl = regs_[kPctl];
     if ((pctl & kBcs) == 0 || (pctl & kPllOn) == 0) {
-        return kCrystalHz / 4;
+        return kCrystalHz / (half_divided_ ? 2 : 4);
     }
 
     // VPR1:0 (E) only selects the VCO's range: the frequency is N * CGMXCLK
     const uint64_t n = (uint64_t(regs_[kPmsh] & 0x0F) << 8) | regs_[kPmsl];
     return (n == 0 ? 1 : n) * kCrystalHz / 4;
+}
+
+void Cgm::set_half_divided(bool on) {
+    half_divided_ = on;
+    apply();
 }
 
 void Cgm::reset() {
@@ -77,10 +82,12 @@ void Cgm::wr(uint16_t offset, uint8_t value) {
 
 void Cgm::save(std::vector<uint8_t>& out) const {
     common::put_value(out, regs_);
+    common::put_value(out, half_divided_);
 }
 
 void Cgm::load(const uint8_t*& in) {
     common::get_value(in, regs_);
+    common::get_value(in, half_divided_);
 }
 
 }  // namespace sim::gz60

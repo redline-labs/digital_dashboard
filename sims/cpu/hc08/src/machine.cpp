@@ -76,6 +76,7 @@ void Machine::request_reset(ResetCause cause) {
 
 void Machine::reset(ResetCause cause) {
     reset_count_++;
+    reset_cause_ = cause;
     const uint64_t t = now();
     for (const std::shared_ptr<common::Timed>& p : devices_) {
         p->sync(t);
@@ -90,13 +91,24 @@ void Machine::reset(ResetCause cause) {
     cpu.ccr = ccr::kOnes | ccr::kI;
     cpu.irq_inhibit = false;
     cpu.skip_watch_pc = -1;
-    cpu.pc = uint16_t((uint16_t(mem.bytes[0xFFFE]) << 8) | mem.bytes[0xFFFF]);
+    const size_t vector = size_t{swi_vector_} + 2;
+    cpu.pc = uint16_t((uint16_t(mem.bytes[vector]) << 8) | mem.bytes[vector + 1]);
     base_tick_ = t;
     base_cycles_ = cpu.cycles;
 
     if (on_reset) {
         on_reset(*this, cause);
     }
+}
+
+void Machine::hide_flash(bool on, uint8_t value) {
+    hidden_value_ = value;
+    if (on == flash_hidden_) {
+        return;
+    }
+    flash_hidden_ = on;
+    mem.hide_flash(on);
+    decode_cache_.clear();
 }
 
 void Machine::flash_changed(uint16_t addr, uint32_t size) {
@@ -248,7 +260,7 @@ Stop Machine::run_until(uint64_t until) {
         schedule_.sync_due(t);
 
         // a sleeping CPU wakes on an interrupt it can see
-        if (mode_ != CpuMode::Run) {
+        if (mode_ == CpuMode::Wait || mode_ == CpuMode::Stop) {
             const uint32_t wake = mode_ == CpuMode::Stop ? (irq_lines_ & irq::kStopWakeMask) : irq_lines_;
             if (wake != 0) {
                 enter_mode(CpuMode::Run);
@@ -258,6 +270,10 @@ Stop Machine::run_until(uint64_t until) {
         const uint64_t end = std::min({until, schedule_.earliest(), t + cfg.max_quantum_ticks});
 
         if (mode_ != CpuMode::Run) {
+            if (break_requested_) {  // a data watch on what the ROM's model did
+                break_requested_ = false;
+                return Stop{StopKind::Break, cpu.pc, 0};
+            }
             // nothing runs: time jumps to the next event
             base_tick_ = std::max(end, t + 1);
             base_cycles_ = cpu.cycles;
@@ -280,6 +296,15 @@ Stop Machine::run_until(uint64_t until) {
                 enter_mode(CpuMode::Stop);
                 break;
             case StopKind::Illegal:
+                if (mem.region(uint16_t(stop.pc)) == Region::Rom && rom_entered && rom_entered(uint16_t(stop.pc))) {
+                    enter_mode(CpuMode::Held);
+                    break;
+                }
+                if (mem.region(uint16_t(stop.pc)) == Region::Hidden) {
+                    SPDLOG_WARN("the program went to ${:04x}, in flash the chip's security hides: reset (ILAD)", stop.pc);
+                    request_reset(ResetCause::IllegalAddress);
+                    break;
+                }
                 SPDLOG_WARN("illegal opcode ${:04x} at pc=${:04x}: reset (ILOP)", stop.detail, stop.pc);
                 request_reset(ResetCause::IllegalOpcode);
                 break;

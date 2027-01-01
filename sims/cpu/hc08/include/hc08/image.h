@@ -31,7 +31,7 @@ Image load_srec_file(const std::string& path);
 // SHA-256 of the segments and where they go, hex: which firmware this is.
 std::string firmware_hash(const Image& image);
 
-// Copies every segment into storage (flash or ROM bytes; device windows are refused).
+// Copies every segment into storage. Bytes for a ROM are left out, device windows are refused.
 void load_image(MemoryMap& mem, const Image& image);
 
 }  // namespace sim::hc08

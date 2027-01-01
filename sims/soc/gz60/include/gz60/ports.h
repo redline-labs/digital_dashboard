@@ -30,6 +30,10 @@ class Ports final : public hc08::Periph {
         input_[size_t(port)] = level;
     }
 
+    uint8_t input(Port port) const {
+        return input_[size_t(port)];
+    }
+
     uint8_t latch(Port port) const {
         return latch_[size_t(port)];
     }

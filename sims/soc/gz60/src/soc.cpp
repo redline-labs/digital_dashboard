@@ -60,6 +60,7 @@ Gz60::Gz60(hc08::MachineConfig config) : m(config) {
             case hc08::Region::Flash: m.mem.add_flash(base, area.size); break;
             case hc08::Region::Rom: m.mem.add_rom(base, area.size); break;
             case hc08::Region::Device:
+            case hc08::Region::Hidden:
             case hc08::Region::Unmapped: break;
         }
     }
@@ -97,6 +98,9 @@ Gz60::Gz60(hc08::MachineConfig config) : m(config) {
     m.add(irq_control.shared());
     io2.create("soc.io2", "io2", uint16_t(0x16));
     m.add(io2.shared());
+    // last: its reset goes by what the others' have left
+    monitor.create("soc.monitor", m, *ports, *cop, *cgm);
+    m.add(monitor.shared());
 
     for (const auto windows : {std::span<const common::Window<Module>>(kWindows), std::span<const common::Window<Module>>(kWindowsInFlash)}) {
         for (const common::Window<Module>& w : windows) {

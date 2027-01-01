@@ -246,7 +246,7 @@ class X86Assembler final : public BlockAssembler {
         const Gp address = kScratch[addr].r64();
         a_.mov(rax, qword_ptr(kContext, kCtxRegions));
         a_.cmp(byte_ptr(rax, address), imm(uint32_t(Region::Device)));
-        a_.je(slow);
+        a_.jae(slow);  // Device and Hidden
         a_.movzx(kScratch[d], byte_ptr(kMemory, address));
         a_.jmp(done);
 

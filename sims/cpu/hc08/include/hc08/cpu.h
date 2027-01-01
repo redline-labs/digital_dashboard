@@ -13,6 +13,7 @@
 //   uint16_t irq_vector() const            the vector address of the highest-priority one ($FFxx)
 //   bool     watching() const              any pc watch is set (cheap test before pc_watched)
 //   bool     pc_watched(uint16_t pc) const
+//   uint16_t swi_vector() const            optional: the SWI's vector address, if it is not $FFFC
 //   bool     irq_pin() const               the IRQ pin level, for BIL/BIH
 //
 // Interrupt entry stacks PCL, PCH, X, A, CCR
@@ -67,7 +68,11 @@ template <class Env>
             break;
         case Op::Swi:
             s.cycles -= in.cycles;  // enter_interrupt counts the 9
-            enter_interrupt(s, env, 0xFFFC, s.pc);
+            if constexpr (requires { env.swi_vector(); }) {
+                enter_interrupt(s, env, env.swi_vector(), s.pc);
+            } else {
+                enter_interrupt(s, env, 0xFFFC, s.pc);
+            }
             break;
         case Op::Stop:
             s.set_flag(ccr::kI, false);

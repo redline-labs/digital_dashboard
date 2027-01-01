@@ -42,7 +42,8 @@ struct MachineConfig {
 // Why the machine reset (the SIM's SRSR bits).
 enum class ResetCause : uint8_t { PowerOn = 0x80, Pin = 0x40, Cop = 0x20, IllegalOpcode = 0x10, IllegalAddress = 0x08 };
 
-enum class CpuMode : uint8_t { Run, Wait, Stop };
+// Held: the model of the part's own ROM has the chip (gz60/monitor.h), and the CPU stands still.
+enum class CpuMode : uint8_t { Run, Wait, Stop, Held };
 
 class Machine final : public common::IrqSink {
    public:
@@ -141,6 +142,24 @@ class Machine final : public common::IrqSink {
     void request_reset(ResetCause cause);
     void reset(ResetCause cause);
     std::function<void(Machine&, ResetCause)> on_reset;
+    ResetCause reset_cause() const {
+        return reset_cause_;
+    }
+
+    // ------------------------------------------------------------------ the part's own ROM
+    // The CPU came to an address in the ROM that no code is at. True if the ROM's model took over: the CPU is held
+    // from then on, until release() or a reset.
+    std::function<bool(uint16_t pc)> rom_entered;
+    void release() {
+        mode_ = CpuMode::Run;
+    }
+    // Where the SWI's and, behind it, the reset vector are.
+    void set_vector_page(uint16_t swi_vector) {
+        swi_vector_ = swi_vector;
+    }
+    // Flash reads as `value` and does not run; a debugger still sees it.
+    void hide_flash(bool on, uint8_t value);
+
     uint64_t reset_count() const {
         return reset_count_;
     }
@@ -178,7 +197,8 @@ class Machine final : public common::IrqSink {
 
     // ------------------------------------------------------------------ the engines' environment (hc08/cpu.h)
     [[gnu::always_inline]] uint8_t fetch(uint16_t addr) const {
-        return mem.region(addr) == Region::Device ? 0 : mem.bytes[addr];
+        const Region region = mem.region(addr);
+        return region == Region::Device ? 0 : region == Region::Hidden ? kIllegalOpcode : mem.bytes[addr];
     }
 
     [[gnu::always_inline]] uint8_t read(uint16_t addr) {
@@ -187,6 +207,8 @@ class Machine final : public common::IrqSink {
 
         if (region == Region::Device) {
             value = device_read(addr);
+        } else if (region == Region::Hidden) {
+            value = hidden_value_;
         } else {
             value = mem.bytes[addr];
         }
@@ -207,7 +229,7 @@ class Machine final : public common::IrqSink {
             }
         } else if (region == Region::Device) {
             device_write(addr, value);
-        } else if (region == Region::Flash && flash_write) {
+        } else if ((region == Region::Flash || region == Region::Hidden) && flash_write) {
             flash_write(addr, value);
         }
 
@@ -229,6 +251,10 @@ class Machine final : public common::IrqSink {
 
     uint16_t irq_vector() const {
         return irq::vector_address(__builtin_ctz(irq_lines_));
+    }
+
+    uint16_t swi_vector() const {
+        return swi_vector_;
     }
 
     bool watching() const {
@@ -291,6 +317,11 @@ class Machine final : public common::IrqSink {
     uint64_t limit_cycles_ = 0;
     uint64_t quantum_end_ = 0;
 
+    static constexpr uint8_t kIllegalOpcode = 0x82;
+
+    uint16_t swi_vector_ = 0xFFFC;
+    uint8_t hidden_value_ = 0;
+    bool flash_hidden_ = false;
     uint32_t irq_lines_ = 0;
     CpuMode mode_ = CpuMode::Run;
 

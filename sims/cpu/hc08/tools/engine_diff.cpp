@@ -70,6 +70,7 @@ struct Env {
             case Region::Unmapped:
             case Region::Flash:
             case Region::Rom:
+            case Region::Hidden:
                 break;  // flash and ROM: dropped
         }
     }

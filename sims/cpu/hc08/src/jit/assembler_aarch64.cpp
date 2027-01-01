@@ -184,7 +184,7 @@ class Aarch64Assembler final : public BlockAssembler {
         const Gp address = kScratch[addr].x();
         a_.ldrb(w15, ptr(kRegions, address));
         a_.cmp(w15, imm(uint32_t(Region::Device)));
-        a_.b_eq(slow);
+        a_.b_hs(slow);  // Device and Hidden
         a_.ldrb(kScratch[d], ptr(kMemory, address));
         a_.b(done);
 

@@ -165,6 +165,9 @@ void load_image(MemoryMap& mem, const Image& image) {
             if (mem.region(uint16_t(addr)) == Region::Device) {
                 throw std::runtime_error("image writes a device register at $" + std::to_string(addr));
             }
+            if (mem.region(uint16_t(addr)) == Region::Rom) {
+                continue;  // a dump of a whole part has the vendor's ROM too: that is modelled (gz60/monitor.h)
+            }
             mem.bytes[addr] = s.bytes[k];
         }
     }

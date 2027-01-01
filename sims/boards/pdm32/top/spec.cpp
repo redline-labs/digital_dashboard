@@ -31,6 +31,7 @@ const char* cpu_mode(hc08::CpuMode mode) {
         case hc08::CpuMode::Run: return "run";
         case hc08::CpuMode::Wait: return "wait";
         case hc08::CpuMode::Stop: return "stop";
+        case hc08::CpuMode::Held: return "monitor";
     }
     return "?";
 }

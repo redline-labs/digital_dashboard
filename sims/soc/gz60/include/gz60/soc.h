@@ -10,6 +10,7 @@
 #include "gz60/cop.h"
 #include "gz60/flash.h"
 #include "gz60/map.h"
+#include "gz60/monitor.h"
 #include "gz60/mscan.h"
 #include "gz60/ports.h"
 #include "gz60/sim_module.h"
@@ -44,6 +45,7 @@ class Gz60 {
     common::Part<StubDevice> kbi;
     common::Part<StubDevice> irq_control;
     common::Part<StubDevice> io2;
+    common::Part<Monitor> monitor;
 
    private:
     hc08::Periph& device(Module module) const;
