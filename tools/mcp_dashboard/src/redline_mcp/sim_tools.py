@@ -340,7 +340,7 @@ def sim_profile(
     """Record what the firmware does: every instruction executed and where every indirect branch went; on blackbox_sim and
     racegrade_tc8_sim also every use of memory. The code runs slower while recording. save writes text: from those two, what
     re_runs(action="add") takes; from an armv7 board, `R start end arm|thumb` per run of executed code and
-    `E site target call|jump count arm|thumb` per edge. Only CPUs that support it (c166, hcs12, armv7)."""
+    `E site target call|jump count arm|thumb` per edge. Only CPUs that support it (c166, hcs12, mcore, armv7)."""
     params: dict[str, Any] = {}
     if action == "save":
         if not path:
