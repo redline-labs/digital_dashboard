@@ -26,6 +26,8 @@ and a probe that assembles and runs a tiny host function.
 | --- | --- |
 | `common/common.h` | The integer and tick types everything shares. |
 | `common/clock.h`, `common/net.h`, `common/part.h` | Time, the voltage on a net, and a part that drives or reads one. |
+| `common/faults.h`, `common/random.h` | Named places in a composition where a fault can be attached, what a fault does and when, and the repeatable random numbers behind noise and chance. |
+| `common/kline.h` | A K-line: the wired-AND of two ends that send UART characters, the faults of the wire, and a receiver that samples it. |
 | `common/irq_line.h` | An interrupt line a device raises and a controller sinks. |
 | `common/can_bus.h` | `CanBus`, `CanNode`, the bus `Tap` and `BusFault`. |
 | `common/snapshot_io.h` | `put_value`/`get_value` for trivially copyable state. |
@@ -60,7 +62,8 @@ only [flexcan](flexcan.html) does so far.
 
 `sim_common_test_timed` checks the schedule's order and its repeated passes;
 `sim_common_test_jit_probe` runs generated code on the host;
-`sim_common_test_soc_map` holds the checks to mistakes made on purpose, and
+`sim_common_test_faults` and `sim_common_test_kline` check the fault points and the
+K-line; `sim_common_test_soc_map` holds the checks to mistakes made on purpose, and
 `sim_common_test_core_target` and `sim_common_test_engine_diff` check the shared debugger half
 and the engine comparison. The rest is exercised
 through [hc08](hc08.html#tests), [e200](e200.html#tests) and

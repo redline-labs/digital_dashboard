@@ -61,6 +61,7 @@ variant is a new type.
 | `avr` | `sims/cpu/avr` | An 8-bit AVR core: instruction set, machine, disassembler, assembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [avr](avr.html) |
 | `c166` | `sims/cpu/c166` | The C166S V2 core (XC2000): instruction set, machine with the interrupt nodes and the PEC, disassembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [c166](c166.html) |
 | `hcs12` | `sims/cpu/hcs12` | The HCS12 (CPU12) core: instruction set, machine, disassembler, and interpreter, block and (on x86-64 hosts) JIT engines. | [hcs12](hcs12.html) |
+| `mcore` | `sims/cpu/mcore` | The M·CORE M340 (SC560002): instruction set, machine with the protection unit and the cache, a cost model in cycles, disassembler, and interpreter, block and (on x86-64 and AArch64 hosts) JIT engines. | [mcore](mcore.html), [hardware notes](mcore-core.html), [timing](mcore-timing.html) |
 | `sim_decompile` | `sims/decompile` | C from a core's code: Ghidra's decompiler, told about the core by constexpr tables and P-code. Every core has its half. | [sim study](study.html) |
 | `sim_annotations`, `sim_study` | `sims/annotations`, `sims/study` | What is known about a firmware, in SQLite with its history; and the methods that apply it to the C. | [sim study](study.html) |
 | `gz60` | `sims/soc/gz60` | The MC68HC908GZ60's modules around the core, MSCAN included. | [gz60](gz60.html) |

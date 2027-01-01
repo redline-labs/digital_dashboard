@@ -190,7 +190,8 @@ class Machine final : public common::BusHost {
     // ------------------------------------------------------------------ reset, power and clockless states
     // Resets the devices, then the core, which starts at the address in word 0 of the vector table at `vbr`.
     void reset(uint32_t vbr);
-    // The chip is held in reset, or has no supply: its devices are reset and the core stops, until reset().
+    // The chip is held in reset, or has no supply: its devices are reset and the core stops. Whoever lets
+    // it go sets `powered` and calls reset().
     void hold_reset();
     bool powered = true;  // while false, time passes and the core does not run
     // The chip asks for a reset: `on_reset_request` is called before the next instruction, and does it.

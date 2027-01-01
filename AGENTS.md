@@ -551,7 +551,10 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     a JIT each for x86-64 and AArch64),
                     armv7 (Cortex-A9: A32/T32, VFPv3, NEON, the MMU), avr
                     (8-bit AVR; its JIT is x86-64 only), c166 (C166S V2;
-                    likewise), hcs12 (CPU12; likewise). Each has its half of the debugger in target.h;
+                    likewise), hcs12 (CPU12; likewise), mcore (M·CORE M340;
+                    its JIT is for x86-64 and AArch64, the latter never run
+                    on such a host). Each has its half of the debugger in
+                    target.h;
                     a board adds only its own names
   soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
                     atmega32c1, xc2300d (XC2331D), mc9s12p (MC9S12P32)

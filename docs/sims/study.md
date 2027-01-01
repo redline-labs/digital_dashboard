@@ -16,8 +16,7 @@ line too.
 The C comes from Ghidra's decompiler, built in with one bug fixed. What the
 instructions mean comes from the simulator's own definitions ([c166](c166.html),
 [avr](avr.html), [hc08](hc08.html), [hcs12](hcs12.html), [e200](e200.html),
-[armv7](armv7.html)), so
-there is no Ghidra processor module, no SLEIGH and no project. Nothing runs
+[armv7](armv7.html), [mcore](mcore.html)), so there is no Ghidra processor module, no SLEIGH and no project. Nothing runs
 here, but what the firmware did in the board's simulator can be [recorded and
 shown beside it](#what-the-simulator-saw).
 
