@@ -540,7 +540,9 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
                     grids, verbatim, mmap'd at run time) + factor_graph (fixed-lag
                     and batch smoothers) + imu_preint + vehicle_estimator (the
                     estimation problem, no bus) + calibration_store (what
-                    it learned, kept in SQLite) -- docs/design/state-estimation.md
+                    it learned, kept in SQLite) -- docs/design/state-estimation.md,
+                    vehicle_dynamics (a car on four tyres, simulated) --
+                    docs/libs/vehicle_dynamics.md
 sims/               emulators standing in for hardware, WORKSTATION ONLY:
   common/           what every simulator is wired from: time (Timed,
                     Schedule), IRQ lines, the CAN bus between controllers,

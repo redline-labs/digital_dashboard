@@ -97,6 +97,9 @@ add_subdirectory(imu_preint)
 # The vehicle state estimator and its driving simulator. After everything
 # above it in the estimation stack.
 add_subdirectory(vehicle_estimator)
+# A car on its tyres, for closed-loop simulation. After text_parse, which reads
+# its tyre files.
+add_subdirectory(vehicle_dynamics)
 # The estimator's learned installation, kept between sessions in SQLite.
 # Generic rows; links nothing above it.
 add_subdirectory(calibration_store)
