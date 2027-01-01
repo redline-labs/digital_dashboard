@@ -78,6 +78,19 @@ TEST(flexcan_out_of_reset_is_the_variants) {
     CHECK_EQ(on.read(0x00, 4), 0x5980000Fu);
 }
 
+// As a boot loader before the simulated program left it.
+TEST(flexcan_out_of_reset_as_the_board_says) {
+    Bare r;
+    r.can.set_mcr_out_of_reset(0x5980);
+    CHECK_EQ(r.mcr(), 0x5980u);
+    r.set_mcr(kRun);
+    r.can.reset();
+    CHECK_EQ(r.mcr(), 0x5980u);
+    CHECK(throws([&] { r.can.set_mcr_out_of_reset(0x0001); }));  // running
+    r.can.reset();
+    CHECK_EQ(r.mcr(), 0x5980u);
+}
+
 TEST(flexcan_mcr_bits_a_part_does_not_have_read_as_built) {
     Bare r(kManyLines);
     r.set_mcr(0xFFFF & ~kSoftReset);
@@ -391,6 +404,17 @@ TEST(flexcan_timer_lanes) {
 }
 
 // TIMER counts the bit time the bus runs at, also where the tick is no multiple of the bit rate.
+// A store of one byte that no read came before: the other holds the running count.
+TEST(flexcan_a_timer_byte_store_keeps_the_other_byte) {
+    Bare r;
+    r.set_mcr(0x5000);
+    r.set_control(k500k);
+    r.set_mcr(0x0000);
+    r.at_us(0x1234 * kBitUs);
+    r.write(0x0B, 1, 0x00);
+    CHECK_EQ(r.timer(), 0x1200u);
+}
+
 TEST(flexcan_bit_time_is_one_value) {
     using sim::peripherals::flexcan::Control;
     static_assert(kClocks.bit_ticks(Control(k500k)) == 480);
@@ -421,6 +445,12 @@ TEST(flexcan_a_new_system_clock_changes_the_bit_rate) {
     Rig oscillator({}, 0x001B0006);  // from the oscillator: unmoved
     oscillator.can.set_system_clock(40'000'000, 0);
     CHECK_EQ(oscillator.can.bit_rate(), 500'000u);
+    for (const double us : {1000.8, 1001.6, 1002.4, 1003.2}) {  // within its bits: TIMER loses none of them
+        oscillator.at_us(us);
+        oscillator.can.set_system_clock(us > 1002 ? 80'000'000 : 20'000'000, oscillator.host.t);
+    }
+    oscillator.at_us(1010.2);
+    CHECK_EQ(oscillator.timer(), 505u);
 }
 
 // ---- soft reset, and the MCU's
@@ -456,6 +486,39 @@ TEST(flexcan_soft_reset_leaves_the_other_nodes_frame_on_the_wire) {
     r.at_us(next_at + bus_us(f) + 10);
     CHECK_EQ(r.code(5), 2u);
     CHECK_EQ(r.can.statistics().dropped, 1u);
+}
+
+// Our own frame ends with the reset, and the one waiting behind it starts at once: granted by a write, by a read of
+// MCR, by time, and by a reset of the MCU.
+TEST(flexcan_reset_lets_the_frame_behind_ours_start) {
+    const Frame f = data_frame(0x0AA);
+    const auto check = [&](std::optional<FlexCan::Delay> delay, const auto& reset) {
+        Rig r;
+        if (delay) {
+            r.can.delay_soft_reset(0, kForever, *delay);
+        }
+        r.at_us(1000);
+        r.request(3, 0x100);
+        r.at_us(1100);  // (ours is on the bus)
+        r.deliver(f);
+        reset(r);
+        CHECK_EQ(r.can.statistics().dropped, 0u);
+        const uint64_t next = r.can.next_event();
+        CHECK(next <= r.host.t + uint64_t((bus_us(f) + 10) * double(kTicksPerUs)));
+        r.at_us(r.now_us() + bus_us(f) + 10);
+        CHECK_EQ(r.can.statistics().dropped, 1u);
+        CHECK(r.sent.empty());
+    };
+    check({}, [](Rig& r) { r.set_mcr(kRun | kSoftReset); });
+    check(FlexCan::Delay{.polls = 0}, [](Rig& r) {
+        r.set_mcr(kRun | kSoftReset);
+        r.mcr();
+    });
+    check(FlexCan::Delay{.delay_us = 5}, [](Rig& r) {
+        r.set_mcr(kRun | kSoftReset);
+        r.at_us(1105);
+    });
+    check({}, [](Rig& r) { r.can.reset(); });
 }
 
 // Across a reset of the MCU too, and the frame waiting behind it is not lost.
@@ -574,6 +637,17 @@ TEST(flexcan_a_frame_in_disable_mode_sets_the_wake_up_interrupt) {
     CHECK(!r.lines.wake());
     r.set_mcr(kRun | kDetect | kMask);
     CHECK(r.lines.wake());
+
+    // the request goes as disable mode starts, here after the frame on the bus
+    r.at_us(3000);
+    r.deliver(data_frame(0x0AA));
+    r.at_us(3050);
+    r.set_mcr(kDisable | kDetect | kMask);
+    CHECK(!disabled(r));
+    CHECK(r.lines.wake());
+    r.at_us(3400);
+    CHECK(disabled(r));
+    CHECK(!r.lines.wake());
 }
 
 // ---- the controller's own faults
@@ -599,6 +673,15 @@ TEST(flexcan_buffer_bits_can_stick) {
     CHECK_EQ(r.read(0x3F0, 4), 0x55555555 & ~0x100u);
     r.write(0x3F4, 4, 0xAAAAAAAA);
     CHECK_EQ(r.read(0x3F4, 4), 0xAAAAAAAAu);
+
+    // under a frame received while they stuck, though the access that shows it comes later
+    Rig receiving;
+    receiving.can.stick_buffer_bits(0, 0.001, Rig::cs(5) + 8, 0xFF, 0);
+    receiving.arm(5, 0x123);
+    receiving.at_us(100);
+    receiving.deliver(data_frame(0x123, {1, 2, 3, 4}));
+    receiving.at_us(2000);
+    CHECK_EQ(receiving.word0(5), 0x01020300u);
 }
 
 TEST(flexcan_a_disable_can_be_acknowledged_late_or_never) {

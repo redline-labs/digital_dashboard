@@ -631,6 +631,9 @@ TEST(flexcan_a_busy_code_written_by_the_cpu_is_reported) {
     spdlog::set_default_logger(
         std::make_shared<spdlog::logger>("capture", std::make_shared<spdlog::sinks::ostream_sink_mt>(text)));
     Rig r;
+    r.write(Rig::cs(1), 4, 0x5555'5555);  // (a RAM test's words are not)
+    r.write(Rig::cs(1), 4, 0xAAAA'AAAA);
+    CHECK(text.str().find("BUSY") == std::string::npos);
     r.set_code(1, 0x03);
     CHECK(text.str().find("BUSY") != std::string::npos);
     r.at_us(1000);

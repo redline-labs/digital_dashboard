@@ -110,6 +110,10 @@ class Mcr {
     constexpr bool individual_masks() const {
         return has(kIndividualMasking);
     }
+    // the whole module is for supervisors only, not MCR alone: a bus that knows who accesses it asks this
+    constexpr bool supervisor_only() const {
+        return has(kSupervisor);
+    }
     constexpr bool wake_detecting() const {
         return disabled() && has(kWakeDetect);
     }

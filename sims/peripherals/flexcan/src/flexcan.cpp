@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include <spdlog/spdlog.h>
@@ -37,6 +38,15 @@ size_t register_bytes(const Variant& v) {
     return v.has_individual_masks() ? kIndividualMasks + 4 * v.buffers : kBuffers + kBufferBytes * v.buffers;
 }
 
+// A seed of its own for each name (FNV-1a).
+uint64_t seed_of(std::string_view name) {
+    uint64_t hash = 0xCBF29CE484222325;
+    for (const char c : name) {
+        hash = (hash ^ uint8_t(c)) * 0x100000001B3;
+    }
+    return hash;
+}
+
 // Whether an access of `size` at `offset` touches the byte `at`.
 constexpr bool touches(uint32_t offset, unsigned size, uint32_t at) {
     return offset <= at && at < offset + size;
@@ -49,6 +59,8 @@ FlexCan::FlexCan(std::string name, const Variant& variant, Clocks clocks)
       buffer_irq(variant.groups.size()),
       variant_(variant),
       clocks_(clocks),
+      mcr_out_of_reset_(variant.mcr_out_of_reset),
+      error_seed_(seed_of(this->name())),
       regs_(register_bytes(variant)),
       bit_ticks_(1) {
     if (clocks.tick_hz == 0 || clocks.system_hz == 0 || clocks.oscillator_hz == 0) {
@@ -62,13 +74,24 @@ void FlexCan::reset() {
     for (const Register& r : kRegisters) {
         regs_.set32(r.offset, r.reset);
     }
-    set_mcr(Mcr(variant_.mcr_out_of_reset));
+    set_mcr(Mcr(mcr_out_of_reset_));
     const State before = std::exchange(state_, State{});
     state_.present = before.present;  // (time goes on)
     keep_the_wire(before);
     bit_ticks_ = clocks_.bit_ticks(Control(state_.taken_cr));
     update_irq();
+    try_start(state_.present);  // (the frame behind ours)
     replan();
+}
+
+void FlexCan::set_mcr_out_of_reset(uint32_t mcr) {
+    Variant variant = variant_;
+    variant.mcr_out_of_reset = mcr;
+    if (!is_sound(variant)) {
+        throw std::invalid_argument("flexcan: an MCR the module cannot have out of reset");
+    }
+    mcr_out_of_reset_ = mcr;
+    set_mcr(Mcr(mcr));
 }
 
 // What the bus does is not the module's: through a reset another node's frame runs on to its end, unseen, as one that
@@ -190,6 +213,7 @@ void FlexCan::enter_disable(uint64_t t) {
     state_.disable_request_at = kNever;
     set_mcr(before.with_status(before.frozen(), true));
     module_stop_changed(before.stopped(), t, true);
+    update_irq();  // (a wake-up request ends with disable mode's start)
 }
 
 // Only a fault keeps a soft reset pending.
@@ -258,6 +282,7 @@ void FlexCan::soft_reset(uint64_t t) {
         on_fault_state(state_.fault_state);
     }
     update_irq();
+    try_start(t);  // (the frame behind ours)
 }
 
 // Requests whose delay is counted in reads of MCR; the others are granted when their time comes.
@@ -402,10 +427,12 @@ void FlexCan::set_system_clock(uint64_t hz, uint64_t now) {
         throw std::invalid_argument("flexcan: a clock of 0 Hz");
     }
     sync(now);
-    set_timer(state_.present, timer_value(state_.present));
     clocks_.system_hz = hz;
-    bit_ticks_ = clocks_.bit_ticks(Control(state_.taken_cr));
-    replan();
+    if (Control(state_.taken_cr).has(Control::kSystemClock)) {  // (from the oscillator, TIMER keeps its phase too)
+        set_timer(state_.present, timer_value(state_.present));
+        bit_ticks_ = clocks_.bit_ticks(Control(state_.taken_cr));
+        replan();
+    }
 }
 
 // ---- what the registers read
@@ -614,6 +641,9 @@ void FlexCan::write_buffer(uint32_t offset, unsigned size, uint32_t value) {
     }
 
     if ((buffer.raw_code() & 1) != 0) {
+        if (size == 4 && (value == 0x5555'5555 || value == 0xAAAA'AAAA)) {
+            return;  // (a RAM test's)
+        }
         static model_gap::Once<16> once;
         model_gap::warn(once, buffer.raw_code(),
                         "{}: buffer {} written with CODE 0x{:x}, a BUSY code only the module sets: taken as inactive",

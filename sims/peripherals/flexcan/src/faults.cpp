@@ -3,7 +3,6 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 
 #include "common/time.h"
@@ -41,14 +40,10 @@ constexpr double kFastClimbS = 25e-6;
 constexpr uint32_t kFastClimbStep = 9;
 constexpr double kRateTolerance = 0.01;  // a rate further off cannot take part in the bus
 
-// xorshift64*, from a seed of the controller's name: the same run gives the same errors, two controllers others.
-uint64_t error_seed(std::string_view name, size_t fault) {
-    uint64_t hash = 0xCBF29CE484222325;
-    for (const char c : name) {
-        hash = (hash ^ uint8_t(c)) * 0x100000001B3;
-    }
-    const uint64_t seed = hash ^ (fault + 1);
-    return seed != 0 ? seed : 1;
+// xorshift64*.
+uint64_t error_seed(uint64_t seed, size_t fault) {
+    const uint64_t own = seed ^ (fault + 1);
+    return own != 0 ? own : 1;
 }
 
 double next_uniform(uint64_t& x) {
@@ -215,7 +210,7 @@ void FlexCan::wire_faults_changed(const std::vector<BusFault>& faults) {
                       .error = f.error,
                       .from = to_ticks(f.start_s, hz),
                       .until = to_ticks(f.end_s, hz),
-                      .error_period = f.error_flags_per_s > 0 ? to_ticks(1 / f.error_flags_per_s, hz) : kNever,
+                      .error_period = f.error_flags_per_s > 0 ? to_ticks(double(hz) / f.error_flags_per_s, 1) : kNever,
                       .bit_ticks = to_ticks(1.0 / std::max(1u, f.bit_rate), hz)});
 
         size_t old = 0;
@@ -296,7 +291,7 @@ void FlexCan::fault_boundary(uint64_t t) {
 
     switch (fault.mode) {
         case BusFault::Mode::Errors:
-            state_.error_rng[boundary.fault] = error_seed(name(), boundary.fault);
+            state_.error_rng[boundary.fault] = error_seed(error_seed_, boundary.fault);
             plan_error_flag(t, boundary.fault);
             break;
         case BusFault::Mode::Disturb:
@@ -354,7 +349,8 @@ void FlexCan::plan_error_flag(uint64_t t, size_t fault) {
     state_.next_error_flag[fault] = kNever;
     if (f.error_period != kNever) {
         const double gap = -std::log1p(-next_uniform(state_.error_rng[fault])) * double(f.error_period);
-        state_.next_error_flag[fault] = common::later(t, std::max(bit_ticks_, to_ticks(gap, 1)));  // (the end stops it)
+        // (the fault's end stops it)
+        state_.next_error_flag[fault] = common::later(t, std::max(bit_ticks_, to_ticks(std::floor(gap), 1)));
     }
 }
 
@@ -458,7 +454,10 @@ void FlexCan::start_unacknowledged(uint64_t t, size_t queued) {
 }
 
 void FlexCan::plan_alone_counts(uint64_t frame_ticks, bool sender_passive) {
-    const double frame_s = double(frame_ticks) / double(clocks_.tick_hz);
+    // Whole steps of the frame's time, from ticks: a quotient of seconds can fall just short of the whole number.
+    const auto steps_of = [&](double seconds) {
+        return frame_ticks / std::max<uint64_t>(1, to_ticks(seconds, clocks_.tick_hz));
+    };
     const bool own_request = state_.tx_pending && pick_tx().has_value();
     const bool passive = is_passive(state_.tec, state_.rec);
     uint32_t tec = state_.tec;
@@ -496,7 +495,7 @@ void FlexCan::plan_alone_counts(uint64_t frame_ticks, bool sender_passive) {
         errors = esr::kBit1Error | esr::kFormError;
         if (!passive) {
             state_.lone_try_time = 0;
-            for (auto steps = uint32_t(frame_s / kSlowActiveErrorS); steps > 0 && tec < kPassiveAt; --steps) {
+            for (uint64_t steps = steps_of(kSlowActiveErrorS); steps > 0 && tec < kPassiveAt; --steps) {
                 tec += kErrorStep;
             }
         } else {
@@ -510,7 +509,7 @@ void FlexCan::plan_alone_counts(uint64_t frame_ticks, bool sender_passive) {
         }
     } else if (rec <= kRecCap) {
         errors = esr::kBit1Error | esr::kFormError | esr::kStuffError;
-        for (auto steps = uint32_t(frame_s / kFastClimbS); steps > 0 && rec <= kRecCap; --steps) {
+        for (uint64_t steps = steps_of(kFastClimbS); steps > 0 && rec <= kRecCap; --steps) {
             rec += kFastClimbStep;
         }
     } else {

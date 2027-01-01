@@ -1,7 +1,9 @@
 // Error confinement: the counters, error passive, bus off and its recovery, under each fault of the wire, with the
 // transceiver in standby, and alone on the bus with one sender.
+#include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -124,6 +126,40 @@ TEST(flexcan_error_flags_on_an_idle_bus_count_for_a_receiver) {
     CHECK(r.rec() >= 60 && r.rec() <= 140);
     CHECK_EQ(r.tec(), 0u);
     CHECK_EQ(r.esr() & 0x0400, 0x0400u);
+}
+
+// The times of the flags are random, and the same in every run: from the controller's name, or from a seed.
+TEST(flexcan_error_flags_come_from_a_seed) {
+    const auto times = [](const char* name, std::optional<uint64_t> seed) {
+        Host host;
+        FlexCan can(name, k64Buffers, kClocks);
+        can.host = &host;
+        if (seed) {
+            can.seed_error_flags(*seed);
+        }
+        CanBus bus;
+        can.attach(bus);
+        bus.set_faults({error_flags(0, 1, 1000)});
+        can.write(0x00, 2, kRun);
+        std::vector<uint64_t> events;
+        while (events.size() < 20 && can.next_event() < kClocks.tick_hz) {
+            host.t = can.next_event();
+            events.push_back(host.t);
+            can.sync(host.t);
+        }
+        return events;
+    };
+    const std::vector<uint64_t> first = times("one", {});
+    CHECK_EQ(first.size(), 20u);
+    CHECK(first == times("one", {}));
+    CHECK(first != times("two", {}));
+    const std::vector<uint64_t> seeded = times("one", 7);
+    CHECK(seeded == times("two", 7));
+    // (as gaps of whole ticks, rounded down: a recorded run goes on giving the same)
+    for (const uint64_t flag : std::initializer_list<uint64_t>{426'130, 435'224, 631'776, 1'433'514, 1'899'764}) {
+        CHECK(std::ranges::find(seeded, flag) != seeded.end());
+    }
+    CHECK(times("one", 7) != times("one", 8));
 }
 
 // Stuck dominant in our frame: bus off, and no recessive bits to recover by. Beginning while we listen: error passive,
@@ -443,6 +479,29 @@ TEST(flexcan_alone_at_another_rate_counts_errors) {
         CHECK_EQ(r.rec(), 128u);
         CHECK(r.sent.empty());
     }
+}
+
+// Counted in whole steps of the frame's time: 50 us each at a slower rate. A frame of 75 bits is 3, though 150 us over
+// 50 us comes out below it in floating point.
+TEST(flexcan_alone_counts_every_step_of_a_frame) {
+    Rig r({wire_fault(Mode::Alone, 0, 1)});
+    r.set_mcr(kFreeze);
+    r.at_us(5);
+    r.set_control(0x13000000u | (kControl & 0x00FFFFFF));
+    r.set_mcr(kRun);
+    std::optional<Frame> frame;  // 75 bits up to where its sender is done with the error flag
+    for (uint32_t id = 0; id < 0x800 && !frame; id++) {
+        const Frame candidate = data_frame(id, {0x00, 0x0F});
+        if (frame_bits(candidate).to_ack_delimiter - 1 + 17 == 75) {
+            frame = candidate;
+        }
+    }
+    CHECK(frame.has_value());
+    r.at_us(1000);
+    r.request(1, 0x7A0);  // (too late to start before the frame)
+    r.deliver(frame.value_or(Frame{}));
+    r.at_us(1000 + 75 * kBitUs + 1);
+    CHECK_EQ(r.tec(), 3 * 8u);
 }
 
 // At the sender's rate the module acknowledges, and nothing is counted.

@@ -59,6 +59,9 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
         bus.attach(*this);
     }
 
+    flexcan::Mcr mcr() const {
+        return flexcan::Mcr(regs_.get(flexcan::kMcr, 2));
+    }
     // The bit rate on the wire (bit/s), 0 while the module is disabled or frozen.
     uint32_t bit_rate() const;
     uint64_t bit_ticks() const {
@@ -95,6 +98,10 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
         return statistics_.received;
     }
 
+    // Another value of MCR's high half out of reset than the variant's, now and at each reset: for a board whose boot
+    // loader has run before the program that is simulated. Said before the run, and not in a snapshot.
+    void set_mcr_out_of_reset(uint32_t mcr);
+
     // The system clock changed (CR's CLK_SRC = 1 runs from it). The tick's rate does not change.
     void set_system_clock(uint64_t hz, uint64_t now);
 
@@ -121,6 +128,11 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
     void delay_disable_ack(double from_s, double until_s, Delay delay);
     void delay_freeze_ack(double from_s, double until_s, Delay delay);
     void delay_soft_reset(double from_s, double until_s, Delay delay);
+    // The random times of a faulty node's error flags (BusFault::Mode::Errors) follow from this, and by themselves from
+    // the controller's name: two controllers should differ, and two runs should not.
+    void seed_error_flags(uint64_t seed) {
+        error_seed_ = seed;
+    }
     void clear_controller_faults() {
         controller_faults_.clear();
     }
@@ -350,9 +362,6 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
         return host ? host->now() : state_.present;
     }
     void replan();
-    flexcan::Mcr mcr() const {
-        return flexcan::Mcr(regs_.get(flexcan::kMcr, 2));
-    }
     void set_mcr(flexcan::Mcr mcr) {
         regs_.set(flexcan::kMcr, 2, mcr.bits());
     }
@@ -476,6 +485,8 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
 
     const flexcan::Variant& variant_;
     flexcan::Clocks clocks_;
+    uint32_t mcr_out_of_reset_;
+    uint64_t error_seed_;
     common::CanBus* bus_ = nullptr;
     Registers regs_;
     State state_;

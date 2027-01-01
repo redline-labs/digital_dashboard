@@ -432,6 +432,43 @@ TEST(flexcan_a_queue_keeps_its_order_across_ids) {
 }
 
 // A host that sends faster than the bus carries loses frames; it does not fill the memory.
+// What the bus itself does: a frame for every node but its sender, in the order they were attached, after the tap.
+TEST(flexcan_the_bus_delivers_through_its_tap) {
+    struct Node final : CanNode {
+        std::vector<uint32_t> heard;
+        bool takes = false;
+        bool receive(const sim::common::CanFrame& frame, const CanNode&, uint64_t) override {
+            heard.push_back(frame.id);
+            return takes;
+        }
+    };
+    Node a;
+    Node b;
+    Node c;
+    CanBus bus;
+    for (Node* node : {&a, &b, &c}) {
+        bus.attach(*node);
+    }
+    CHECK(!bus.send(a, to_bus(data_frame(0x123)), 0));  // nobody takes it
+    c.takes = true;
+    CHECK(bus.send(b, to_bus(data_frame(0x123)), 0));
+    CHECK_EQ(a.heard.size(), 1u);
+    CHECK_EQ(b.heard.size(), 1u);
+    CHECK_EQ(c.heard.size(), 2u);
+
+    uint64_t tapped_at = 0;
+    bus.tap = [&](sim::common::CanFrame& frame, uint64_t now) {
+        tapped_at = now;
+        frame.id ^= 1;
+        return frame.id != 0x1FF;
+    };
+    CHECK(bus.send(a, to_bus(data_frame(0x123)), 9));
+    CHECK_EQ(tapped_at, 9u);
+    CHECK_EQ(c.heard.back(), 0x122u);
+    CHECK(!bus.send(a, to_bus(data_frame(0x1FE)), 10));  // dropped
+    CHECK_EQ(c.heard.size(), 3u);
+}
+
 TEST(flexcan_the_queue_has_an_end) {
     Rig r;
     Adapter node({CanTransmitter::Kind::Node, 0});
