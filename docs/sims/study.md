@@ -22,7 +22,7 @@ shown beside it](#what-the-simulator-saw).
 
 Every board has it: [blackbox](blackbox.html), whose examples are used here,
 [grayhill3k](grayhill3k.html), [m150](m150.html), [pdm32](pdm32.html),
-[racegrade_tc8](racegrade_tc8.html) and [bd992](bd992.html).
+[racegrade_tc8](racegrade_tc8.html), [mk60e5](mk60e5.html) and [bd992](bd992.html).
 
 ## Running it
 
@@ -146,8 +146,8 @@ Record one thing at a time. `only_in` then leads straight to the code behind a
 message, an input or a fault. What never ran is not dead: nobody has done what it
 is for.
 
-The Black Box and the TC8 can be recorded for this. The cores of the keypad, the
-M150 and the PDM32 have no recorder, and what the BD992's `sim_profile` saves is
+The Black Box, the TC8 and the MK60E5 can be recorded for this. The
+cores of the keypad, the M150 and the PDM32 have no recorder, and what the BD992's `sim_profile` saves is
 [another format](index.html), for disassemblers.
 
 Variables on the stack are not recorded. Recordings are kept beside

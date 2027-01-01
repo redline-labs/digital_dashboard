@@ -596,6 +596,9 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
     racegrade_tc8/  a RaceGrade TC8 thermocouple amplifier (on
                     soc/mc9s12p), sim serve|run|study racegrade_tc8 --
                     docs/sims/racegrade_tc8.md
+    mk60e5/         a Continental MK60E5 ABS/DSC unit in a simulated E92 M3
+                    (on soc/sc560002 and libs/vehicle_dynamics), sim
+                    serve|run|study mk60e5 -- docs/sims/mk60e5.md
   app/              `sim`, the one executable: sim serve|run BOARD, one board
                     per process; its table of boards is boards.h
   tools/            check_layers.py (the boards' include direction, by hand)

@@ -37,6 +37,7 @@ MCP `sim_*` tools then take `board` to say which one is meant.
 | `grayhill3k_sim` | A Grayhill 3K CANopen keypad running its own firmware, its CAN on zenoh as `can_bridge` would put a real one's. Keys are pressed and indicators read back through the agent tools. | the keypad's flash and EEPROM images | [grayhill3k_sim](grayhill3k.html) |
 | `blackbox_sim` | A Turbosmart Black Box electronic wastegate controller running its own firmware, its CAN on zenoh as `can_bridge` would put a real one's. No motor or wastegate is modelled. | a dump of a unit's flash | [blackbox_sim](blackbox.html) |
 | `racegrade_tc8_sim` | A RaceGrade TC8 eight-channel thermocouple amplifier running its own firmware, its CAN on zenoh as `can_bridge` would put a real one's. Temperatures are set by name. | an image of a unit's flash | [racegrade_tc8_sim](racegrade_tc8.html) |
+| `mk60e5_sim` | A Continental MK60E5 ABS and stability controller running its own firmware in a simulated BMW E92 M3 that it brakes, its powertrain CAN on zenoh as `can_bridge` would put the car's. | a unit's flash (a `.0pa` programming file, an ELF or a raw image) | [mk60e5_sim](mk60e5.html), [its car](mk60e5-car.html) |
 | `bd992_sim` | A Trimble BD992 GNSS receiver running its own firmware on an emulated Zynq-7010, its CAN on zenoh. Work in progress: CAN works, but there are no satellites. | the receiver's firmware (`.timg`) | [bd992_sim](bd992.html) |
 
 [sim study](study.html) is for working out what a firmware does: its functions as
@@ -96,8 +97,8 @@ its agent methods and the MCP `sim_*` tools:
 - stopping: breakpoints by function or address, watches on memory (stopping or recording), with conditions;
 - reading: values by name (registers, symbols at 8, 16 or 32 bits or as a float, addresses, and the device's own names), registers, disassembly from the same tables the CPU executes, a backtrace, memory;
 - snapshots of the whole device;
-- profiling, on the c166, hcs12 and armv7 boards: `profile.start` / `stop` / `clear` / `status` / `save` (MCP
-  `sim_profile`). On a c166 and an hcs12 it is for [sim study](study.html#what-the-simulator-saw). On an armv7 they
+- profiling, on the c166, hcs12, mcore and armv7 boards: `profile.start` / `stop` / `clear` / `status` / `save` (MCP
+  `sim_profile`). On a c166, an hcs12 and an mcore it is for [sim study](study.html#what-the-simulator-saw). On an armv7 they
   record every instruction that runs and every indirect branch taken (`blx` through a register, jump tables,
   `tbb`/`tbh`, loads to the pc) with its target. These are what a disassembler cannot find by reading the code.
   `save` writes text: `R start end arm|thumb` for each run of executed code, and
