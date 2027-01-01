@@ -53,9 +53,9 @@ ResetController::ResetController(const common::FaultSite& site)
 
 void ResetController::connect_power_good(common::Net<bool>& good, std::function<uint32_t()> ram_salt) {
     good_ = &good;
-    good.listen([this, ram_salt = std::move(ram_salt)](bool up, uint64_t) {
+    good.listen([this, salt = std::move(ram_salt)](bool up, uint64_t) {
         if (up) {
-            power_up(ram_salt ? ram_salt() : 0);
+            power_up(salt ? salt() : 0);
         } else {
             power_lost();
         }

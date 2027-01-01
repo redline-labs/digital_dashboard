@@ -315,12 +315,12 @@ int Machine::add_data_watch(common::DataWatch watch) {
     const auto kinds = uint8_t((watch.on_read ? access::kRead : 0) | (watch.on_write ? access::kWrite : 0));
     const uint64_t begin = watch.begin;
     const uint64_t end = watch.end;
-    return on_data(begin, end, kinds, [watch = std::move(watch)](Machine& m, const DataAccess& a) {
+    return on_data(begin, end, kinds, [w = std::move(watch)](Machine& m, const DataAccess& a) {
         const bool write = a.kind == access::kWrite;
         for (unsigned i = 0; i < a.size; i++) {
             const uint32_t at = a.address + i;
             const auto byte = uint8_t(a.value >> (8 * (a.size - 1 - i)));
-            if (watch.covers(at, write) && watch.fn && watch.fn(at, byte, write)) {
+            if (w.covers(at, write) && w.fn && w.fn(at, byte, write)) {
                 m.request_break();
             }
         }
