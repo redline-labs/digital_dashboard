@@ -1,6 +1,6 @@
 # What every emulator is wired from: simulated time (Clock), the electrical net
 # between parts (Net, Part, IrqLine), a CAN bus between simulated controllers
-# (CanBus, CanNode, Tap), snapshot I/O, and the record of where a model is known
+# (CanBus, CanNode, Tap), a K-line (KLine), named places for faults (faults.h), snapshot I/O, and the record of where a model is known
 # to be incomplete (model_gap), files and time conversions. No CPU and no device in particular -- sims/cpu/hc08,
 # sims/cpu/e200 and sims/soc/gz60 sit on it, and sims/ assembles a whole product from
 # them.
@@ -27,6 +27,14 @@ add_project_test(TARGET sim_common_test_soc_map LABELS sim_common unit)
 add_executable(sim_common_test_engine_diff tests/test_engine_diff.cpp)
 target_link_libraries(sim_common_test_engine_diff PRIVATE sim_common mctest)
 add_project_test(TARGET sim_common_test_engine_diff LABELS sim_common unit)
+
+add_executable(sim_common_test_faults tests/test_faults.cpp)
+target_link_libraries(sim_common_test_faults PRIVATE sim_common mctest)
+add_project_test(TARGET sim_common_test_faults LABELS sim_common unit)
+
+add_executable(sim_common_test_kline tests/test_kline.cpp)
+target_link_libraries(sim_common_test_kline PRIVATE sim_common mctest)
+add_project_test(TARGET sim_common_test_kline LABELS sim_common unit)
 
 # What a debugger asks of a simulated device, and the names it uses: a DebugTarget, the firmware's symbols and C, the
 # board's signals. The debugger itself is sims/host/debug; this is down here so that each core can have its own target
