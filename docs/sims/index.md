@@ -71,6 +71,7 @@ variant is a new type.
 | `sim_mscan` | `sims/peripherals/mscan` | What every Freescale MSCAN has in common: message buffers, filters, bit timing, transmit order. | [mscan](mscan.html) |
 | `sim_flexcan` | `sims/peripherals/flexcan` | FlexCAN2, a CAN controller several SoCs carry: bus timing, arbitration, message buffers, error states, and faults of the wire. | [flexcan](flexcan.html) |
 | `mpc55xx` | `sims/soc/mpc55xx` | The MPC5554 around the e200 core: memory map, boot ROM's reset work, INTC, FlexCAN A-C, eSCI console, stubs. | [mpc55xx](mpc55xx.html) |
+| `sc560002` | `sims/soc/sc560002` | The SC560002 around the M·CORE: memory map, interrupt controller, MIOS timers, queued SPI, SCI, ports, FlexCAN, flash with its error code, memory errors, clock and resets. | [sc560002](sc560002.html), [timers](sc560002-timers.html), [serial](sc560002-serial.html), [CAN](sc560002-can.html), [flash](sc560002-flash.html), [errors, clock, reset](sc560002-system.html) |
 | `zynq7000` | `sims/soc/zynq7000` | The Zynq-7010 around two A9 cores: memory map and OCM remap, the BootROM's work for a Quad-SPI boot, the GIC and MPCore timers, SLCR, UARTs, Quad-SPI, devcfg, I2C, GPIO, CAN, DMA and SD, stubs. | [zynq7000](zynq7000.html) |
 
 ## The host and the debugger

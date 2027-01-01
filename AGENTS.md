@@ -557,7 +557,8 @@ sims/               emulators standing in for hardware, WORKSTATION ONLY:
                     target.h;
                     a board adds only its own names
   soc/              fixed silicon: gz60 (MC68HC908GZ60), mpc55xx (MPC5554),
-                    atmega32c1, xc2300d (XC2331D), mc9s12p (MC9S12P32)
+                    atmega32c1, xc2300d (XC2331D), mc9s12p (MC9S12P32),
+                    sc560002 (an M·CORE part made for ABS units)
   peripherals/      on-die or soft IP more than one SoC carries: flexcan
                     (FlexCAN2; a part is a constexpr Variant), ns16550, mscan
                     (what every MSCAN shares; each SoC has its own device)

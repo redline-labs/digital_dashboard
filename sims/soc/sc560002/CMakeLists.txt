@@ -38,3 +38,42 @@ add_executable(sc560002_test_ports
 )
 target_link_libraries(sc560002_test_ports PRIVATE sc560002_serial mctest)
 add_project_test(TARGET sc560002_test_ports LABELS sc560002 unit)
+
+# ---- system: flash, memory errors, reset, clock
+add_library(sc560002_system STATIC
+    src/error_logic.cpp
+    src/flash_array.cpp
+    src/flash_controller.cpp
+    src/memory_upsets.cpp
+    src/misr.cpp
+    src/plain_page.cpp
+    src/pll.cpp
+    src/reset_controller.cpp
+    src/test_words.cpp
+)
+target_include_directories(sc560002_system PUBLIC include)
+target_link_libraries(sc560002_system PUBLIC mcore sim_common)
+
+foreach(subject errors flash pages pll reset)
+    add_executable(sc560002_test_${subject} tests/test_${subject}.cpp)
+    target_link_libraries(sc560002_test_${subject} PRIVATE sc560002_system mctest)
+    add_project_test(TARGET sc560002_test_${subject} LABELS sc560002 unit)
+endforeach()
+
+# ---- can: peripherals/flexcan on this part's bus
+add_library(sc560002_can STATIC src/can.cpp)
+target_include_directories(sc560002_can PUBLIC include)
+target_link_libraries(sc560002_can PUBLIC mcore sim_flexcan sim_common)
+
+add_executable(sc560002_test_can tests/test_can.cpp)
+target_link_libraries(sc560002_test_can PRIVATE sc560002_can mctest)
+add_project_test(TARGET sc560002_test_can LABELS sc560002 flexcan unit)
+# ---- soc: all of it
+add_library(sc560002 STATIC src/soc.cpp)
+target_include_directories(sc560002 PUBLIC include)
+target_link_libraries(sc560002 PUBLIC sc560002_timers sc560002_serial sc560002_system sc560002_can)
+
+add_executable(sc560002_test_soc tests/test_soc.cpp)
+target_link_libraries(sc560002_test_soc PRIVATE sc560002 mctest)
+target_include_directories(sc560002_test_soc PRIVATE ../../cpu/mcore/tests)
+add_project_test(TARGET sc560002_test_soc LABELS sc560002 unit)
