@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mctest/test.h"
@@ -496,6 +497,56 @@ TEST(hydraulics_fluid_is_conserved_over_an_abs_stop) {
 
     CHECK(hydraulics.calipers[Wheel::FL].bar < 1);
     CHECK(worst_cm3 < 1e-9);
+}
+
+// The sub-steps are fine enough: a modulated stop (the pump on, each inlet and outlet in turn, the suction valves for
+// a while, the release) comes out the same with finer ones, and the integration is of first order, so that what
+// is left of the difference halves with the sub-step.
+TEST(hydraulics_finer_sub_steps_follow_the_same_course) {
+    constexpr int kSteps = 1500;
+    constexpr int kReference = 16 * Hydraulics::kSubstepsPerMillisecond;
+    const auto run = [&](int substeps) {
+        Hydraulics hydraulics;
+        std::vector<double> bars;
+        for (int ms = 0; ms < kSteps; ms++) {
+            Actuators valves{};
+            const double master = ms < 1200 ? std::min(80.0, 0.8 * ms) : std::max(0.0, 80.0 - 0.8 * (ms - 1200));
+            for (Wheel wheel : kWheels) {
+                const int phase = (ms + 37 * int(wheel)) % 150;
+                const bool modulates = ms >= 200 && ms < 1100;
+                valves.wheel[wheel].inlet_amps = modulates && phase < 90 ? 2.0 : 0.0;
+                valves.wheel[wheel].outlet_open_fraction = modulates && phase >= 10 && phase < 25 ? 1.0 : 0.0;
+            }
+            for (Circuit circuit : kCircuits) {
+                const bool builds = ms >= 600 && ms < 800;
+                valves.circuit[circuit].usv_amps = builds ? 1.0 : 0.0;
+                valves.circuit[circuit].hsv_open_fraction = builds ? 1.0 : 0.0;
+            }
+            valves.pump_speed = ms >= 200 && ms < 1150 ? 0.7 : 0.0;
+            hydraulics.step(kStepSeconds, BrakeInputs{.master_bar = master}, valves, substeps);
+            for (Wheel wheel : kWheels) {
+                bars.push_back(hydraulics.calipers[wheel].bar);
+            }
+        }
+        return bars;
+    };
+    const std::vector<double> reference = run(kReference);
+    const auto difference = [&](int substeps) {
+        const std::vector<double> bars = run(substeps);
+        double sum = 0;
+        double largest = 0;
+        for (size_t k = 0; k < bars.size(); k++) {
+            sum += std::abs(bars[k] - reference[k]);
+            largest = std::max(largest, std::abs(bars[k] - reference[k]));
+        }
+        return std::pair{sum / double(bars.size()), largest};
+    };
+    const auto [mean, largest] = difference(Hydraulics::kSubstepsPerMillisecond);
+    const auto [finer_mean, finer_largest] = difference(2 * Hydraulics::kSubstepsPerMillisecond);
+
+    CHECK(largest < 0.1);
+    CHECK(finer_mean < 0.6 * mean);
+    CHECK(finer_largest < 0.6 * largest);
 }
 
 // A caliper gives no more than it holds, also over a step so long that the outlet's flow at the start would
