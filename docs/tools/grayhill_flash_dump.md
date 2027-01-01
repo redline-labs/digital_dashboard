@@ -10,7 +10,7 @@ parent: Tools
 Reads a Grayhill 3K CAN keypad's flash and EEPROM over CAN. It goes through the
 keypad's running application over SDO, so the unit never leaves its
 application and never sees its bootloader. Like
-[pdm_flash_dump](pdm_flash_dump.html), it opens any channel the CAN backends
+[pdmtool](pdmtool.html), it opens any channel the CAN backends
 offer: an adapter here, or a vehicle's bus through
 [can_bridge](../nodes/can_bridge.html) and `zenoh:`.
 

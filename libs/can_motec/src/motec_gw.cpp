@@ -2,6 +2,8 @@
 
 #include "can_motec/motec_gw.h"
 
+#include "crc/crc.h"
+
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
@@ -64,27 +66,6 @@ const char* to_string(Code code)
     return "unknown";
 }
 
-uint16_t crc16_ccitt(std::span<const uint8_t> bytes)
-{
-    // Worked in uint32_t so no step promotes to int; masked back to 16 bits on
-    // every shift, so the one narrowing at the end loses nothing.
-    uint32_t crc = 0xFFFFu;
-    for (const uint8_t byte : bytes)
-    {
-        crc ^= uint32_t{byte} << 8u;
-        for (int bit = 0; bit < 8; ++bit)
-        {
-            const bool carry = (crc & 0x8000u) != 0u;
-            crc = (crc << 1u) & 0xFFFFu;
-            if (carry)
-            {
-                crc ^= 0x1021u;
-            }
-        }
-    }
-    return static_cast<uint16_t>(crc);
-}
-
 std::optional<uint8_t> Frame::status() const
 {
     if (payload.empty())
@@ -109,14 +90,14 @@ std::vector<uint8_t> encode_frame(const Frame& frame)
     covered.push_back(frame.reqid);
     covered.insert(covered.end(), frame.payload.begin(), frame.payload.end());
 
-    const uint16_t crc = crc16_ccitt(covered);
+    const uint16_t sum = crc::compute<crc::kCrc16CcittFalse>(covered);
 
     std::vector<uint8_t> out;
     out.push_back(kPreamble0);
     out.push_back(kPreamble1);
     out.push_back(kPreamble2);
     out.insert(out.end(), covered.begin(), covered.end());
-    put_be16(out, crc);
+    put_be16(out, sum);
     out.insert(out.end(), frame.data.begin(), frame.data.end());
     return out;
 }
@@ -179,7 +160,7 @@ Result<Frame> decode_frame(std::span<const uint8_t> bytes)
                                           covered, 3 + covered + 2, bytes.size()));
     }
 
-    const uint16_t expected = crc16_ccitt(bytes.subspan(3, covered));
+    const uint16_t expected = crc::compute<crc::kCrc16CcittFalse>(bytes.subspan(3, covered));
     const uint16_t actual = get_be16(bytes, 3 + covered);
     if (expected != actual)
     {
@@ -500,7 +481,7 @@ std::optional<Frame> FrameReader::next()
         // first discards a frame that was about to be complete, and does it
         // most often on the busiest bus -- which is exactly when a long block
         // is most likely to straddle a USB packet.
-        const uint16_t expected = crc16_ccitt(view.subspan(3, covered));
+        const uint16_t expected = crc::compute<crc::kCrc16CcittFalse>(view.subspan(3, covered));
         const uint16_t actual = static_cast<uint16_t>(
             (static_cast<uint16_t>(view[3 + covered]) << 8) | view[3 + covered + 1]);
         if (expected != actual)

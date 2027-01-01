@@ -40,6 +40,7 @@ target_link_libraries(bag
     PRIVATE
         spdlog::spdlog
         config_codec
+        crc
         # validate.cpp decompresses chunks itself rather than going through
         # mcap's reader, so it links the codecs directly.
         zstd::libzstd

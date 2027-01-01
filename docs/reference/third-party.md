@@ -34,6 +34,8 @@ So are OpenSSL and zlib.
 | [mcap](https://github.com/foxglove/mcap) | releases/cpp/v2.2.0 | MIT | The recording format `bag` writes and reads | yes: `patches/mcap_zstd_default_level.patch` |
 | [lz4](https://github.com/lz4/lz4) | v1.12.0 | BSD-2 | MCAP chunk compression | no |
 | [zstd](https://github.com/facebook/zstd) | v1.6.0 | BSD-3 / GPL v2 (dual) | MCAP chunk compression | no |
+| [LZMA SDK](https://github.com/ip7z/7zip) | 26.07 (`C/`, seven files) | public domain | LZMA and PPMd, for the configuration PDM Manager stores in a PDM | no |
+| [bzip2](https://gitlab.com/bzip2/bzip2) | 1.0.8 | bzip2 licence (BSD-like) | The same, for the ones it stored with bzip2 | no |
 | [sqlite3](https://www.sqlite.org/) | 3.55.0 (amalgamation) | public domain | `.mbtiles` archives | no |
 | [earcut.hpp](https://github.com/mapbox/earcut.hpp) | v3.2.5 | ISC | Polygon tessellation for map tiles | no |
 | [cpp-httplib](https://github.com/yhirose/cpp-httplib) | v0.73.0 | MIT | The web console's HTTP server. Header-only, and its ContentReader streams a ~338 MB RAUC bundle to disk instead of buffering it | no |

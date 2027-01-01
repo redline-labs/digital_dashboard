@@ -4,7 +4,7 @@
 //   {
 //     "name": "...", "comment": "...", "seconds": 3.0, "engine": "block",
 //     "battery_v": 13.5,
-//     "config": { "builder": "input_to_output", "input": 1, "output": 1, "threshold_v": 6.0, "retries": 0 },
+//     "config": { "rules": [ {"input": 1, "output": 1, "threshold_v": 6.0} ] },     (or "pdm": "my.pdm"; config/image_set.h)
 //     "loads":  [ {"output": 1, "load": "6"} ],            ("open", "short", "lamp:2.4", ohms)
 //     "inputs": [ {"input": 1, "volts": 0} ],              ("open" or volts)
 //     "events": [ {"t": 1.0, "set": "in[1].v", "value": 12.0}, {"t": 2.0, "set": "out[1].load", "value": "short"} ],

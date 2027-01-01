@@ -32,7 +32,8 @@ The node takes command-line options only; there is no configuration file.
 
 ### Running without hardware
 
-There is no PDM simulator in the tree. Feed the node from a recorded trace
+Run [pdm32_sim](../sims/pdm32.html), which puts a PDM32's own firmware on
+`vehicle/can0`. Without the firmware image, feed the node from a recorded trace
 through can_bridge's `trc:` channel (see `configs/can_bridge/replay.yaml`), a
 [bag](bag.html) recording, or `inspect publish` on the source key with schema
 `CanFrame`. Every message here is multiplexed into pages, and a topic publishes

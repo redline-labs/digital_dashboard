@@ -1,4 +1,7 @@
 add_subdirectory(helpers)
+# CRCs as constexpr profiles. Depends on nothing; its test is on mctest, further
+# down, which CMake resolves when it generates.
+add_subdirectory(crc)
 # The byte stream every device transport is written against, with its TCP and
 # replay streams and the reconnect backoff. No device code.
 add_subdirectory(byte_stream)
@@ -55,6 +58,10 @@ add_subdirectory(can_zenoh)
 add_subdirectory(can_backends)
 # The TEST()/CHECK() harness the simulators' tests (sims/) are written in.
 add_subdirectory(mctest)
+# MoTeC PDM configurations: the .pdm file and its compiler. After mctest, which
+# its tests use. No I/O.
+add_subdirectory(pdm_config)
+add_subdirectory(pdm_protocol)
 # The Trimble GSOF protocol: framing, records, command building. Pure bytes,
 # no I/O -- `bd992` sits above it with the sockets. Independent of everything
 # above, so its position here is only about keeping the hardware libraries

@@ -25,9 +25,9 @@ add_subdirectory(fake_service)
 add_subdirectory(estimator_sim)
 add_subdirectory(estimator_offline)
 
-# Reads a MoTeC PDM32 over any can:: channel, read-only; also what turns a
-# dumped calibration into sims/boards/pdm32's header.
-add_subdirectory(pdm_flash_dump)
+# A MoTeC PDM's configuration, from the .pdm file to the unit and back, and
+# dumps of a unit's flash.
+add_subdirectory(pdmtool)
 
 # Reads a Grayhill 3K CAN keypad's flash and EEPROM over any can:: channel,
 # through the application's SDO service.

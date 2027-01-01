@@ -92,9 +92,10 @@ int main(int argc, char** argv) {
     {
         const std::lock_guard<std::mutex> lock(mutex);
         for (uint32_t id = 0x500; id <= 0x505; ++id) {
-            // Every 10 ms in the scenario's configuration; real time on a loaded machine is allowed some slack.
-            check(counts[id] >= 80 && counts[id] <= 120,
-                  "0x" + std::to_string(id) + " at its 10 ms rate: " + std::to_string(counts[id]) + " in 1 s");
+            // 20 Hz, PDM Manager's default, each in four or five multiplexed frames; real time on a loaded
+            // machine is allowed some slack.
+            check(counts[id] >= 64 && counts[id] <= 120,
+                  "0x" + std::to_string(id) + " at 20 Hz: " + std::to_string(counts[id]) + " in 1 s");
         }
         check(channel_name == "can0", "frames carry the channel name the config gives (" + channel_name + ")");
     }

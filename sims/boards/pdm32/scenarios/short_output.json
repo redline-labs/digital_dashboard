@@ -3,7 +3,7 @@
   "comment": "12 V on input 1 turns output 1 on (6 ohm load, 2.25 A); at t=2 s output 1 is shorted to ground: the switch current-limits and overheats, the output stays below 4 V and the firmware reports the fault (status bit 1) about 200 ms later, on the 0x504 stream too. No retries: latched off with bit 3.",
   "seconds": 3.0,
   "battery_v": 13.5,
-  "config": {"builder": "input_to_output", "input": 1, "output": 1, "threshold_v": 6.0, "retries": 0},
+  "config": {"rules": [{"input": 1, "output": 1, "threshold_v": 6.0, "retries": 0}]},
   "loads": [{"output": 1, "load": "6"}],
   "inputs": [{"input": 1, "volts": 0}],
   "events": [

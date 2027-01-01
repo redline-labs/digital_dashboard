@@ -50,7 +50,7 @@ was plugged in at the top.
 `zenoh:` is the exception to "everything by default": `includeZenoh` is off
 unless a caller sets it, because a bridge offering it could be configured to
 bridge its own topics back onto themselves. Tools that reach a remote bus, such
-as [pdm_flash_dump](../tools/pdm_flash_dump.html), turn it on.
+as [pdmtool](../tools/pdmtool.html), turn it on.
 
 The `include*` flags leave a backend out entirely, which is what a test wants
 for deterministic behaviour on a machine that happens to have a dongle plugged

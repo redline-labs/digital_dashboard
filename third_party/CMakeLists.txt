@@ -33,6 +33,11 @@ include(zstd.cmake)
 include(lz4.cmake)
 include(mcap.cmake)
 
+# The three codecs of the configuration PDM Manager stores in a PDM
+# (libs/pdm_config).
+include(lzma_sdk.cmake)
+include(bzip2.cmake)
+
 # What an .mbtiles archive is made of. Used by libs/mbtiles, and so by
 # nodes/map_server; the map widget never links it, because it asks the node.
 include(sqlite3.cmake)

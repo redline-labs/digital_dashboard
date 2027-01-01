@@ -12,7 +12,7 @@ connector. It goes through the ROM bootloader of the Infineon XC2331D inside, so
 no debug probe is needed, and it has no command that erases or programs flash.
 The result is what [blackbox_sim](../sims/blackbox.html) runs.
 
-Unlike [pdm_flash_dump](pdm_flash_dump.html) and
+Unlike [pdmtool](pdmtool.html) and
 [grayhill_flash_dump](grayhill_flash_dump.html) it talks to a serial port, not a
 CAN channel.
 

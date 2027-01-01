@@ -3,6 +3,7 @@
 #include "common/model_gap.h"
 #include "common/registers.h"
 #include "common/snapshot_io.h"
+#include "crc/crc.h"
 
 namespace sim::zynq7000 {
 
@@ -22,14 +23,7 @@ constexpr unsigned kMaxDescriptors = 4096;
 }  // namespace
 
 uint32_t gem::fcs(std::span<const uint8_t> frame) {
-    uint32_t crc = 0xFFFFFFFF;
-    for (uint8_t b : frame) {
-        crc ^= b;
-        for (int k = 0; k < 8; ++k) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
+    return crc::compute<crc::kCrc32>(frame);
 }
 
 Gem::Gem(std::string name) : MmioDevice(std::move(name)) {

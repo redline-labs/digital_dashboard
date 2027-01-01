@@ -88,9 +88,9 @@ Instance::Instance(InstanceConfig config) : cfg(std::move(config)), board(hc08::
     // the board's current sense matches the calibration in flash, so the firmware reports the true current
     if (const config::FlashBlock* cal_block = cfg.images.find("current_cal")) {
         try {
-            const config::CurrentCal cal = config::decode_current_cal(cal_block->bytes);
+            const config::CurrentCal cal = pdm_config::decode_current_cal(cal_block->bytes);
             for (size_t k = 0; k < Pdm32Board::kOutputs; k++) {
-                board.set_current_sense(k, cal.outputs[k].raw_for_count());
+                board.set_current_sense(k, config::raw_for_count(cal.outputs[k]));
             }
         } catch (const std::runtime_error& e) {
             SPDLOG_WARN("{}: the current sense stays uncalibrated", e.what());

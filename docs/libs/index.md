@@ -40,6 +40,7 @@ Every library is listed; the ones without a page yet say so.
 | `can_backends` | `can_backends` | Assembles the backends into one registry so `can` need not know they exist. | [can_backends](can_backends.html) |
 | `dbc_parser` | `dbc_parser` | DBC files parsed, typed decoders generated from them at build time, and decoding at run time from a parsed file. | [dbc_parser](dbc_parser.html) |
 | `canopen` | `canopen` | EDS parsing, SDO, PDO, NMT and LSS, a virtual bus, and code generation from an EDS. | [canopen](canopen.html) |
+| `crc` | `crc` | CRC-16 and CRC-32 by profile, each checked against its published value while compiling. `constexpr`, header-only. | [crc](crc.html) |
 | `text_parse` | `text_parse` | What a hand-written parser needs under its grammar: lines, numbers, diagnostics, a sorted map. `constexpr`, header-only. | [text_parse](text_parse.html) |
 
 ## Testing
@@ -59,6 +60,8 @@ Every library is listed; the ones without a page yet say so.
 | `mti610` | `mti610` | The serial port, the reader thread and the Config/Measurement handshake for an MTi-610. | [mti610](mti610.html) |
 | `mototrbo` | `mototrbo` | MOTOTRBO XNL, XCMP and NAI. `constexpr`, no I/O. | [mototrbo](mototrbo.html) |
 | `xpr` | `xpr` | A MOTOTRBO radio's session over TCP. | [xpr](xpr.html) |
+| `pdm_config` | `pdm_config` | A MoTeC PDM's configuration: the `.pdm` file read and written, and compiled to the flash image PDM Manager makes. `constexpr`, no I/O. | [pdm_config](pdm_config.html) |
+| `pdm_protocol` | `pdm_protocol` | Reading and programming a PDM over CAN. | [pdm_protocol](pdm_protocol.html) |
 | `msel` | `msel` | The MSEL Master Relay protocol: decoding reports, building commands. | [msel](msel.html) |
 | `display_backlight` | `display_backlight` | A display module's rootfs record and the sysfs backlight, light sensor and temperature devices behind it. | [display_backlight](display_backlight.html) |
 | `i2c_bus` | `i2c_bus` | An I2C bus by host: Linux `i2c-dev`, or an MCP2221A bridge elsewhere. | [i2c_bus](i2c_bus.html) |

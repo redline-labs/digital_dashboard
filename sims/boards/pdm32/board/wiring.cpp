@@ -23,7 +23,7 @@ constexpr std::array<uint8_t, 360> kAdcScanTable = {
 
 namespace {
 
-// the RAM destinations of the scan (config/layout.h has them too; board/ may not include config/)
+// the RAM destinations of the scan: channels of the table at $0114 (libs/pdm_config's layout.h has their order)
 constexpr uint16_t kBatteryRaw = 0x0116;
 constexpr uint16_t kRailRaw = 0x0117;
 constexpr uint16_t kTempRaw = 0x0303;

@@ -22,6 +22,7 @@ target_link_libraries(can_motec
         can
         helpers
     PRIVATE
+        crc
         usb-1.0
         spdlog::spdlog
 )
@@ -37,6 +38,7 @@ target_include_directories(can_motec_test_gw PRIVATE tests)
 target_link_libraries(can_motec_test_gw
     PRIVATE
         can_motec
+        crc
         spdlog::spdlog
 )
 

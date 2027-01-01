@@ -125,12 +125,6 @@ enum class Code : uint8_t
 
 const char* to_string(Code code);
 
-// CRC-16-CCITT: polynomial 0x1021, initial value 0xFFFF, non-reflected, no
-// final XOR, stored big-endian. Every one of those five choices has a
-// plausible alternative that produces a different value, which is why the
-// golden frames are the thing that pins it down rather than the name.
-uint16_t crc16_ccitt(std::span<const uint8_t> bytes);
-
 struct Frame
 {
     uint8_t cmd { 0 };

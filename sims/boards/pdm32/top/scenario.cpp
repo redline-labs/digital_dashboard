@@ -177,8 +177,7 @@ InstanceConfig instance_config_for(const Scenario& scenario, const std::string& 
     InstanceConfig cfg;
     cfg.firmware_path = firmware_path;
     const std::string base = std::filesystem::path(scenario.path).parent_path().string();
-    cfg.images = config::images_from_json(
-        scenario.config.empty() ? nlohmann::json{{"rules", nlohmann::json::array()}} : scenario.config, base);
+    cfg.images = config::images_from_json(scenario.config, base);
     if (scenario.engine) {
         cfg.engine = *scenario.engine;
     }

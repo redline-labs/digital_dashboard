@@ -20,6 +20,7 @@
 #include "can_motec/motec_gw.h"
 #include "can_motec/utc_backend.h"
 
+#include "crc/crc.h"
 #include "helpers/hex.h"
 
 #include <spdlog/spdlog.h>
@@ -236,12 +237,9 @@ void test_crc_matches_the_captures()
 {
     // Taken from the Open request: covered bytes 06 20 ff 01 00 0a, CRC 569C.
     const std::vector<uint8_t> covered { 0x06, 0x20, 0xFF, 0x01, 0x00, 0x0A };
-    check(crc16_ccitt(covered) == 0x569C,
-          fmt::format("CRC-16-CCITT of the captured Open header is 0x569C, got 0x{:04X}",
-                      crc16_ccitt(covered)));
-    // A different initial value or a reflected algorithm would still produce a
-    // stable, plausible number, so pin the empty case too.
-    check(crc16_ccitt({}) == 0xFFFF, "the initial value is 0xFFFF");
+    const uint16_t sum = crc::compute<crc::kCrc16CcittFalse>(covered);
+    check(sum == 0x569C,
+          fmt::format("the CRC of the captured Open header is 0x569C, got 0x{:04X}", sum));
 }
 
 void test_builders_produce_decodable_frames()

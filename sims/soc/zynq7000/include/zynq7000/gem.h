@@ -71,7 +71,7 @@ constexpr unsigned hash_index(std::span<const uint8_t, 6> mac) {
     return index;
 }
 
-// Ethernet's FCS: CRC-32 (reflected, 0xEDB88320), sent least significant byte first.
+// Ethernet's FCS: CRC-32, sent least significant byte first.
 uint32_t fcs(std::span<const uint8_t> frame);
 
 }  // namespace gem

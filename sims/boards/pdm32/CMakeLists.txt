@@ -16,16 +16,14 @@ set(PDM_FIRMWARE_HEX "$ENV{HOME}/src/motec/MoTeC/PDM Manager/1.9/pdm.hex"
 #            current calibration, factory data
 #   top/     the whole system: instance, scenarios, stimulus, the debug
 #            target, and the board as the host takes it (spec.h)
-# config/ on its own: the unit's formats (CRC, layout, calibration), which
-# tools/pdm_flash_dump uses without the emulator.
+# config/ on its own: the compiled-in calibrations are what tools/pdmtool
+# regenerates, without the emulator.
 add_library(pdm32_config STATIC
-    config/config_builder.cpp
-    config/crc16.cpp
     config/current_cal.cpp
     config/image_set.cpp
 )
 target_include_directories(pdm32_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(pdm32_config PUBLIC hc08 nlohmann_json::nlohmann_json)
+target_link_libraries(pdm32_config PUBLIC pdm_config sim_common nlohmann_json::nlohmann_json)
 
 add_library(pdm32_sim_core STATIC
     board/boot_hle.cpp
@@ -67,10 +65,12 @@ target_link_libraries(pdm32_verbs PUBLIC pdm32_sim_core hc08_decompile sim_study
 
 set(_pdm32_firmware "--firmware=${PDM_FIRMWARE_HEX}")
 
-# The board and the synthetic flash images, without firmware.
+# The board, the synthetic flash images, and what libs/pdm_config compiles run
+# on the CPU core, without firmware.
 add_executable(pdm32_test_board
     tests/test_board.cpp
     tests/test_config.cpp
+    tests/test_logic.cpp
 )
 target_link_libraries(pdm32_test_board PRIVATE pdm32_sim_core mctest)
 # flat_env.h: the flat memory map the HC08 tests run programs in.
@@ -82,6 +82,12 @@ add_executable(pdm32_test_spec tests/test_spec.cpp)
 target_link_libraries(pdm32_test_spec PRIVATE pdm32_sim_core mctest)
 target_compile_definitions(pdm32_test_spec PRIVATE PDM32_SCENARIO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/scenarios")
 add_project_test(TARGET pdm32_test_spec LABELS pdm32 unit)
+
+# libs/pdm_protocol's other end: the firmware itself, scanned, read, backed up
+# and programmed over the board's CAN bus. Skips without the firmware image.
+add_executable(pdm32_test_flash tests/test_flash.cpp)
+target_link_libraries(pdm32_test_flash PRIVATE pdm32_sim_core pdm_protocol mctest)
+add_project_test(TARGET pdm32_test_flash LABELS pdm32 pdm_protocol slow ARGS ${_pdm32_firmware})
 
 # The firmware running on the whole system: the delivery scenario, the agent
 # methods. Skips without the firmware image.

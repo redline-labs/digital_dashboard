@@ -26,7 +26,7 @@ build/sims/app/sim serve pdm32 --firmware /path/to/pdm.hex \
 ```
 
 The PDM boots, reads its configuration, and starts its data stream: messages
-`0x500` to `0x505` on `vehicle/can0/rx`, every 10 ms with the scenario's
+`0x500` to `0x505` on `vehicle/can0/rx`, 20 times a second with the scenario's
 configuration. `nodes/motec_pdm` decodes them as it would a real unit's.
 
 | Verb | What it does |
@@ -80,8 +80,7 @@ stepped: false
 
 A scenario is a JSON file that says what is wired to the connector and what
 happens when: the battery voltage, a load on each output (`"open"`, `"short"`,
-`"lamp:R"` or ohms), the voltage on each input, a configuration built from
-simple rules ("output 1 follows input 1 above 6 V"), timed events that change
+`"lamp:R"` or ohms), the voltage on each input, the configuration, timed events that change
 any of those, and expectations checked against the firmware's state and its data
 stream. `sims/boards/pdm32/scenarios/short_output.json` is the worked example: an input
 turns an output on, the output is then shorted, and the firmware reports the
@@ -91,14 +90,29 @@ fault on its stream.
 build/sims/app/sim run pdm32 --firmware /path/to/pdm.hex sims/boards/pdm32/scenarios/short_output.json
 ```
 
+The scenario's `config` object says what is in the unit's flash. An unknown key
+is refused.
+
+| Key | Meaning |
+|---|---|
+| `"rules"` | A list of `{"input": 1, "output": 1, "threshold_v": 6}`: the output follows the input above that voltage. Also `max_current_a`, `retries`, `retry_delay_s`. |
+| `"pdm"` | A `.pdm` file, relative to the scenario, such as `configs/motec_pdm/example.pdm`. |
+
+`"current_cal"` chooses a built-in calibration, and `"files"` replaces a whole
+flash block with one from a dump (`config`, `current_cal`, `factory`).
+
+The unit can also be programmed while it runs, by
+[pdm_protocol](../libs/pdm_protocol.html) in the same process;
+`pdm32_test_flash` does.
+
 ## What is real and what is not
 
 The application firmware is MoTeC's own, unmodified. The bootloader is not in
 the image, so the simulator performs what the application expects of it
-directly. The configuration is built by the simulator from the scenario's rules
-rather than compiled by PDM Manager; a configuration read off a unit can be
-loaded instead. The current calibration compiled in is one real unit's, read off
-it with [pdm_flash_dump](../tools/pdm_flash_dump.html). The simulated unit's
+directly. The configuration is what PDM Manager would put in a unit, byte for
+byte, from the compiler in [pdm_config](../libs/pdm_config.html). The current
+calibration compiled in is one real unit's, read off it with
+[pdmtool](../tools/pdmtool.html). The simulated unit's
 serial number is 1.
 
 The emulated microcontroller covers what this firmware uses. When the firmware

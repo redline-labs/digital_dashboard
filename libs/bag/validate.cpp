@@ -1,6 +1,7 @@
 #include "bag/validate.h"
 
 #include "bag/metadata.h"
+#include "crc/crc.h"
 
 #include <lz4frame.h>
 #include <zstd.h>
@@ -47,33 +48,6 @@ enum Op : std::uint8_t
     kSummaryOffset = 0x0E,
     kDataEnd = 0x0F,
 };
-
-// CRC32, IEEE 802.3 reflected -- polynomial 0xEDB88320, init 0xFFFFFFFF, final
-// complement. The same one the spec names and zlib implements.
-std::uint32_t crc32(const std::uint8_t* data, std::size_t length)
-{
-    static const std::array<std::uint32_t, 256> table = []
-    {
-        std::array<std::uint32_t, 256> out{};
-        for (std::uint32_t i = 0; i < 256; ++i)
-        {
-            std::uint32_t r = i;
-            for (int bit = 0; bit < 8; ++bit)
-            {
-                r = ((r & 1u) != 0u) ? (0xEDB88320u ^ (r >> 1u)) : (r >> 1u);
-            }
-            out[i] = r;
-        }
-        return out;
-    }();
-
-    std::uint32_t r = 0xFFFFFFFFu;
-    for (std::size_t i = 0; i < length; ++i)
-    {
-        r = table[(r ^ data[i]) & 0xFFu] ^ (r >> 8u);
-    }
-    return ~r;
-}
 
 // A bounds-checked cursor over a byte range. Every read that would run past the
 // end sets `overrun` instead of reading -- a validator that segfaulted on a
@@ -494,7 +468,7 @@ class Validator
                 // reveal -- every record inside it would still tile perfectly.
                 if (uncompressed_crc != 0 && !records.empty())
                 {
-                    const std::uint32_t actual = crc32(records.data(), records.size());
+                    const std::uint32_t actual = crc::compute<crc::kCrc32>(records);
                     if (actual != uncompressed_crc)
                     {
                         error("a Chunk record's uncompressed CRC32 does not match its contents");

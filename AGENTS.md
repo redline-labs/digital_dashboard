@@ -161,7 +161,7 @@ discovery seeing only live traffic, and what `accepted: false` and
 - **No target code in the tree.** The firmware a simulator runs is the
   vendor's, and any image built for an emulated part (a kernel, an M1
   application) is built and kept outside the tree; neither does what
-  `pdm_flash_dump` reads off a unit (`*.hex`, `*.s19`, `dumps/` are ignored).
+  `pdmtool` reads off a unit (`*.hex`, `*.s19`, `dumps/` are ignored).
   Nor do annotations of it: `sim study` keeps those in the user's data
   directory, and its tests assemble their own program.
   An image is always named on the command line (`--firmware`, `--dump`), never
@@ -514,6 +514,7 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
                     apple_usb, plist, canopen, dbc_parser, cli (verb dispatch),
                     text_parse (the constexpr layer under a hand-written text
                     parser; canopen reads EDS files with it),
+                    crc (CRCs by profile, constexpr),
                     bag (MCAP record/replay),
                     can + can_pcan/can_socketcan/can_motec/can_trc/can_backends
                   (CAN channels) -- docs/libs/can_motec.md for the MoTeC one,
@@ -527,6 +528,9 @@ libs/               reusable: dashboard_widgets (every widget under widgets/<nam
                     over a serial port) -- docs/nodes/mti610_bridge.md,
                     mototrbo (XNL/XCMP, constexpr) + xpr (the radio's session)
                   -- docs/nodes/xpr_bridge.md,
+                    pdm_config (a PDM's .pdm file and the image PDM Manager
+                    makes of it, constexpr) + pdm_protocol (reading and
+                    programming a PDM over CAN) -- docs/tools/pdmtool.md,
                     mbtiles (the map archive) + mvt (vector tiles) -- docs/nodes/map_server.md,
                     protowire (protobuf reader) + osm (PBF) + map_rules
                     (tag -> classification, ONE table) + road_graph (routable
@@ -597,13 +601,15 @@ schemas/            .capnp definitions; drop a file in and build -- the registry
                     is generated from the schemas themselves
 configs/dashboard/  runtime YAML layouts
 configs/scope/      runtime YAML workspaces
+configs/motec_pdm/  an illustrative .pdm file; no car is wired like it
 tools/              WORKSTATION ONLY, never shipped: map_build (OSM PBF in,
                     tiles + road graph + routing overlay out -- docs/tools/map_build.md)
                     estimator_sim + estimator_offline (simulated drives, and
                     fixed-lag vs whole-drive estimates over a bag), csym_oracle
                     (SymForce reference vectors, not a build dependency)
-                    pdm_flash_dump (read a PDM32 over any can:: channel,
-                    read-only), grayhill_flash_dump (a 3K keypad, over CAN),
+                    pdmtool (a MoTeC PDM's .pdm file compiled, programmed into
+                    the unit and read back; also dumps one --
+                    docs/tools/pdmtool.md), grayhill_flash_dump (a 3K keypad, over CAN),
                     blackbox_flash_dump (a Black Box, over its serial port
                     and the chip's ROM bootloader) and mcp_dashboard (the MCP
                     server, Python, uv)

@@ -17,7 +17,7 @@ add_library(zynq7000 STATIC
     src/uart.cpp
 )
 target_include_directories(zynq7000 PUBLIC include)
-target_link_libraries(zynq7000 PUBLIC armv7 sim_common)
+target_link_libraries(zynq7000 PUBLIC armv7 sim_common PRIVATE crc)
 
 # The boot header's decisions, mostly at compile time.
 add_executable(zynq7000_test_boot_header tests/test_boot_header.cpp)
