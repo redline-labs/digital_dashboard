@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <sstream>
 #include <string>
@@ -93,6 +94,7 @@ inline void check(bool ok, const std::string& what) {
 }
 
 // The runner: every TEST, or those whose name contains the one argument that is not an Option. Returns the exit status.
+// An exception that leaves a test fails that test alone.
 inline int run(int argc, char** argv) {
     const auto filter = parse_options(argc, argv);
     if (!filter || filter->size() > 1) {
@@ -109,7 +111,15 @@ inline int run(int argc, char** argv) {
 
         const int failures_before = failures();
         const int skips_before = skips();
-        test_case.fn();
+        try {
+            test_case.fn();
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "%s: uncaught exception: %s\n", test_case.name, error.what());
+            failures()++;
+        } catch (...) {
+            std::fprintf(stderr, "%s: uncaught exception\n", test_case.name);
+            failures()++;
+        }
         run_count++;
 
         const bool skipped = skips() != skips_before;

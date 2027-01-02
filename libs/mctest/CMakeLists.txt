@@ -20,3 +20,7 @@ add_project_test(TARGET mctest_test_options LABELS mctest unit ARGS "--given=a p
 # A misspelt option fails the program instead of skipping what needed it.
 add_project_test(TARGET mctest_test_options NAME mctest_test_options_unknown LABELS mctest unit
     ARGS --givn=x WILL_FAIL)
+
+add_executable(mctest_test_run tests/test_run.cpp)
+target_link_libraries(mctest_test_run PRIVATE mctest)
+add_project_test(TARGET mctest_test_run LABELS mctest unit)
