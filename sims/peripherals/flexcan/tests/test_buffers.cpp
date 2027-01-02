@@ -460,6 +460,30 @@ TEST(flexcan_a_remote_frame_is_answered) {
     CHECK_EQ(r.code(5), 2u);  // its own answer
 }
 
+// The answer is requested at the remote frame's end, however late the module is looked at.
+TEST(flexcan_an_answer_takes_part_from_the_remote_frames_end) {
+    std::array<uint32_t, 2> stamps{};
+    for (const bool watched : {false, true}) {
+        Rig r;
+        r.load(4, 0x123);
+        r.write(Rig::cs(4), 2, 0x0A08);
+        r.at_us(100);
+        Frame request = data_frame(0x123, {});
+        request.remote = true;
+        r.deliver(request);
+        r.at_us(110);
+        r.request(10, 0x050);
+        r.deliver(data_frame(0x200));
+        for (double t = 111; watched && t < 3000; t++) {
+            r.at_us(t);
+        }
+        r.at_us(3000);
+        CHECK_EQ(r.sent.size(), 2u);
+        stamps[watched] = r.stamp(4);
+    }
+    CHECK_EQ(stamps[0], stamps[1]);
+}
+
 // ---- moving out
 
 // A pending request written again after the next frame was chosen is still the one made before it.

@@ -97,7 +97,7 @@ void FlexCan::drop_next_frame() {
 // ---- receive
 
 // A remote frame is stored nowhere: the first buffer waiting to answer its id (no mask) is requested.
-void FlexCan::answer_remote_request(const Frame& frame) {
+void FlexCan::answer_remote_request(const Frame& frame, uint64_t t) {
     if (mcr().not_receiving()) {
         return;
     }
@@ -105,7 +105,7 @@ void FlexCan::answer_remote_request(const Frame& frame) {
         MessageBuffer buffer(regs_, mb);
         if (buffer.code() == Code::TxAnswer && buffer.accepts(frame, ~0u)) {
             buffer.set_code(Code::TxAnswerPending);
-            state_.tx_armed_at[mb] = now();
+            state_.tx_armed_at[mb] = t;
             state_.tx_pending = true;
             return;
         }
@@ -154,7 +154,7 @@ void FlexCan::store(const Frame& frame, uint32_t stamp, uint64_t t, uint64_t sen
 // Our own frame, sent, into a matching receive buffer; a remote one is matched against the answers, as another node's.
 void FlexCan::receive_own(const Frame& frame, uint32_t stamp, uint64_t t) {
     if (frame.remote) {
-        answer_remote_request(frame);
+        answer_remote_request(frame, t);
         return;
     }
     if (state_.move_in_at != kNever) {

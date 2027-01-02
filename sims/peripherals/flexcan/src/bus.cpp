@@ -353,7 +353,7 @@ void FlexCan::complete() {
     }
     rx_ok();
     if (peer_frame_.frame.remote) {
-        answer_remote_request(peer_frame_.frame);
+        answer_remote_request(peer_frame_.frame, state_.attempt_valid);
     } else {
         store(peer_frame_.frame, state_.attempt_stamp, state_.attempt_valid, peer_frame_.sent);
     }

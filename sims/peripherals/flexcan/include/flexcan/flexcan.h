@@ -482,7 +482,7 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
     void plan_idle_request(uint64_t t);
     void move_out_next();
     void drop_next_frame();
-    void answer_remote_request(const Frame& frame);
+    void answer_remote_request(const Frame& frame, uint64_t t);
     std::optional<size_t> matching_buffer(const Frame& frame, uint64_t matched_at);
     void store(const Frame& frame, uint32_t stamp, uint64_t t, uint64_t sent);
     void receive_own(const Frame& frame, uint32_t stamp, uint64_t t);
