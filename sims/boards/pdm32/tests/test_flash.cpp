@@ -13,6 +13,8 @@
 #include "pdm_protocol/programmer.h"
 #include "sim_link.h"
 
+#include <span>
+
 using namespace sim;
 using namespace sim::pdm32;
 using namespace pdm_protocol;
@@ -34,8 +36,8 @@ struct Bench {
     }
     explicit Bench(const json& config) : Bench(config::images_from_json(config, "")) {}
     std::vector<uint8_t> flash(size_t from, size_t to) {
-        const auto& bytes = unit->m().mem.bytes;
-        return {bytes.begin() + static_cast<std::ptrdiff_t>(from), bytes.begin() + static_cast<std::ptrdiff_t>(to)};
+        const auto bytes = std::span(unit->m().mem.bytes).subspan(from, to - from);
+        return {bytes.begin(), bytes.end()};
     }
     bool output_on(size_t output) {
         // The switch's own input, not what the firmware says of it: that it stops updating when it is halted.

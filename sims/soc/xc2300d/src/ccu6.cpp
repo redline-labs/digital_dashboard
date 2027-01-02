@@ -55,7 +55,8 @@ bool Ccu6::compares(size_t timer, size_t channel) const {
 void Ccu6::raise(unsigned flag) {
     set_reg(base_ + kIs, uint16_t(at(kIs) | (1u << flag)));
     if ((at(kIen) >> flag & 1) != 0) {
-        m().request(first_node_ + (at(kInp) >> pointer_shift(flag) & 3u));
+        const unsigned pointers = at(kInp);
+        m().request(first_node_ + (pointers >> pointer_shift(flag) & 3u));
     }
 }
 
@@ -168,7 +169,7 @@ void Ccu6::publish() {
     const auto state = [](const Timer& t, unsigned run) {
         return (t.running ? 1u << run : 0u) | (t.transfer ? 2u << run : 0u);
     };
-    set_reg(base_ + kTctr0, uint16_t((at(kTctr0) & ~0x3070) | state(t12, 4) | state(t13, 12)));
+    set_reg(base_ + kTctr0, uint16_t((at(kTctr0) & ~0x3070u) | state(t12, 4) | state(t13, 12)));
     unsigned states = at(kCmpstat) & 0xFF00;
     for (unsigned k = 0; k < 3; k++) {
         states |= t12.value >= t12.compare[k] ? 1u << k : 0u;

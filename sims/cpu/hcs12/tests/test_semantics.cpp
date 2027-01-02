@@ -35,7 +35,7 @@ constexpr Regs run(std::array<uint8_t, 4> code, Regs r) {
     s.ccr = r.ccr;
     NoMemory m;
     const Interp d{m, s};
-    const Insn in = decode(0, [&](uint16_t at) { return code[at]; });
+    const Insn in = decode(0, [&](uint16_t at) { return code.at(at); });
     if (!perform(d, in)) {
         throw in.op;
     }

@@ -142,7 +142,7 @@ class FakeUnit final : public byte_stream::ByteStream {
         if (uploaded_ < kStage2Size) {
             uploaded_++;
         } else {
-            contention += soc.m.peek16(kPinMode) != kPinInput ? 1 : 0;
+            contention += soc.m.peek16(kPinMode) != kPinInput ? 1u : 0u;
             if (request_bytes_ == 0) {
                 requests++;
                 replied_ = 0;
@@ -176,7 +176,7 @@ class FakeUnit final : public byte_stream::ByteStream {
     // A byte from the chip: to the host, and back into the chip's own receiver, as the pin is both.
     void sent(uint8_t b) {
         CHECK_EQ(soc.m.peek16(kPinMode), kPinOutput);
-        contention += soc.usic[0]->fed() ? 1 : 0;
+        contention += soc.usic[0]->fed() ? 1u : 0u;
         if (requests == 0 || !deaf_to || (replied_ + 1) % *deaf_to != 0) {
             soc.usic[0]->feed(b);
         }

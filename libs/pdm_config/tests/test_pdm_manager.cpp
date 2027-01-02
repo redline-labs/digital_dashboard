@@ -78,7 +78,7 @@ TEST(pdm_manager_images_are_ours)
     for (const auto& one : data()["images"])
     {
         const std::string expected = one["sha256"].is_null() ? "refused" : one["sha256"].get<std::string>();
-        refused += expected == "refused" ? 1 : 0;
+        refused += expected == "refused" ? 1u : 0u;
         mctest::check(outcome(parse_pdm(one["xml"].get<std::string>())) == expected, one["name"].get<std::string>() + ": the image");
     }
     CHECK_EQ(refused, 2);

@@ -108,7 +108,7 @@ TEST(stored_every_damaged_byte_is_noticed)
             {
                 // A codec's unused trailing bits may change without changing what
                 // comes out; anything that reads differently has to be caught.
-                unnoticed += unpack_block(bad) != raw ? 1 : 0;
+                unnoticed += unpack_block(bad) != raw ? 1u : 0u;
             }
             catch (const ConfigError&)
             {

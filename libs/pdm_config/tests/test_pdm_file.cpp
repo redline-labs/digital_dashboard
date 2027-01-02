@@ -156,6 +156,7 @@ TEST(pdm_file_version_1)
                                "<Keypads ID='Keypads'><KeypadsArray ID='Array'><Keypad Index='1'><KeypadArray ID='Array'>"
                                "<KeypadButton Number='3'><ChannelReference ID='LED1Channel' Value='A'/></KeypadButton>"
                                "</KeypadArray></Keypad><Keypad Index='2'/></KeypadsArray></Keypads>";
+    const Configuration defaults;
     for (const std::string& text : { document(1, inside), "<Container ID='UserConfiguration'>" + inside + "</Container>" })
     {
         const Configuration c = parse_pdm(text);
@@ -164,7 +165,7 @@ TEST(pdm_file_version_1)
             CHECK_EQ(c.can_inputs.ids[i].id.raw, 1000 + i);
             CHECK(c.can_inputs.ids[i].type == CanIdType::Standard);
         }
-        CHECK(c.can_inputs.ids[4] == Configuration {}.can_inputs.ids[4]); // these are newer
+        CHECK(c.can_inputs.ids[4] == defaults.can_inputs.ids[4]); // these are newer
         CHECK_EQ(c.can_inputs.inputs[0].message.raw, 2);
         CHECK_EQ(c.can_inputs.inputs[0].offset.raw, 5);
         CHECK_EQ(c.can_outputs.messages[1].id.id.raw, 77);

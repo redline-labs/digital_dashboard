@@ -38,6 +38,8 @@
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 #ifdef __clang__ // GCC does not know the flag, and says so
 #pragma GCC diagnostic ignored "-Wconditional-uninitialized"
+#else // and clang does not know this one: EAGAIN and EWOULDBLOCK are one number on Linux
+#pragma GCC diagnostic ignored "-Wlogical-op"
 #endif
 
 #include <httplib.h>

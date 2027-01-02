@@ -24,10 +24,10 @@ auto bit_by_bit(std::span<const uint8_t> bytes)
     {
         for (int bit = 0; bit < 8; ++bit)
         {
-            const int in = (byte >> (P.reflected ? bit : 7 - bit)) & 1;
-            const int top = (r >> (kBits - 1)) & 1;
+            const bool in = ((byte >> (P.reflected ? bit : 7 - bit)) & 1) != 0;
+            const bool top = ((r >> (kBits - 1)) & 1) != 0;
             r = static_cast<Value>(r << 1);
-            if ((in ^ top) != 0)
+            if (in != top)
             {
                 r = static_cast<Value>(r ^ P.poly);
             }
