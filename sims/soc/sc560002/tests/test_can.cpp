@@ -447,6 +447,8 @@ TEST(can_controller_faults) {
     stuck.write(0x88, 0xFFFF'FFFF);
     CHECK_EQ(stuck.read(0x88), 0xFFFF'FF5Fu);
     CHECK_EQ(stuck.read(0x8C), 0u);
+    cell.effect.args["addr"] = 0;  // a register: refused when it is attached, before any commit
+    CHECK(throws([&] { stuck.list.attach(cell); }));
 
     struct Late {
         const char* effect;

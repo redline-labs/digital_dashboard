@@ -63,7 +63,7 @@ void FlexCan::hang_soft_reset(double from_s, double until_s) {
 
 void FlexCan::stick_buffer_bits(double from_s, double until_s, uint32_t offset, uint32_t mask, uint32_t value) {
     offset &= ~3u;
-    if (!in_buffers(offset) && !in_individual_masks(offset)) {
+    if (!has_cell(offset)) {
         throw std::invalid_argument("flexcan: no buffer or mask at the stuck bits' offset");
     }
     add_delay(ControllerFaultKind::BufferBitsStuck, from_s, until_s, {});

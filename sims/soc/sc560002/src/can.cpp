@@ -195,6 +195,12 @@ CanFaultPoints::CanFaultPoints(const common::FaultSite& site, size_t number, Fle
                      for (const FaultRecord& fault : std::span(faults).subspan(known)) {
                          add_controller_fault(can.controller(), fault);
                      }
+                 },
+                 [&can](const FaultRecord& fault) {
+                     if (fault.effect.named_effect<CanControllerFault>() == CanControllerFault::BufferRamStuck &&
+                         !can.controller().has_cell(uint32_t(fault.effect.arg("addr", 0)))) {
+                         throw std::runtime_error(fault.path + ": no buffer or mask at the stuck cell's addr");
+                     }
                  }) {
     wire.name_effects(kCanWireEffects);
     controller.name_effects(kCanControllerEffects);

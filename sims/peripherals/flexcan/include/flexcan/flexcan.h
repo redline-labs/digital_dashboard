@@ -134,6 +134,10 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
     void seed_error_flags(uint64_t seed) {
         error_seed_ = seed;
     }
+    // Is there a cell to stick at `offset`: a buffer or an individual mask?
+    bool has_cell(uint32_t offset) const {
+        return in_buffers(offset & ~3u) || in_individual_masks(offset & ~3u);
+    }
     void clear_controller_faults() {
         controller_faults_.clear();
         update_stuck_cells(state_.present);
