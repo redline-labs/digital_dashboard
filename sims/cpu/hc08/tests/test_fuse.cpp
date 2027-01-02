@@ -149,7 +149,7 @@ struct Fusing {
         const auto same = [&](const std::optional<fuse::Place>& p) {
             return p && p->base == result.base && p->offset == result.offset + 1;
         };
-        if (same(a) || same(b)) {
+        while (same(a) || same(b)) {  // (away from the one can be onto the other)
             result.offset = uint16_t(result.offset + 4);
         }
         const auto tsx = [&] {

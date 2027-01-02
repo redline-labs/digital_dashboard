@@ -12,6 +12,7 @@ add_library(hc08 STATIC
     src/machine.cpp
     src/jit/assembler_aarch64.cpp
     src/jit/assembler_x86_64.cpp
+    src/jit/expressions_fit.cpp
     src/jit/jit_cache.cpp
     src/jit/translator.cpp
 )

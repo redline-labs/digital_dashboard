@@ -2,7 +2,7 @@
 //
 // A node is an operation of the BlockAssembler (block_assembler.h) and, unless it is an effect, a value of up to 32 bits.
 // Constants fold as they are made. Reads and writes stay in order; a value nobody uses is not computed. Registers are
-// given out in order, each free again after the last use, and translator.cpp has a static_assert that the six there are
+// given out in order, each free again after the last use, and expressions_fit.cpp has a static_assert that the six there are
 // suffice for every instruction.
 #pragma once
 
@@ -17,6 +17,104 @@
 #include "hc08/semantics.h"
 
 namespace sim::hc08::jit {
+
+// What the JIT leaves to the interpreter.
+constexpr bool is_helper(Op op) {
+    switch (op) {
+        case Op::Div:
+        case Op::Rti:
+        case Op::Swi:
+        case Op::Tap:
+        case Op::Stop:
+        case Op::Wait:
+        case Op::Illegal:
+            return true;
+        case Op::Brset:
+        case Op::Brclr:
+        case Op::Bset:
+        case Op::Bclr:
+        case Op::Bra:
+        case Op::Brn:
+        case Op::Bhi:
+        case Op::Bls:
+        case Op::Bcc:
+        case Op::Bcs:
+        case Op::Bne:
+        case Op::Beq:
+        case Op::Bhcc:
+        case Op::Bhcs:
+        case Op::Bpl:
+        case Op::Bmi:
+        case Op::Bmc:
+        case Op::Bms:
+        case Op::Bil:
+        case Op::Bih:
+        case Op::Bge:
+        case Op::Blt:
+        case Op::Bgt:
+        case Op::Ble:
+        case Op::Bsr:
+        case Op::Neg:
+        case Op::Com:
+        case Op::Lsr:
+        case Op::Ror:
+        case Op::Asr:
+        case Op::Lsl:
+        case Op::Rol:
+        case Op::Dec:
+        case Op::Inc:
+        case Op::Tst:
+        case Op::Clr:
+        case Op::Cbeq:
+        case Op::Dbnz:
+        case Op::Mov:
+        case Op::Ldhx:
+        case Op::Sthx:
+        case Op::Cphx:
+        case Op::Aix:
+        case Op::Ais:
+        case Op::Sub:
+        case Op::Cmp:
+        case Op::Sbc:
+        case Op::Cpx:
+        case Op::And:
+        case Op::Bit:
+        case Op::Lda:
+        case Op::Sta:
+        case Op::Eor:
+        case Op::Adc:
+        case Op::Ora:
+        case Op::Add:
+        case Op::Jmp:
+        case Op::Jsr:
+        case Op::Ldx:
+        case Op::Stx:
+        case Op::Mul:
+        case Op::Rts:
+        case Op::Pula:
+        case Op::Psha:
+        case Op::Pulx:
+        case Op::Pshx:
+        case Op::Pulh:
+        case Op::Pshh:
+        case Op::Clrh:
+        case Op::Txs:
+        case Op::Tsx:
+        case Op::Tax:
+        case Op::Txa:
+        case Op::Clc:
+        case Op::Sec:
+        case Op::Cli:
+        case Op::Sei:
+        case Op::Nop:
+        case Op::Nsa:
+        case Op::Daa:
+        case Op::Tpa:
+        case Op::Rsp:
+            break;
+    }
+    return false;
+}
 
 struct Node {
     enum class Kind : uint8_t {
