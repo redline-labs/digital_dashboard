@@ -123,6 +123,7 @@ class Qspi : public mcore::Device {
     uint8_t frames_ended_ = 0;
     uint64_t done_at_ = 0;
     uint8_t held_select_ = 0;  // the mask of a select whose chip has not seen end() yet
+    bool held_past_queue_ = false;  // its queue's last entry keeps it, until the next queue
     std::vector<Chip> chips_;
     std::map<uint8_t, SpiTap> taps_;
 };

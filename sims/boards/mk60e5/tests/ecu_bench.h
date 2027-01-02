@@ -53,7 +53,7 @@ struct EcuBench {
         constexpr uint32_t kTransmit = map::kQspi + 0x400;
         constexpr uint32_t kReceive = map::kQspi + 0x440;
         constexpr uint32_t kCommand = map::kQspi + 0x480;
-        constexpr uint32_t kKeepSelect = 0x8000'0000;
+        constexpr uint32_t kKeepSelect = 0x4000'0000;
         write(map::kQspi, 2, 0xC000);
         uint32_t k = 0;
         for (const uint32_t word : words) {

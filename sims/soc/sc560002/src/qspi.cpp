@@ -87,7 +87,7 @@ class Command {
         return bits ? bits : 16;
     }
     bool keeps_select() const {
-        return (bits_ & kContinue) != 0;
+        return (bits_ & kKeepSelect) != 0;
     }
     // Bits that are set and no part of the model reads.
     uint32_t unmodelled_bits() const {
@@ -109,13 +109,15 @@ class Command {
     }
 
    private:
-    static constexpr uint32_t kContinue = 0x8000'0000;
+    static constexpr uint32_t kNoEffect = 0x8000'0000;  // measured
+    static constexpr uint32_t kKeepSelect = 0x4000'0000;
     static constexpr uint32_t kDt = 0x2000'0000;
     static constexpr uint32_t kDsck = 0x1000'0000;
     static constexpr uint32_t kPrescaler = 0x0300'0000;
     static constexpr uint32_t kFrameBits = 0x000F'0000;
     static constexpr uint32_t kSelects = 0x0000'00FF;
-    static constexpr uint32_t kModelled = kContinue | kDt | kDsck | kPrescaler | kFrameBits | kSelects;
+    static constexpr uint32_t kModelled =
+        kNoEffect | kKeepSelect | kDt | kDsck | kPrescaler | kFrameBits | kSelects;
 
     uint32_t bits_;
 };
@@ -259,7 +261,9 @@ uint32_t Qspi::read(uint32_t offset, unsigned size) {
     update_status();
     const bool of_status = within(offset, kStatus, 2);
     if (of_status && reads_until_done_ != 0 && frames_ended_ != 0 && --reads_until_done_ == 0) {
-        release_held_select();
+        if (!held_past_queue_) {
+            release_held_select();
+        }
         update_status();
     }
     return registers_.get(offset, size);
@@ -405,6 +409,7 @@ void Qspi::release(Selection& selection, uint64_t rises_at, bool hold) {
 
 void Qspi::release_held_select() {
     reads_until_done_ = 0;
+    held_past_queue_ = false;
     if (SpiSlave* const chip = held_select_ ? dev(held_select_) : nullptr) {
         held_select_ = 0;
         chip->end();
@@ -414,6 +419,12 @@ void Qspi::release_held_select() {
 void Qspi::run_queue() {
     if (reads_until_done_ != 0) {
         release_held_select();  // of a queue whose end was never read
+    }
+    if (held_past_queue_) {  // by its last entry: it rises with the next queue (measured)
+        if (SpiSlave* const chip = dev(held_select_)) {
+            chip->select_rises_at(machine_ ? machine_->now() : 0);
+        }
+        release_held_select();
     }
 
     const uint32_t divisor = registers_.get(kDivisor, 1);
@@ -431,8 +442,9 @@ void Qspi::run_queue() {
     QueueTime time{.start = machine_ ? machine_->now() : 0,
                    .ticks_per_clock = machine_ ? machine_->ticks_per_core_cycle() : 1};
     Selection selection;
-    const auto release_selection = [&] {
-        release(selection, time.now(), holds_select && selection.mask == first_mask);
+    const auto release_selection = [&](bool keep = false) {
+        held_past_queue_ = keep && selection.chip;
+        release(selection, time.now(), held_past_queue_ || (holds_select && selection.mask == first_mask));
     };
 
     for (uint32_t i = 0; i < count; i++) {
@@ -463,11 +475,10 @@ void Qspi::run_queue() {
         time.clocks += command.clocks(divisor, sck_delay, transfer_delay);
         time.gap_thirds += i ? kFrameGapThirds : 0;
         frame_ends_[i] = std::max<uint64_t>(time.now(), 1);  // (0 is no queue)
-        if (!command.keeps_select()) {
-            release_selection();
+        if (!command.keeps_select() || i + 1 == count) {
+            release_selection(command.keeps_select());
         }
     }
-    release_selection();
 
     reads_until_done_ = holds_select ? kReadsAfterFirstFrame : 0;
     frame_count_ = uint8_t(count);
@@ -496,6 +507,7 @@ void Qspi::save(std::vector<uint8_t>& out) const {
     put_value(out, frames_ended_);
     put_value(out, done_at_);
     put_value(out, held_select_);
+    put_value(out, held_past_queue_);
     for (const Chip& attached : chips_) {
         attached.chip->save(out);
     }
@@ -509,6 +521,7 @@ void Qspi::load(const uint8_t*& in) {
     get_value(in, frames_ended_);
     get_value(in, done_at_);
     get_value(in, held_select_);
+    get_value(in, held_past_queue_);
     for (const Chip& attached : chips_) {
         attached.chip->load(in);
     }

@@ -77,7 +77,7 @@ TEST(an_error_between_the_two_frames_of_a_challenge_is_seen) {
             const std::array<uint8_t, 2> words{0, value};
             for (uint32_t k = 0; k < words.size(); k++) {
                 bench.write(map::kQspi + 0x400 + 2 * k, 2, words[k]);
-                bench.write(map::kQspi + 0x480 + 4 * k, 4, (k == 0 ? 0x8000'0000u : 0u) | 0x8'00FE);
+                bench.write(map::kQspi + 0x480 + 4 * k, 4, (k == 0 ? 0x4000'0000u : 0u) | 0x8'00FE);
             }
             bench.write(map::kQspi + 0x0C, 2, 1);
             bench.write(map::kQspi + 0x08, 2, 0x8200);

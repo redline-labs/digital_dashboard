@@ -91,11 +91,9 @@ It is not the MPC565's BITSE, as the width comes from bits 19:16 either way. Bit
 31 clear in every entry left a transaction whole. It may still matter for
 something that a single queue does not show.
 
-{: .warning }
-The model has these two the other way round: bit 31 keeps the select asserted to
-the next entry and bit 30 does nothing but log a warning that its function is
-unclear. A program that sets both bits in every entry but the last sees no
-difference. At the end of a queue the model releases the select whatever bit 31 is.
+The model does the same. What exactly ends a select kept past its queue, the next
+queue's start or the write of the control register just before it, is not known;
+the model ends it at the start.
 
 Bit 23 alone makes the receiver see other bits. With it in all five 8-bit frames
 of an EEPROM read, at 2 or 8 MHz, or in the first only, the opcode 0x03 arrived as

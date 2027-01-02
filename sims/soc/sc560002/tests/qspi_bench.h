@@ -27,7 +27,7 @@ inline constexpr uint16_t kFrameEnded = 0x0100;
 
 // A command: the select mask, which the word has inverted, the frame's bits (16 is 0 in it) and the continue bit.
 inline uint32_t command(uint8_t select, unsigned bits, bool keep_select) {
-    return (keep_select ? 0x8000'0000u : 0u) | ((bits & 0xF) << 16) | uint8_t(~select);
+    return (keep_select ? 0x4000'0000u : 0u) | ((bits & 0xF) << 16) | uint8_t(~select);
 }
 
 // Answers each frame with the complement of the word, and keeps every transaction.

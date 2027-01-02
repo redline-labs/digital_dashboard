@@ -13,12 +13,12 @@ using namespace sim::sc560002::test;
 // ---------------------------------------------------------------------- frames and selects
 
 // Each entry has its own width, and the words out and in are cut to it. The select stays over the entries with the
-// continue bit and is released after the first without; command bit 30 changes nothing.
+// continue bit and is released after the first without; command bit 31 changes nothing.
 TEST(qspi_queue_frames_and_selects) {
     LogCapture log;
     QspiBench b;
     b.entry(0, 0x0103, command(2, 8, true));
-    b.entry(1, 0x1234, command(2, 16, true) | 0x4000'0000);
+    b.entry(1, 0x1234, command(2, 16, true) | 0x8000'0000);
     b.entry(2, 0x00AB, command(2, 8, false));
     b.entry(3, 0x03FF, command(2, 10, false));
     b.start(4);
@@ -40,8 +40,46 @@ TEST(qspi_queue_frames_and_selects) {
     CHECK_EQ(b.received(1), 0xEDCBu);
     CHECK_EQ(b.received(2), 0x54u);
     CHECK_EQ(b.received(3), 0x000u);
-    CHECK(log.contains("command word bit 30 set"));
-    CHECK(!log.contains("command word bit 31"));
+    CHECK(!log.contains("command word bit"));
+}
+
+// Bit 30 alone keeps the select to the next entry; bit 31 alone does nothing.
+TEST(qspi_command_bit_30_keeps_the_select_and_bit_31_does_nothing) {
+    for (const bool keeps : {true, false}) {
+        QspiBench b;
+        const uint32_t bit = keeps ? 0x4000'0000 : 0x8000'0000;
+        for (unsigned i = 0; i < 5; i++) {
+            b.entry(i, 0, command(2, 8, false) | (i < 4 ? bit : 0));
+        }
+        b.start(5);
+        CHECK_EQ(b.memory->transactions.size(), keeps ? 1u : 5u);
+        CHECK(!b.memory->selected);
+    }
+}
+
+// Bit 30 on the last entry too: the select stays asserted after the queue, past the reads that see it done, until the
+// next queue starts. So does the one that is otherwise held until done is read.
+TEST(qspi_select_kept_by_the_last_entry_ends_with_the_next_queue) {
+    for (const uint8_t select : {uint8_t(1), uint8_t(2)}) {
+        QspiBench b;
+        const RecordingChip& chip = select == 1 ? *b.watcher : *b.memory;
+        b.entry(0, 0, command(select, 8, true));
+        b.entry(1, 0, command(select, 8, true));
+        b.start(2);
+        b.pass(100'000);
+        for (int read = 0; read < 4; read++) {
+            b.status();
+        }
+        CHECK_EQ(b.status() & kDone, kDone);
+        CHECK(chip.selected);
+
+        b.write(kStatus, kDone);
+        b.entry(0, 0, command(4, 8, false));
+        b.start(1);
+        CHECK(!chip.selected);
+        CHECK_EQ(chip.transactions.size(), 1u);
+        CHECK_EQ(chip.transactions[0].size(), 2u);
+    }
 }
 
 // Another select releases the one before, continue bit or not. With no chip there the line reads high.
@@ -264,6 +302,7 @@ TEST(qspi_select_held_until_done_is_read) {
 
     // one frame is done and released as any
     b.write(kStatus, kDone);
+    b.entry(0, 0x0100, command(1, 16, false));
     b.start(1);
     CHECK(!b.qspi->select_held());
     CHECK_EQ(b.watcher->ends, 2);

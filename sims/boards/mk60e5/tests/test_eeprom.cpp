@@ -421,7 +421,7 @@ struct Board {
     void start(const Bytes& out) {
         for (uint32_t i = 0; i < out.size(); i++) {
             write(0x400 + 2 * i, out[i]);
-            write(0x480 + 4 * i, 0x0008'00FD | (i + 1 < out.size() ? 0x8000'0000 : 0), 4);
+            write(0x480 + 4 * i, 0x0008'00FD | (i + 1 < out.size() ? 0x4000'0000 : 0), 4);
         }
         write(0x0C, uint32_t(out.size() - 1));
         write(0x10, 0x0B00);
