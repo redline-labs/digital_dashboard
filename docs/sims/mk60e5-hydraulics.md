@@ -69,9 +69,8 @@ last pressure and closed to 1e-7 bar by the Illinois method, in about 3 to 5 eva
 
 **Conservation.** Per circuit, what the master gave is what calipers, line and LPA hold. A
 caliper gives no more than it has: over a sub-step long enough to empty it, what leaves it
-through both ways shares what it held. Fluid is made only in a sub-step of that length with the
-USV open, which can then take more out of the line than is in it. Found at 0.5 s; at the 100 µs
-below it does not happen.
+through both ways shares what it held. The line's balance is solved with these same flows, so
+the line gives the master no more than it gets. Over steps up to 0.5 s it holds to 1e-6 cm³.
 
 **Time step.** At most 100 µs per sub-step: `step(0.001, ...)` takes 10 by default.
 

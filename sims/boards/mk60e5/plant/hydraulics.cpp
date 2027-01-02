@@ -176,10 +176,26 @@ double Hydraulics::inlet_flow(Wheel wheel, double hold_bar, double line_bar) con
 
 // Into the line at a trial pressure, the calipers' pressures held.
 double Hydraulics::line_net_inflow(const LineBalance& balance, double line_bar) const {
-    const std::array<Wheel, 2> wheels = wheels_of(balance.circuit);
     return usv_flow(balance.circuit, balance.usv_hold_bar, line_bar) + balance.pump_cm3_s -
-           inlet_flow(wheels[0], balance.inlet_hold_bar[0], line_bar) -
-           inlet_flow(wheels[1], balance.inlet_hold_bar[1], line_bar);
+           caliper_flows(balance, 0, line_bar).inlet_cm3_s - caliper_flows(balance, 1, line_bar).inlet_cm3_s;
+}
+
+// A caliper gives no more than it holds: over a sub-step long enough to empty it, what leaves it (to the LPA, and back
+// to the line through the check valve) shares what it held. The line's balance takes the same flows, so that the line
+// gives the master only what it gets.
+Hydraulics::CaliperFlows Hydraulics::caliper_flows(const LineBalance& balance, std::size_t i, double line_bar) const {
+    const Wheel wheel = wheels_of(balance.circuit)[i];
+    CaliperFlows flows{.inlet_cm3_s = inlet_flow(wheel, balance.inlet_hold_bar[i], line_bar),
+                       .outlet_cm3_s = balance.outlet_cm3_s[i]};
+    const double held_cm3 = calipers[wheel].cm3;
+    if (held_cm3 + balance.dt * (flows.inlet_cm3_s - flows.outlet_cm3_s) < 0) {
+        const double gives_cm3 = held_cm3 + balance.dt * std::max(0.0, flows.inlet_cm3_s);
+        const double leaving_cm3 = balance.dt * (flows.outlet_cm3_s + std::max(0.0, -flows.inlet_cm3_s));
+        const double share = gives_cm3 / leaving_cm3;
+        flows.outlet_cm3_s *= share;
+        flows.inlet_cm3_s = flows.inlet_cm3_s < 0 ? flows.inlet_cm3_s * share : flows.inlet_cm3_s;
+    }
+    return flows;
 }
 
 // The line is stiff, so its step is a backward Euler one: compliance p = volume + dt f(p), f the net inflow. f does not
@@ -207,56 +223,44 @@ double Hydraulics::solve_line_pressure(const LineBalance& balance, double dt) co
     return 0.5 * (bracket.low + bracket.high);
 }
 
-// Gives the flow through the outlet valve into the LPA. `inlet_cm3_s`, the flow from the line, may come out smaller.
-double Hydraulics::step_caliper(Wheel wheel, double dt, double outlet_open, double lpa_bar, double& inlet_cm3_s) {
-    const HydraulicParams& P = params_;
-    const Circuit circuit = circuit_of(wheel);
-    CaliperState& caliper = calipers[wheel];
-
-    double outlet_cm3_s = 0;
-    if (outlet_open > 0 && caliper.bar > lpa_bar) {
-        outlet_cm3_s =
-            outlet_open * orifice_flow(P.outlet_orifice_k[circuit], caliper.bar - lpa_bar, P.orifice_laminar_bar);
-    }
-
-    // A caliper gives no more than it holds: over a sub-step long enough to empty it, what leaves it (to the LPA, and
-    // back to the line through the check valve) shares what it held, so that no fluid is made.
-    if (caliper.cm3 + dt * (inlet_cm3_s - outlet_cm3_s) < 0) {
-        const double held_cm3 = caliper.cm3 + dt * std::max(0.0, inlet_cm3_s);
-        const double leaving_cm3 = dt * (outlet_cm3_s + std::max(0.0, -inlet_cm3_s));
-        const double share = held_cm3 / leaving_cm3;
-        outlet_cm3_s *= share;
-        inlet_cm3_s = inlet_cm3_s < 0 ? inlet_cm3_s * share : inlet_cm3_s;
-    }
-
-    caliper.cm3 = std::max(0.0, caliper.cm3 + dt * (inlet_cm3_s - outlet_cm3_s));
-    caliper.bar = P.caliper[circuit].pressure_bar(caliper.cm3, caliper.bar);
-    return outlet_cm3_s;
-}
-
 void Hydraulics::step_circuit(Circuit circuit, double dt, const Actuators& actuators, const ValveHolds& holds) {
     CircuitState& state = circuits[circuit];
     const std::array<Wheel, 2> wheels = wheels_of(circuit);
 
     const PumpFlow pump = pump_flow(circuit, dt, actuators);
+    // Each caliper's outflow into the LPA, were it never empty.
+    const double lpa_bar = lpa_pressure_bar(circuit);
+    std::array<double, 2> outlet_cm3_s{};
+    for (std::size_t i = 0; i < wheels.size(); i++) {
+        const double outlet_open = actuators.wheel[wheels[i]].outlet_open_fraction;
+        const double caliper_bar = calipers[wheels[i]].bar;
+        if (outlet_open > 0 && caliper_bar > lpa_bar) {
+            outlet_cm3_s[i] = outlet_open * orifice_flow(params_.outlet_orifice_k[circuit], caliper_bar - lpa_bar,
+                                                         params_.orifice_laminar_bar);
+        }
+    }
+
     const LineBalance balance{.circuit = circuit,
                               .usv_hold_bar = holds.usv_bar[circuit],
                               .inlet_hold_bar = {holds.inlet_bar[wheels[0]], holds.inlet_bar[wheels[1]]},
-                              .pump_cm3_s = pump.total};
+                              .pump_cm3_s = pump.total,
+                              .outlet_cm3_s = outlet_cm3_s,
+                              .dt = dt};
     const double line_bar = solve_line_pressure(balance, dt);
     const double usv_cm3_s = usv_flow(circuit, balance.usv_hold_bar, line_bar);
-    std::array<double, 2> inlet_cm3_s = {inlet_flow(wheels[0], balance.inlet_hold_bar[0], line_bar),
-                                         inlet_flow(wheels[1], balance.inlet_hold_bar[1], line_bar)};
-
-    const double lpa_bar = lpa_pressure_bar(circuit);
+    const std::array<CaliperFlows, 2> flows = {caliper_flows(balance, 0, line_bar),
+                                               caliper_flows(balance, 1, line_bar)};
     double to_lpa_cm3_s = 0;
     for (std::size_t i = 0; i < wheels.size(); i++) {
-        const double outlet_open = actuators.wheel[wheels[i]].outlet_open_fraction;
-        to_lpa_cm3_s += step_caliper(wheels[i], dt, outlet_open, lpa_bar, inlet_cm3_s[i]);
+        CaliperState& caliper = calipers[wheels[i]];
+        caliper.cm3 = std::max(0.0, caliper.cm3 + dt * (flows[i].inlet_cm3_s - flows[i].outlet_cm3_s));
+        caliper.bar = params_.caliper[circuit].pressure_bar(caliper.cm3, caliper.bar);
+        to_lpa_cm3_s += flows[i].outlet_cm3_s;
     }
 
     state.line_bar = line_bar;
-    state.line_cm3 = std::max(0.0, state.line_cm3 + dt * (usv_cm3_s + pump.total - inlet_cm3_s[0] - inlet_cm3_s[1]));
+    state.line_cm3 = std::max(
+        0.0, state.line_cm3 + dt * (usv_cm3_s + pump.total - flows[0].inlet_cm3_s - flows[1].inlet_cm3_s));
     state.master_cm3 += dt * (usv_cm3_s + pump.from_master);
     state.lpa_cm3 = std::max(0.0, state.lpa_cm3 + dt * (to_lpa_cm3_s - pump.from_lpa));
 }

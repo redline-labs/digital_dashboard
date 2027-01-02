@@ -902,7 +902,7 @@ TEST(hydraulics_pump_shares_its_capacity_between_accumulator_and_master) {
 }
 
 // A caliper that empties within one step both ways, into the accumulator and back to the line, gives no more than it
-// held. (The USV is closed: over so long a step an open one takes out of the line what the caliper cannot give.)
+// held.
 TEST(hydraulics_a_caliper_emptied_both_ways_makes_no_fluid) {
     Hydraulics hydraulics;
     BrakeInputs inputs;
@@ -925,6 +925,34 @@ TEST(hydraulics_a_caliper_emptied_both_ways_makes_no_fluid) {
     for (const Circuit circuit : kCircuits) {
         const double gained_from_master = hydraulics.circuits[circuit].master_cm3;
         CHECK(std::abs(circuit_volume(hydraulics, circuit) - before[circuit] - gained_from_master) < 1e-9);
+    }
+}
+
+// ... and with the USV open and the pedal let go, the line gives the master no more than it gets. (To 1e-6 cm3: the
+// line's pressure is solved to a width.)
+TEST(hydraulics_coarse_steps_with_the_usv_open_make_no_fluid) {
+    for (const double step_s : {0.001, 0.02, 0.1, 0.5}) {
+        Hydraulics hydraulics;
+        BrakeInputs inputs;
+        pressurise(hydraulics, inputs, 100);
+        inputs.master_bar = 0;
+        PerCircuit<double> before{};
+        Actuators valves{};
+        for (const Circuit circuit : kCircuits) {
+            before[circuit] = circuit_volume(hydraulics, circuit) - hydraulics.circuits[circuit].master_cm3;
+        }
+        for (const Wheel wheel : kWheels) {
+            valves.wheel[wheel].outlet_open_fraction = 1;
+        }
+
+        for (double t = 0; t < 0.5; t += step_s) {
+            hydraulics.step(step_s, inputs, valves, 1);
+            for (const Circuit circuit : kCircuits) {
+                const double made =
+                    circuit_volume(hydraulics, circuit) - hydraulics.circuits[circuit].master_cm3 - before[circuit];
+                CHECK(std::abs(made) < 1e-6);
+            }
+        }
     }
 }
 

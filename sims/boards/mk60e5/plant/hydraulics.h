@@ -113,6 +113,12 @@ class Hydraulics {
         double usv_hold_bar;
         std::array<double, 2> inlet_hold_bar;  // for wheels_of(circuit)
         double pump_cm3_s;
+        std::array<double, 2> outlet_cm3_s;  // each caliper's outflow to the LPA, were it never empty
+        double dt;
+    };
+    struct CaliperFlows {
+        double inlet_cm3_s = 0;   // from the line (negative: back to it)
+        double outlet_cm3_s = 0;  // to the LPA
     };
     // The proportional valves' holds over a step: the currents are the step's means, so its sub-steps share them.
     struct ValveHolds {
@@ -124,8 +130,8 @@ class Hydraulics {
     double usv_flow(Circuit circuit, double hold_bar, double line_bar) const;
     double inlet_flow(Wheel wheel, double hold_bar, double line_bar) const;
     double line_net_inflow(const LineBalance& balance, double line_bar) const;
+    CaliperFlows caliper_flows(const LineBalance& balance, std::size_t i, double line_bar) const;
     double solve_line_pressure(const LineBalance& balance, double dt) const;
-    double step_caliper(Wheel wheel, double dt, double outlet_open, double lpa_bar, double& inlet_cm3_s);
     void step_circuit(Circuit circuit, double dt, const Actuators& actuators, const ValveHolds& holds);
 
     HydraulicParams params_;
