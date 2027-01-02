@@ -320,6 +320,15 @@ TEST(test_words_go_with_an_erase_of_their_block) {
     CHECK_EQ(b.read(map::kTestWords + 0x5D, 1), 0xABu);
     CHECK_EQ(b.read(map::kTestWords + 0x5E), 0xCDEF'FFFFu);
 
+    // A read over a line's end flags for the second line too.
+    CHECK_EQ(program(map::kTestWords + 0x80, 0xFFFF'FFFE, 0xFFFF'FFFF), 0x600u);
+    CHECK_EQ(program(map::kTestWords + 0x80, 0xFFFF'FFFF, 0x7FFF'FFFF), 0x400u);
+    b.clear();
+    CHECK_EQ(b.read(map::kTestWords + 0x7C), 0xFFFF'FFFFu);
+    CHECK(b.flags_are(0, 0));
+    CHECK_EQ(b.read(map::kTestWords + 0x7E), 0xFFFF'FFFFu);
+    CHECK(b.flags_are(ErrState::kUncorrectable, 0));
+
     // Without the code the window reads the flash's bytes, and ones where it has none.
     b.clear();
     b.window->set_decoder(nullptr);

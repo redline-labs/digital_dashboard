@@ -13,21 +13,23 @@ FlashTestWords::FlashTestWords(std::shared_ptr<ErrState> errors) : Device("probe
 }
 
 uint32_t FlashTestWords::read(uint32_t offset, unsigned size) {
+    // a read over a line's end is one of each line, and each raises its own flag
+    if (const uint32_t in_line = kLineBytes - offset % kLineBytes; size > in_line) {
+        const unsigned rest = size - in_line;
+        const uint32_t high = read(offset, in_line);
+        return high << (8 * rest) | read(offset + in_line, rest);
+    }
     if (!present_ && !uncorrectable_) {
         return flash_bytes(offset, size);
     }
     bool flagged = present_;
-    Line line = decoded_line(offset, flagged);
+    const Line line = decoded_line(offset, flagged);
     if (flagged) {
         raise(offset);
     }
     uint32_t value = 0;
     for (unsigned i = 0; i < size; i++) {
         const uint32_t byte = (offset + i) % kLineBytes;
-        if (i != 0 && byte == 0) {  // (only a host's unaligned read crosses a line)
-            bool unused = false;
-            line = decoded_line(offset + i, unused);
-        }
         value = (value << 8) | uint8_t(line[byte / 8] >> (8 * (7 - byte % 8)));
     }
     return value;
