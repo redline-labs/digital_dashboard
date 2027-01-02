@@ -684,6 +684,17 @@ TEST(flexcan_buffer_bits_can_stick) {
     CHECK_EQ(receiving.word0(5), 0x01020300u);
 }
 
+// A cell that sticks while the module runs is what the matching reads from then on, though no access follows.
+TEST(flexcan_a_stuck_cell_holds_for_the_matching_too) {
+    Rig r;
+    r.can.stick_buffer_bits(0.001, kForever, Rig::cs(5) + 4, 1u << 18, 0);  // the id's bit 0
+    r.arm(5, 0x123);
+    r.at_us(1100);
+    r.deliver(data_frame(0x122));
+    r.at_us(1500);
+    CHECK_EQ(r.code(5), 2u);
+}
+
 TEST(flexcan_a_disable_can_be_acknowledged_late_or_never) {
     Bare r;
     r.can.delay_disable_ack(0.002, kForever, {.delay_us = 5});

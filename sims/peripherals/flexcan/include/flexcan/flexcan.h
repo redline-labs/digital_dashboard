@@ -27,6 +27,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common/can_bus.h"
@@ -135,6 +136,7 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
     }
     void clear_controller_faults() {
         controller_faults_.clear();
+        update_stuck_cells(state_.present);
     }
 
     // ---- observers
@@ -177,7 +179,41 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
     static constexpr size_t kMaxQueuedFrames = 1024;
 
    private:
-    using Registers = common::RegisterFile<std::endian::big>;
+    // The registers and the buffers' RAM. A stuck cell is the memory's: whoever writes, the CPU or the module, the bits
+    // `mask` of the word at `offset` hold `value`.
+    class Registers : public common::RegisterFile<std::endian::big> {
+       public:
+        struct StuckCells {
+            uint32_t offset;
+            uint32_t mask;
+            uint32_t value;
+        };
+        using RegisterFile::RegisterFile;
+        void set(uint32_t offset, unsigned size, uint32_t value) {
+            RegisterFile::set(offset, size, value);
+            hold();
+        }
+        void set32(uint32_t offset, uint32_t value) {
+            RegisterFile::set32(offset, value);
+            hold();
+        }
+        void clear() {
+            RegisterFile::clear();
+            hold();
+        }
+        void stick(std::vector<StuckCells> cells) {
+            stuck_ = std::move(cells);
+            hold();
+        }
+
+       private:
+        void hold() {
+            for (const StuckCells& c : stuck_) {
+                RegisterFile::set32(c.offset, (get32(c.offset) & ~c.mask) | c.value);
+            }
+        }
+        std::vector<StuckCells> stuck_;
+    };
     class MessageBuffer;
     static constexpr uint8_t kNoBuffer = 0xFF;
 
@@ -337,6 +373,7 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
 
     // What the module does next by itself.
     enum class Event : uint8_t {
+        StuckCells,
         MoveIn,
         OwnReception,
         FrameValid,
@@ -462,7 +499,7 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
     void add_delay(ControllerFaultKind kind, double from_s, double until_s, Delay delay);
     const ControllerFault* controller_fault(ControllerFaultKind kind, uint64_t t) const;
     uint64_t delayed_due(ControllerFaultKind kind, uint64_t request_at, uint32_t reads) const;
-    void apply_stuck_buffer_bits(uint64_t t);
+    void update_stuck_cells(uint64_t t);
     const WireFault* active_wire_fault(uint64_t t) const;
     bool dominant(uint64_t t) const;
     DominantTime next_dominant(uint64_t t) const;
@@ -497,6 +534,7 @@ class FlexCan final : public common::MmioDevice, public common::CanNode {
     uint64_t bit_ticks_;  // on the wire, from state_.taken_cr
 
     std::vector<ControllerFault> controller_faults_;
+    uint64_t cells_change_at_ = ~uint64_t{0};  // when a stuck cell's window next starts or ends
     std::vector<WireFault> wire_faults_;
     std::vector<Boundary> boundaries_;  // in time order, those passed first
     Statistics statistics_;

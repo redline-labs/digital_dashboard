@@ -70,6 +70,8 @@ void FlexCan::stick_buffer_bits(double from_s, double until_s, uint32_t offset, 
     controller_faults_.back().offset = offset;
     controller_faults_.back().mask = mask;
     controller_faults_.back().value = value & mask;
+    update_stuck_cells(state_.present);
+    replan();
 }
 
 void FlexCan::delay_disable_ack(double from_s, double until_s, Delay delay) {
@@ -119,12 +121,20 @@ uint64_t FlexCan::delayed_due(ControllerFaultKind kind, uint64_t request_at, uin
     return std::min(common::later(request_at, fault->delay), fault->until);
 }
 
-void FlexCan::apply_stuck_buffer_bits(uint64_t t) {
+// The cells stuck at t, which the memory holds from now on, and when that changes next.
+void FlexCan::update_stuck_cells(uint64_t t) {
+    std::vector<Registers::StuckCells> cells;
+    cells_change_at_ = kNever;
     for (const ControllerFault& f : controller_faults_) {
-        if (f.kind == ControllerFaultKind::BufferBitsStuck && t >= f.from && t < f.until) {
-            regs_.set32(f.offset, (regs_.get32(f.offset) & ~f.mask) | f.value);
+        if (f.kind != ControllerFaultKind::BufferBitsStuck || t >= f.until) {
+            continue;
         }
+        if (t >= f.from) {
+            cells.push_back({.offset = f.offset, .mask = f.mask, .value = f.value});
+        }
+        cells_change_at_ = std::min(cells_change_at_, t >= f.from ? f.until : f.from);
     }
+    regs_.stick(std::move(cells));
 }
 
 // ---- the transceiver

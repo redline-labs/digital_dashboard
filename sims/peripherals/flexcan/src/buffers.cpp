@@ -194,7 +194,6 @@ void FlexCan::move_in(size_t mb, const Frame& frame, uint32_t stamp, uint64_t t,
     if (mb == 0 && control().has(Control::kTimerSync)) {
         set_timer(t, 0);
     }
-    apply_stuck_buffer_bits(t);
     statistics_.overrun += overrun ? 1 : 0;
     statistics_.received++;
     state_.flags |= bit;

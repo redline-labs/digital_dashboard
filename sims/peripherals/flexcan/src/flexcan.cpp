@@ -585,9 +585,6 @@ uint32_t FlexCan::read_word(uint32_t offset, unsigned size) {
     if (offset < kMaxmb) {
         grant_on_mcr_read(t);
     }
-    if (!controller_faults_.empty() && offset >= kBuffers) {
-        apply_stuck_buffer_bits(t);
-    }
 
     // (the value is the one before what the read does)
     const uint32_t value = Registers::slice(word_value(word, t), offset, size);
@@ -620,7 +617,6 @@ void FlexCan::write_buffer(uint32_t offset, unsigned size, uint32_t value) {
     const bool was_receiving = buffer.receiving();
     const bool was_requested = buffer.transmit_requested();
     regs_.set(offset, size, value);
-    apply_stuck_buffer_bits(t);
     if ((offset & ~3u) != buffer.offset()) {
         return;
     }
@@ -670,7 +666,6 @@ void FlexCan::write_word(uint32_t offset, unsigned size, uint32_t value) {
     } else if (in_individual_masks(offset)) {
         if (mcr().frozen()) {
             regs_.set(offset, size, value);
-            apply_stuck_buffer_bits(t);
         }
     } else if (word == kIfrh || word == kIfrl) {  // write 1 to clear
         state_.flags &= ~(uint64_t{ones} << (word == kIfrh ? 32 : 0));
@@ -759,6 +754,7 @@ void FlexCan::load(const uint8_t*& in) {
         common::get_value(in, transmitter);
     }
     bit_ticks_ = clocks_.bit_ticks(Control(state_.taken_cr));
+    update_stuck_cells(state_.present);
 }
 
 }  // namespace sim::peripherals

@@ -63,6 +63,7 @@ FlexCan::Next FlexCan::next() const {
             first = Next{time, event, fault};
         }
     };
+    consider(Event::StuckCells, cells_change_at_);
     const uint64_t valid_time = completion_due() ? state_.attempt_valid : kNever;
     // (a held move-in due with the frame's validity is that event's: store)
     consider(Event::MoveIn, state_.move_in_at == valid_time ? kNever : state_.move_in_at);
@@ -87,6 +88,9 @@ FlexCan::Next FlexCan::next() const {
 void FlexCan::run(const Next& due) {
     const uint64_t t = due.time;
     switch (due.event) {
+        case Event::StuckCells:
+            update_stuck_cells(t);
+            break;
         case Event::MoveIn:
             complete_move_in(t);
             break;
