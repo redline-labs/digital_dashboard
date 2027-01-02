@@ -422,6 +422,42 @@ TEST(interrupts_come_at_the_same_cycle) {
     }
 }
 
+// A reset that a device asks for at its event comes before the next instruction.
+TEST(reset_asked_for_at_an_event_comes_before_the_next_instruction) {
+    class Watchdog final : public Silent {
+       public:
+        explicit Watchdog(uint64_t at) : Silent("watchdog", Timing::Timed), at_(at) {
+        }
+
+        uint64_t next_event() const override {
+            return at_;
+        }
+        void sync(uint64_t now) override {
+            if (now >= at_) {
+                at_ = kNever;
+                bitten_at = machine_->cpu.cycles;
+                machine_->request_reset(1);
+            }
+        }
+
+        uint64_t bitten_at = 0;
+
+       private:
+        uint64_t at_;
+    };
+    for (const Engine engine : kEngines) {
+        Bench b(engine);
+        b.start({addi(4, 1), br(2, 0)}, kSup);
+        auto watchdog = std::make_shared<Watchdog>(1000);
+        b.machine.add(watchdog);
+        uint64_t reset_at = 0;
+        b.machine.on_reset_request = [&](uint8_t) { reset_at = b.machine.cpu.cycles; };
+        b.machine.run_until(2000);
+        CHECK(watchdog->bitten_at > 0);
+        CHECK_EQ(reset_at, watchdog->bitten_at);
+    }
+}
+
 // A fast interrupt needs only PSR.FE, and saves to its own registers.
 TEST(fast_interrupt) {
     Bench b;

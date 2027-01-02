@@ -649,12 +649,12 @@ uint64_t Machine::sync_due(uint64_t t) {
     }
 }
 
-// False: there is nothing to run, and time has passed instead.
-bool Machine::plan_quantum(uint64_t t, uint64_t until) {
+// With nothing to run there is no quantum, and time has passed instead.
+void Machine::plan_quantum(uint64_t t, uint64_t until) {
     const uint64_t next = sync_due(t);
     if (!powered) {
         advance_to(std::min(until, std::max(next, t + 1)));
-        return false;
+        return;
     }
 
     Quantum planned{.event_at = next, .planned_event_at = next};
@@ -670,7 +670,7 @@ bool Machine::plan_quantum(uint64_t t, uint64_t until) {
         planned.waits = true;
         planned.end = std::max(next == kNever ? until : next, t + 1);
         quantum_ = planned;
-        return true;
+        return;
     }
 
     constexpr uint64_t kLongest = uint64_t{1} << 20;
@@ -689,7 +689,6 @@ bool Machine::plan_quantum(uint64_t t, uint64_t until) {
     }
     planned.end = cpu.cycles + cycles;
     quantum_ = planned;
-    return true;
 }
 
 template <bool kObserved>
@@ -829,8 +828,10 @@ common::Stop Machine::run_quanta(uint64_t until) {
         if (t >= until) {
             return stopped(common::StopKind::Limit);
         }
-        if (!quantum_ && (!plan_quantum(t, until) || break_requested_ || now() >= until)) {
-            continue;  // (an interrupt's entry takes time too)
+        if (!quantum_) {
+            // (planning can take time, an interrupt's entry, or raise a request: all of the above is looked at again)
+            plan_quantum(t, until);
+            continue;
         }
 
         const Quantum planned = *quantum_;

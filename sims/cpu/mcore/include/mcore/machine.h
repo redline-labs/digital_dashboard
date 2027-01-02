@@ -534,7 +534,7 @@ class Machine final : public common::BusHost {
 
     // ---- the run loop
     common::Stop run_quanta(uint64_t until);
-    bool plan_quantum(uint64_t t, uint64_t until);
+    void plan_quantum(uint64_t t, uint64_t until);
     uint64_t sync_due(uint64_t t);
     uint64_t planned_due_event(size_t index, uint64_t event, uint64_t t);
     Stop run_engine(uint64_t limit, bool one_instruction);
