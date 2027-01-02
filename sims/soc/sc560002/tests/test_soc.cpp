@@ -285,6 +285,36 @@ TEST(faults_of_the_k_line_reach_it) {
     CHECK(faults.back().anchored);
 }
 
+// A bus error that has taken its one access stays used up, and the K-line keeps one fault, when another point gets one.
+TEST(a_later_fault_does_not_repeat_the_earlier_ones) {
+    std::vector<uint8_t> flash = idle_flash();
+    mcore::store_be16(&flash[kCode], encode::ld(3, 2, 0));
+    mcore::store_be16(&flash[kCode + 2], encode::br(0, 0));
+    common::FaultList faults;
+    Sc560002 soc({}, {.flash = flash}, &faults);
+    const auto inject = [&faults](common::FaultRecord record, const char* effect) {
+        record.effect.name = effect;
+        faults.attach(std::move(record));
+        faults.commit();
+    };
+    common::FaultRecord once{.path = "soc.bus", .effect = {}, .activation = {}};
+    once.effect.args = {{"addr", map::kRam + 0x10}};
+    once.activation.count = 1;
+    inject(once, "any");
+    inject({.path = "soc.kline", .effect = {}, .activation = {}}, "low");
+    const auto load = [&soc] {
+        soc.reset();
+        soc.machine().cpu.r[2] = map::kRam + 0x10;
+        soc.machine().run_until(soc.machine().now() + 10'000);
+    };
+    load();
+    CHECK_EQ(soc.machine().records().bus_error_count, 1u);
+    inject({.path = "soc.can[0].wire", .effect = {}, .activation = {}}, "recessive");
+    load();
+    CHECK_EQ(soc.machine().records().bus_error_count, 1u);
+    CHECK_EQ(soc.k_line()->faults().size(), 1u);
+}
+
 TEST(the_fault_points_have_these_paths) {
     Chip chip;
     std::set<std::string> paths;

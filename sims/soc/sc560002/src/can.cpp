@@ -1,6 +1,7 @@
 #include "sc560002/can.h"
 
 #include <array>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -185,12 +186,13 @@ CanFaultPoints::CanFaultPoints(const common::FaultSite& site, size_t number, Fle
               ": ECU disconnected, shorted, stuck dominant, a faulty node's error flags, a disturbance, the ECU alone "
               "with one other node",
           "open, noack, recessive, dominant, dominant_rx, errors, disturb, alone",
-          [&bus](const std::vector<FaultRecord>& faults) { set_wire_faults(bus, faults); }, check_wire_fault),
+          [&bus](const std::vector<FaultRecord>& faults, size_t) { set_wire_faults(bus, faults); }, check_wire_fault),
       controller(site, "controller",
                  "the FlexCAN module: its soft reset never completes or completes late, a stuck cell in its buffer "
                  "RAM, its disable-mode or freeze acknowledge delayed or missing",
-                 "softrst_stuck, mbram, lpmack, frzack, softrst_late", [&can](const std::vector<FaultRecord>& faults) {
-                     for (const FaultRecord& fault : faults) {
+                 "softrst_stuck, mbram, lpmack, frzack, softrst_late",
+                 [&can](const std::vector<FaultRecord>& faults, size_t known) {
+                     for (const FaultRecord& fault : std::span(faults).subspan(known)) {
                          add_controller_fault(can.controller(), fault);
                      }
                  }) {

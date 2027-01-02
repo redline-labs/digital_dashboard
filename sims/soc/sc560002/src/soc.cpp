@@ -1,6 +1,7 @@
 #include "sc560002/soc.h"
 
 #include <algorithm>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -57,12 +58,16 @@ Sc560002::Sc560002(const SocConfig& config, SocImages images, common::FaultList*
                     "the K-line wire: shorted to ground or to the battery, or "
                     "the ECU's receive path open",
                     "low, high, rx_open",
-                    [this](const std::vector<FaultRecord>& records) {
-                        std::ranges::for_each(records, [this](const FaultRecord& r) { inject_line_fault(r); });
+                    [this](const std::vector<FaultRecord>& records, size_t known) {
+                        for (const FaultRecord& record : std::span(records).subspan(known)) {
+                            inject_line_fault(record);
+                        }
                     }),
       bus_error_fault_(site("soc"), "bus", "data accesses of an address range get a transfer error", "read, write, any",
-                       [this](const std::vector<FaultRecord>& records) {
-                           std::ranges::for_each(records, [this](const FaultRecord& r) { add_bus_error(r); });
+                       [this](const std::vector<FaultRecord>& records, size_t known) {
+                           for (const FaultRecord& record : std::span(records).subspan(known)) {
+                               add_bus_error(record);
+                           }
                        }) {
     k_line_fault_.name_effects(kKLineEffects);
     bus_error_fault_.name_effects(kBusErrorEffects);

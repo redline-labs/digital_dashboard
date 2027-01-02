@@ -829,11 +829,12 @@ class FaultAction : public FaultPointBase {
     Fire fire_;
 };
 
-// A condition the part models over time by itself. Its faults are handed over once, in the order they were attached,
-// after the loader has attached them all.
+// A condition the part models over time by itself. Each of its faults is handed over once, in the order they
+// were attached: after the loader has attached them all, and after each one injected during a run.
 class FaultConfig : public FaultPointBase {
    public:
-    using Configure = std::function<void(const std::vector<FaultRecord>& faults)>;
+    // All the point's faults so far, and how many of them an earlier commit handed over already.
+    using Configure = std::function<void(const std::vector<FaultRecord>& faults, size_t known)>;
     // Throws std::runtime_error for a fault this point cannot take; called when the fault is attached.
     using Validate = std::function<void(const FaultRecord& fault)>;
 
@@ -849,13 +850,17 @@ class FaultConfig : public FaultPointBase {
     }
 
     void commit() override {
+        if (known_ == faults_.size()) {
+            return;
+        }
+
         std::vector<FaultRecord> records;
 
         for (const ArmedFault& armed : faults_) {
             records.push_back(armed.record);
         }
 
-        configure_(records);
+        configure_(records, std::exchange(known_, faults_.size()));
     }
 
     void tick(double) override {
@@ -870,6 +875,7 @@ class FaultConfig : public FaultPointBase {
 
    private:
     Configure configure_;
+    size_t known_ = 0;
     Validate validate_;
 };
 

@@ -277,9 +277,11 @@ TEST(config_point_gets_all_its_faults_once) {
     FaultList list;
     std::vector<FaultRecord> got;
     int calls = 0;
+    size_t already = 0;
     FaultConfig config(FaultSite{&list, "bus"}, "wire", "a test wire", "open",
-                       [&](const std::vector<FaultRecord>& all) {
+                       [&](const std::vector<FaultRecord>& all, size_t known) {
                            calls++;
+                           already = known;
                            got = all;
                        });
     Effect open;
@@ -290,6 +292,13 @@ TEST(config_point_gets_all_its_faults_once) {
     CHECK_EQ(calls, 1);
     CHECK_EQ(got.size(), 2u);
     CHECK_EQ(got[1].activation.from, 3.0);
+    list.commit();  // as for a fault on another point, injected during the run
+    CHECK_EQ(calls, 1);
+    list.attach(window_fault("bus.wire", open, 5, 6));
+    list.commit();
+    CHECK_EQ(calls, 2);
+    CHECK_EQ(got.size(), 3u);
+    CHECK_EQ(already, 2u);
 }
 
 TEST(point_on_a_net_tap) {
@@ -317,7 +326,7 @@ TEST(point_on_a_net_tap) {
 TEST(named_effects_resolve_to_their_codes) {
     enum class Coil : uint8_t { Open, Short };
     static constexpr NamedEffect kEffects[] = {named("cut", Coil::Open), named("short", Coil::Short)};
-    FaultConfig coil(FaultSite{}, "coil", "a test coil", "cut, short", [](const std::vector<FaultRecord>&) {});
+    FaultConfig coil(FaultSite{}, "coil", "a test coil", "cut, short", [](const std::vector<FaultRecord>&, size_t) {});
     coil.name_effects(kEffects);
     Effect shorted;
     shorted.name = "short";
@@ -336,7 +345,8 @@ TEST(named_effects_resolve_to_their_codes) {
     CHECK(refused);
 
     for (const char* description : {"cut", "cut, short, melted"}) {
-        FaultConfig other(FaultSite{}, "coil", "a test coil", description, [](const std::vector<FaultRecord>&) {});
+        FaultConfig other(FaultSite{}, "coil", "a test coil", description,
+                          [](const std::vector<FaultRecord>&, size_t) {});
         bool disagrees = false;
         try {
             other.name_effects(kEffects);
