@@ -137,6 +137,7 @@ fraction of the cycle and the time the supply stays away.
 
 `log()` keeps the first 1,000 events: power on and off, resets with their cause, the
 hold's release, the first release refused, and the entry into a boot loader.
+`event_count()` counts them all, and seeds the RAM's pattern at a power-up.
 
 ## Safety monitor
 

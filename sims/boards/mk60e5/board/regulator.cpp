@@ -23,6 +23,7 @@ uint64_t Regulator::now() const {
 
 void Regulator::note(EventKind kind, uint8_t cause) {
     constexpr size_t kMaxLoggedEvents = 1000;
+    events_++;
     if (log_.size() < kMaxLoggedEvents) {
         log_.push_back({clock_.connected() ? common::to_seconds(now(), clock_.hz()) : 0.0, kind, cause});
     }
@@ -155,6 +156,7 @@ void Regulator::save(std::vector<uint8_t>& out) const {
     put_value(out, cut_.at);
     put_value(out, cut_.back);
     put_value(out, cut_low_);
+    put_value(out, events_);
     put_value(out, uint32_t(log_.size()));
     for (const Event& event : log_) {
         put_value(out, event.t);
@@ -183,6 +185,7 @@ void Regulator::load(const uint8_t*& in) {
     get_value(in, cut_.at);
     get_value(in, cut_.back);
     get_value(in, cut_low_);
+    get_value(in, events_);
     uint32_t events = 0;
     get_value(in, events);
     log_.assign(events, Event{});

@@ -236,10 +236,25 @@ TEST(log_keeps_the_first_events) {
     for (int i = 0; i < 1001; i++) {
         bench.regulator.note(Kind::Reset, uint8_t(i));
     }
-    CHECK_EQ(bench.regulator.event_count(), 1000u);
+    CHECK_EQ(bench.regulator.log().size(), 1000u);
+    CHECK_EQ(bench.regulator.event_count(), 1001u);
 }
 
 // --------------------------------------------------------------------------------------------- with the reset block
+
+TEST(power_on_ram_differs_after_the_log_is_full) {
+    Unit unit;
+    for (int i = 0; i < 1000; i++) {
+        unit.regulator->note(Kind::Reset, 0);
+    }
+    const auto ram_after_a_power_cycle = [&unit] {
+        unit.regulator->set_inputs(0, true, unit.machine.now());
+        unit.regulator->set_inputs(13.5, true, unit.machine.now());
+        return unit.machine.mem.read(sc560002::map::kRam + 0x100, 4);
+    };
+    const uint32_t ram = ram_after_a_power_cycle();
+    CHECK(ram_after_a_power_cycle() != ram);
+}
 
 TEST(power_cycle_of_the_microcontroller) {
     Unit unit;

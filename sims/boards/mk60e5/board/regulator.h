@@ -117,8 +117,9 @@ class Regulator : public common::Timed {
     const std::vector<Event>& log() const {
         return log_;
     }
-    size_t event_count() const {
-        return log_.size();
+    // Every event, those past the log's length too.
+    uint64_t event_count() const {
+        return events_;
     }
     void note(EventKind kind, uint8_t cause);
     // For ResetController::on_event.
@@ -158,7 +159,8 @@ class Regulator : public common::Timed {
     bool on_ = true;
     bool hold_stuck_ = false;
     common::FaultPoint<bool> hold_fault_;
-    std::vector<Event> log_;
+    std::vector<Event> log_;  // the first 1000
+    uint64_t events_ = 0;     // all of them: the salt of the next power-on's undefined RAM
     uint64_t releases_ = 0;
     uint64_t refused_ = 0;
     Cut cut_;
